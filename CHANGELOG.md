@@ -29,6 +29,11 @@ All notable changes to Fossel are recorded in this file.
   hard-coded in `src/index.ts` and had not changed since 2.0.0. `serverInfo` now
   reports the version from `package.json`, the same one `fossel --version`
   prints, and the smoke test fails if they ever differ.
+- **A misspelled CLI option was ignored, so `fossel init --no-dedup` still
+  deleted duplicates (#123).** `init`, `doctor` and `stats` now check every
+  argument against the options they accept and exit 1 with a message (and a
+  "did you mean" hint when one is close) before touching the database.
+  `fossel <command> --help` prints usage instead of running the command.
 
 ## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed
 

@@ -13,7 +13,7 @@
     <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
   </tbody>
 </table>
-<p>Any other command prints <code>Unknown command</code> and the usage line to standard error, and exits 1. The three flags above are the only ones the CLI reads. A misspelled flag is ignored without a warning.</p>
+<p>Any other command prints <code>Unknown command</code> and the usage line to standard error, and exits 1. An option the command does not accept is rejected the same way, before anything runs: <code>fossel init --no-dedup</code> prints <code>Unknown option for init: --no-dedup (did you mean --no-dedupe?)</code> and exits 1. <code>--help</code> and <code>-h</code> work after any command and print the usage line without running it.</p>
 
 <h2>Usage</h2>
 <cli-example id="cli-help"></cli-example>
