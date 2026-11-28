@@ -530,6 +530,69 @@ function parseFlag(args: string[], name: string): boolean {
   return args.includes(`--${name}`);
 }
 
+/** The options each subcommand accepts. `--help` and `-h` are accepted by all. */
+const COMMAND_OPTIONS: Record<string, readonly string[]> = {
+  init: ["--no-dedupe"],
+  doctor: ["--fix"],
+  stats: [],
+};
+
+/** Edit distance, used only to suggest a fix for a mistyped option. */
+function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const above = row[j];
+      row[j] = Math.min(
+        row[j] + 1,
+        row[j - 1] + 1,
+        diagonal + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+
+export type ArgCheck =
+  | { ok: true; help: boolean }
+  | { ok: false; message: string };
+
+/**
+ * Check a subcommand's arguments against the options it accepts.
+ *
+ * Every argument must be a known option. A misspelled one used to be ignored
+ * silently, which is dangerous for `init --no-dedupe`: the typo `--no-dedup`
+ * ran the deduplication the flag exists to prevent. `--help` / `-h` are
+ * recognized so that `fossel init --help` prints usage instead of running init.
+ */
+export function checkCommandArgs(command: string, args: string[]): ArgCheck {
+  const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : [];
+  let help = false;
+  for (const arg of args) {
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+      continue;
+    }
+    if (allowed.includes(arg)) {
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      return { ok: false, message: `Unexpected argument for ${command}: ${arg}` };
+    }
+    const close = allowed
+      .filter((option) => editDistance(arg, option) <= 2)
+      .sort((a, b) => editDistance(arg, a) - editDistance(arg, b))[0];
+    const hint = close ? ` (did you mean ${close}?)` : "";
+    const accepts =
+      allowed.length === 0 ? `${command} takes no options` : `${command} accepts ${allowed.join(", ")}`;
+    return { ok: false, message: `Unknown option for ${command}: ${arg}${hint}. ${accepts}.` };
+  }
+  return { ok: true, help };
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -620,22 +683,29 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (command === "init") {
+  // Own-property check: `in` would also match "constructor" and "toString".
+  if (Object.hasOwn(COMMAND_OPTIONS, command)) {
     const args = process.argv.slice(3);
-    // init auto-dedupes exact duplicates by default; pass --no-dedupe to skip.
-    const autoDedupe = !parseFlag(args, "no-dedupe");
-    runInit({ autoDedupe });
-    return;
-  }
+    // Validate before anything runs, so a typo cannot reach the database.
+    const check = checkCommandArgs(command, args);
+    if (!check.ok) {
+      console.error(check.message);
+      console.error(USAGE);
+      process.exit(1);
+    }
+    if (check.help) {
+      console.log(USAGE);
+      return;
+    }
 
-  if (command === "doctor") {
-    const args = process.argv.slice(3);
-    runDoctor({ fix: parseFlag(args, "fix") });
-    return;
-  }
-
-  if (command === "stats") {
-    runStats();
+    if (command === "init") {
+      // init auto-dedupes exact duplicates by default; pass --no-dedupe to skip.
+      runInit({ autoDedupe: !parseFlag(args, "no-dedupe") });
+    } else if (command === "doctor") {
+      runDoctor({ fix: parseFlag(args, "fix") });
+    } else {
+      runStats();
+    }
     return;
   }
 
