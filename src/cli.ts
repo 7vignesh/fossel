@@ -14,6 +14,7 @@ import {
   resolveRepo,
 } from "./lib/repo.js";
 import { gatherHealthMetrics, gatherRepoStats } from "./lib/stats.js";
+import { getVersion } from "./lib/version.js";
 
 const DEFAULT_DB_PATH = join(homedir(), ".fossel", "memory.db");
 // New starter memory: points users at the ambient tools (`remember`,
@@ -605,6 +606,11 @@ async function main(): Promise<void> {
 
   if (command === "--help" || command === "-h") {
     console.log(USAGE);
+    return;
+  }
+
+  if (command === "--version" || command === "-v") {
+    console.log(getVersion());
     return;
   }
 

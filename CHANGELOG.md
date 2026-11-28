@@ -4,6 +4,10 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`fossel --version` (and `-v`)** prints the installed version (#120).
+
 ### Fixed
 
 - **`npm run bench:check` failed on a clean Windows checkout (#125).** With
@@ -21,6 +25,10 @@ All notable changes to Fossel are recorded in this file.
   an earlier merge already replaced or deleted. `fossel init` and
   `doctor --fix` now also record a `deduped` history entry on the surviving
   memory, as `dedupe_repo` does.
+- **The MCP server reported version `2.0.0` to clients (#120).** The string was
+  hard-coded in `src/index.ts` and had not changed since 2.0.0. `serverInfo` now
+  reports the version from `package.json`, the same one `fossel --version`
+  prints, and the smoke test fails if they ever differ.
 
 ## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed
 
