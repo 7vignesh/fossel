@@ -8,6 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { getDb, initDb } from "./db/client.js";
 import { fetchRepoContext, formatContext } from "./lib/context.js";
 import { resolveRepo } from "./lib/repo.js";
+import { getVersion } from "./lib/version.js";
 import { getWorkspaceRoot } from "./lib/workspace.js";
 import { registerConsolidateTool } from "./tools/consolidate.js";
 import { registerDedupeRepoTool } from "./tools/dedupe-repo.js";
@@ -92,7 +93,7 @@ export async function startServer(): Promise<void> {
 
   const server = new McpServer({
     name: "fossel",
-    version: "2.0.0",
+    version: getVersion(),
   });
 
   // Phase 1 ambient tools

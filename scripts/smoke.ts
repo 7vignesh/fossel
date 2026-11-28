@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -53,6 +54,15 @@ async function main(): Promise<void> {
   await client.connect(transport);
 
   try {
+    // The server reports the version from package.json. This runs against the
+    // bundled dist/, so it also proves the lookup works from the built layout.
+    const expectedVersion = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
+    const reported = client.getServerVersion()?.version;
+    if (reported !== expectedVersion) {
+      throw new Error(`serverInfo.version is ${reported}, expected ${expectedVersion} from package.json`);
+    }
+    console.log(`serverInfo.version: ${reported}`);
+
     const storeResult = (await client.callTool({
       name: "store_context",
       arguments: {

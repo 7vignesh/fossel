@@ -9,6 +9,8 @@
     <tr><td><code>fossel doctor [--fix]</code></td><td>Check the repo's health. Without <code>--fix</code> it changes nothing and exits 1 if it finds a problem. With <code>--fix</code> it merges sibling keys, rewrites stale mentions and removes exact duplicates.</td></tr>
     <tr><td><code>fossel stats</code></td><td>Print a read-only summary for the current repo.</td></tr>
     <tr><td><code>fossel --help</code>, <code>-h</code></td><td>Print the usage line and exit 0.</td></tr>
+    <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
+    <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
   </tbody>
 </table>
 <p>Any other command prints <code>Unknown command</code> and the usage line to standard error, and exits 1. The three flags above are the only ones the CLI reads. A misspelled flag is ignored without a warning.</p>
