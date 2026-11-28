@@ -21,6 +21,7 @@ import {
   type RetrievalMode,
 } from "./lib/harness.js";
 import { loadLongMemEval } from "./lib/longmemeval.js";
+import { snapshotsMatch } from "./lib/snapshot.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = join(HERE, "results");
@@ -329,9 +330,9 @@ function main(): void {
       console.error(`\nNo snapshot at ${snapshotPath}; run without --check first.`);
       process.exit(1);
     }
-    const previous = readFileSync(snapshotPath, "utf8").trim();
-    const current = `${JSON.stringify(snapshot, null, 2)}`.trim();
-    if (previous !== current) {
+    const previous = readFileSync(snapshotPath, "utf8");
+    const current = JSON.stringify(snapshot, null, 2);
+    if (!snapshotsMatch(previous, current)) {
       console.error(
         "\nResults differ from the committed snapshot. Re-run `npm run bench` and commit the diff if the change is intended.",
       );

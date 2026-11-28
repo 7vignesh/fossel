@@ -26,6 +26,7 @@ import {
   scoreDriftRetrieval,
   type DriftDataset,
 } from "./lib/drift.js";
+import { snapshotsMatch } from "./lib/snapshot.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = join(HERE, "results");
@@ -115,8 +116,7 @@ function main(): void {
       console.error(`\nNo snapshot at ${SNAPSHOT_PATH}; run \`npm run bench:drift\` first.`);
       process.exit(1);
     }
-    const previous = readFileSync(SNAPSHOT_PATH, "utf8").replace(/\r\n/g, "\n").trim();
-    if (previous !== serialized.replace(/\r\n/g, "\n").trim()) {
+    if (!snapshotsMatch(readFileSync(SNAPSHOT_PATH, "utf8"), serialized)) {
       console.error(
         "\nDrift results differ from the committed snapshot. Re-run `npm run bench:drift` and commit the diff if intended.",
       );
