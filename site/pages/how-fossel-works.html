@@ -1,7 +1,7 @@
 <p class="lead">Fossel is a single Node process that speaks MCP over stdio and keeps everything in one SQLite file. This page covers where data lives, how a repo is identified, what a write does, and how a search is answered.</p>
 
 <h2>Storage</h2>
-<p>All memories live in one SQLite database in WAL mode, at <code>~/.fossel/memory.db</code> unless <code>FOSSEL_DB_PATH</code> says otherwise. The schema is built by 14 named migrations that run when the database is opened. They are append-only, and a database from an older release is upgraded in place.</p>
+<p>All memories live in one SQLite database in WAL mode, at <code>~/.fossel/memory.db</code> unless <code>FOSSEL_DB_PATH</code> says otherwise. The schema is built by 15 named migrations that run when the database is opened. They are append-only, and a database from an older release is upgraded in place.</p>
 <table>
   <thead><tr><th>Table</th><th>Holds</th></tr></thead>
   <tbody>

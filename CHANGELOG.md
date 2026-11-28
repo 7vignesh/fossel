@@ -11,6 +11,16 @@ All notable changes to Fossel are recorded in this file.
   endings, and the check compared raw text against freshly generated LF text.
   Both `bench:check` and `bench:drift:check` now compare with line endings
   normalized, through one shared helper; a changed metric still fails.
+- **Notes in non-Latin scripts were treated as empty, so distinct notes were
+  merged and deleted (#119).** `normalizeText` kept only `a-z0-9`, so a
+  Japanese or Russian note normalized to `""` and a mixed note kept only its
+  ASCII words. `dedupe_repo`, `remember`, `fossel init`, `fossel doctor --fix`
+  and `get_context` then treated different notes as identical. Letters and
+  digits of every script are now kept (ASCII results are unchanged). Migration
+  015 recomputes the stored value for existing rows; it cannot restore a note
+  an earlier merge already replaced or deleted. `fossel init` and
+  `doctor --fix` now also record a `deduped` history entry on the surviving
+  memory, as `dedupe_repo` does.
 
 ## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed
 

@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
 import { basename } from "node:path";
+import { normalizeText } from "./dedupe.js";
 
 export interface ResolvedRepo {
   canonical: string;
@@ -345,11 +346,7 @@ function rewriteStaleRepoMentions(
       continue;
     }
 
-    const normalized = next
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const normalized = normalizeText(next);
 
     let metadata: RewriteMetadata;
     try {

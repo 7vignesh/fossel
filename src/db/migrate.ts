@@ -25,6 +25,20 @@ function normalizeNoteForMigration(text: string): string {
     .trim();
 }
 
+/**
+ * The normalizer as of migration 015. A frozen copy, like the one above: a
+ * shipped migration must keep doing what it did, so it cannot call
+ * `lib/dedupe.normalizeText`, which is free to change later.
+ */
+function normalizeNoteForMigration015(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 const migrations: Migration[] = [
   {
     name: "001_init_memories_schema",
@@ -415,6 +429,37 @@ const migrations: Migration[] = [
           WHERE (src_id = old.id OR dst_id = old.id) AND valid_to IS NULL;
         END;
       `);
+    },
+  },
+  {
+    name: "015_renormalize_non_latin_notes",
+    apply: (db) => {
+      // `note_normalized` used to keep only a-z0-9, so a note in another script
+      // was stored as "" (or as just its ASCII fragments) and unrelated notes
+      // looked identical to the exact-duplicate paths. The normalizer now keeps
+      // letters and digits of every script; this recomputes the stored value for
+      // rows written under the old rule. Each row is compared with its recomputed
+      // value and written only if they differ, so ASCII-only notes (same string
+      // under both rules) cost a read and no write.
+      //
+      // This repairs the stored value going forward. It cannot restore a note
+      // that an earlier merge already replaced or deleted.
+      //
+      // Superseded rows are recomputed too, so the stored value agrees with
+      // `normalizeText` for every row, live or not (a superseded memory is still
+      // exported with it).
+      const rows = db
+        .prepare("SELECT rowid AS row_id, note, note_normalized FROM memories")
+        .all() as Array<{ row_id: number; note: string; note_normalized: string }>;
+      const update = db.prepare(
+        "UPDATE memories SET note_normalized = ? WHERE rowid = ?",
+      );
+      for (const row of rows) {
+        const next = normalizeNoteForMigration015(row.note);
+        if (next !== row.note_normalized) {
+          update.run(next, row.row_id);
+        }
+      }
     },
   },
 ];

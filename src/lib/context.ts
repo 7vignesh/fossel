@@ -5,6 +5,7 @@ import {
   type MemoryType,
 } from "../db/client.js";
 import { recordAccess } from "./access.js";
+import { normalizeText } from "./dedupe.js";
 import { embeddingsEnabled } from "./embeddings.js";
 import { extractEntities, findEntityMatches } from "./entities.js";
 import { findEdgeNeighbors } from "./edges.js";
@@ -48,19 +49,6 @@ export function parseTags(raw: string): string[] {
   } catch {
     return [];
   }
-}
-
-/**
- * Lightweight read-time normalizer used to collapse near-identical notes when
- * rendering a context block. Mirrors `lib/dedupe.normalizeText` but is kept
- * local so this module doesn't depend on the dedupe layer.
- */
-function normalizeNoteForReadDedupe(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 export interface FetchContextOptions {
@@ -150,7 +138,7 @@ export function fetchRepoContext(
     if (!tagFilter(memory)) {
       return;
     }
-    const normalized = normalizeNoteForReadDedupe(memory.note);
+    const normalized = normalizeText(memory.note);
     // Pinned rows always win their normalized slot, so we record them first
     // and let recent/search rows skip when they collide. We never dedupe an
     // empty normalized form (could happen for purely punctuation notes) so

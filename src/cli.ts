@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { normalizeText } from "./lib/dedupe.js";
 import { repointEdges } from "./lib/edges.js";
+import { parseMetadata } from "./lib/merge.js";
 import {
   findMemoriesMentioningAlias,
   mergeRepoKeys,
@@ -136,7 +137,7 @@ function autoDedupeExact(repo: string): number {
       const rows = db
         .prepare(
           `
-            SELECT rowid AS row_id, id, pinned, updated_at
+            SELECT rowid AS row_id, id, note, pinned, updated_at, metadata_json
             FROM memories
             WHERE repo = ? AND note_normalized = ? AND type = ? AND valid_to IS NULL
             ORDER BY pinned DESC, updated_at DESC, rowid DESC
@@ -145,8 +146,10 @@ function autoDedupeExact(repo: string): number {
         .all(repo, group.note_normalized, group.type) as Array<{
         row_id: number;
         id: string;
+        note: string;
         pinned: number;
         updated_at: number;
+        metadata_json: string;
       }>;
 
       // Keep the first row (pinned wins, then most recent), drop the rest.
@@ -154,12 +157,29 @@ function autoDedupeExact(repo: string): number {
       if (!keep) continue;
 
       const drop = db.prepare("DELETE FROM memories WHERE rowid = ?");
+      const saveHistory = db.prepare(
+        "UPDATE memories SET metadata_json = ? WHERE rowid = ?",
+      );
+      const now = Math.floor(Date.now() / 1000);
+      const metadata = parseMetadata(keep.metadata_json);
+      const changelog = metadata.changelog ?? [];
       for (const row of rest) {
         // Keep the duplicate's relationships on the surviving row.
         repointEdges(db, row.id, keep.id);
+        // Record what was removed, the way `dedupe_repo` does, so a wrong merge
+        // is recoverable from the surviving memory's history.
+        changelog.push({
+          at: now,
+          action: "deduped",
+          similarity: 1,
+          merged_from: row.row_id,
+          previous_note: row.note,
+        });
         drop.run(row.row_id);
         removed += 1;
       }
+      metadata.changelog = changelog;
+      saveHistory.run(JSON.stringify(metadata), keep.row_id);
     }
   });
   tx();
