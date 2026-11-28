@@ -20,11 +20,24 @@ const DEFAULT_CANDIDATE_LIMIT = 200;
  * Lower-case, strip punctuation, collapse whitespace. Used both for storage
  * (`memories.note_normalized`) and for live similarity comparisons so the two
  * code paths stay in lockstep.
+ *
+ * Letters and digits of every script are kept. An earlier version kept only
+ * `a-z0-9`, so a note in Japanese or Russian normalized to an empty string, two
+ * unrelated notes compared as identical, and one was merged into the other. For
+ * ASCII input the result is unchanged (checked exhaustively over all 3-character
+ * ASCII strings), so existing rows of English notes do not need rewriting.
+ *
+ * NFC makes a precomposed and a decomposed accent (`é` and `e` + U+0301) compare
+ * equal. Combining marks are letters' companions, so `\p{M}` is kept.
+ *
+ * Changing this changes what is stored in `note_normalized`; migration 015
+ * recomputes it for rows written under the old rule.
  */
 export function normalizeText(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -76,7 +89,9 @@ export function similarity(a: string, b: string): number {
   const normalizedA = normalizeText(a);
   const normalizedB = normalizeText(b);
   if (!normalizedA && !normalizedB) {
-    return 1;
+    // Both are only punctuation or symbols. They are the same note only if the
+    // raw text is the same, otherwise "!!!" and "???" would merge.
+    return a.trim() === b.trim() ? 1 : 0;
   }
   if (!normalizedA || !normalizedB) {
     return 0;

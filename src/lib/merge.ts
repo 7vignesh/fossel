@@ -27,7 +27,7 @@ export interface MergePlanEntry {
   similarity: number;
 }
 
-interface MetadataChangelogEntry {
+export interface MetadataChangelogEntry {
   at: number;
   action: "merged" | "created" | "deduped";
   similarity?: number;
@@ -35,7 +35,7 @@ interface MetadataChangelogEntry {
   merged_from?: number;
 }
 
-interface StoredMetadata {
+export interface StoredMetadata {
   changelog?: MetadataChangelogEntry[];
   [key: string]: unknown;
 }
@@ -51,7 +51,7 @@ export function parseTags(raw: string): string[] {
   }
 }
 
-function parseMetadata(raw: string): StoredMetadata {
+export function parseMetadata(raw: string): StoredMetadata {
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {

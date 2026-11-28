@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMigrations } from "../src/db/migrate.js";
+import { normalizeText } from "../src/lib/dedupe.js";
 
 export interface TestDb {
   db: Database.Database;
@@ -80,7 +81,7 @@ export function insertMemory(
     now,
     options.pinned ? 1 : 0,
     JSON.stringify(options.metadata ?? {}),
-    note.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim(),
+    normalizeText(note),
   );
   return Number(result.lastInsertRowid);
 }
