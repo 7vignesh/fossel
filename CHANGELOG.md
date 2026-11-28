@@ -34,6 +34,13 @@ All notable changes to Fossel are recorded in this file.
   argument against the options they accept and exit 1 with a message (and a
   "did you mean" hint when one is close) before touching the database.
   `fossel <command> --help` prints usage instead of running the command.
+- **The landing page loaded an unpinned third-party script and showed two
+  empty icon boxes (#126).** `lucide@latest` is now pinned to 1.81.0 with a
+  Subresource Integrity hash, so a new upstream release cannot change what runs
+  on the page. Lucide dropped its GitHub icon, which left the two GitHub
+  buttons with a blank space and a console warning; they use the GitHub mark
+  as inline SVG. README examples use `acme/storefront` instead of a real
+  project name.
 
 ## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed
 

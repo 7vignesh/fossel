@@ -390,11 +390,11 @@ Every original tool is still available for power users.
 `summarize_repo_context`:
 
 ```json
-{ "repo": "RocketChat/Rocket.Chat" }
+{ "repo": "acme/storefront" }
 ```
 
 ```md
-Fossel Context Summary: RocketChat/Rocket.Chat
+Fossel Context Summary: acme/storefront
 
 📌 Pinned
 - (12) Always run test matrix before merge.
