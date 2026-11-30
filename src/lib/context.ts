@@ -29,7 +29,7 @@ export interface ContextRow extends MemoryRecord {
 /** How many of the top FTS hits seed the one-hop edge expansion. Kept small so
  * traversal expands from the strongest anchors rather than the whole result
  * set, which would blur the signal. */
-const EDGE_SEED_COUNT = 3;
+export const EDGE_SEED_COUNT = 3;
 
 const SECTION_TITLES: Record<MemoryType, string> = {
   convention: "Conventions",

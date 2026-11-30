@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
+import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import {
   findMemoriesMentioningAlias,
   mergeRepoKeys,
@@ -454,7 +455,11 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   doctor: ["--fix"],
   stats: [],
   compact: ["--dry-run", "--purge-superseded"],
+  explain: [],
 };
+
+/** Commands whose positional arguments are the query text, not mistakes. */
+const QUERY_COMMANDS: readonly string[] = ["explain"];
 
 /** Edit distance, used only to suggest a fix for a mistyped option. */
 function editDistance(a: string, b: string): number {
@@ -490,6 +495,7 @@ export type ArgCheck =
 export function checkCommandArgs(command: string, args: string[]): ArgCheck {
   const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : [];
   let help = false;
+  let words = 0;
   for (const arg of args) {
     if (arg === "--help" || arg === "-h") {
       help = true;
@@ -499,6 +505,10 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
       continue;
     }
     if (!arg.startsWith("-")) {
+      if (QUERY_COMMANDS.includes(command)) {
+        words += 1;
+        continue;
+      }
       return { ok: false, message: `Unexpected argument for ${command}: ${arg}` };
     }
     const close = allowed
@@ -508,6 +518,9 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
     const accepts =
       allowed.length === 0 ? `${command} takes no options` : `${command} accepts ${allowed.join(", ")}`;
     return { ok: false, message: `Unknown option for ${command}: ${arg}${hint}. ${accepts}.` };
+  }
+  if (QUERY_COMMANDS.includes(command) && words === 0 && !help) {
+    return { ok: false, message: `${command} needs a query, e.g. fossel ${command} "how do we deploy"` };
   }
   return { ok: true, help };
 }
@@ -587,8 +600,16 @@ function runCompact(options: { dryRun: boolean; purgeSuperseded: boolean }): voi
   closeDb();
 }
 
+function runExplain(query: string): void {
+  initDb(resolveDbPath());
+  const db = getDb();
+  const resolved = resolveRepo(process.cwd(), db);
+  console.log(formatExplainReport(explainQuery(db, resolved.canonical, query)).join("\n"));
+  closeDb();
+}
+
 const USAGE =
-  "Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded]]";
+  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>"]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -634,6 +655,8 @@ async function main(): Promise<void> {
         dryRun: parseFlag(args, "dry-run"),
         purgeSuperseded: parseFlag(args, "purge-superseded"),
       });
+    } else if (command === "explain") {
+      runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
     } else {
       runStats();
     }

@@ -411,7 +411,7 @@
       "title": "Usage.",
       "command": "fossel --help",
       "exitCode": 0,
-      "output": "Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded]]"
+      "output": "Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\"]"
     },
     {
       "id": "cli-init",
@@ -460,7 +460,7 @@
       "title": "An unknown command.",
       "command": "fossel frobnicate",
       "exitCode": 1,
-      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded]]"
+      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\"]"
     }
   ]
 }
