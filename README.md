@@ -434,6 +434,9 @@ npx -y fossel          # MCP server over stdio
 npx -y fossel init     # onboarding + canonical key + safe alias merge
 npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
+npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
+npx -y fossel explain "how do we deploy"  # why a query matched, or missed
+npx -y fossel inspect  # browse, search and delete memories in the terminal
 ```
 
 ### `fossel init`
@@ -455,6 +458,77 @@ Pass `--fix` to apply safe automated cleanup in one go: merge sibling repo keys,
 ### `fossel stats`
 
 Read-only summary for the current repo: live / superseded / pinned counts, counts by memory type, stale (never accessed) and code-drift counts, the most frequent tags and entities, and the database size. It never modifies memories.
+
+### `fossel compact`
+
+Shrinks the database. It removes exact duplicate memories (same repo, type and normalized text) in **every** repo, runs the FTS5 `optimize` command, checkpoints the write-ahead log and runs `VACUUM`, then prints entry counts and the size before and after, including the write-ahead log.
+
+```text
+Compaction complete.
+
+Exact duplicates removed: 2998
+  proj: 2998
+Superseded memories purged: 0
+Entries: 3000 -> 2
+Database size: 2.8 MB -> 1.0 MB (reclaimed 1.8 MB)
+```
+
+- `--dry-run` prints what would be removed and changes nothing, including the file.
+- `--purge-superseded` also deletes memories replaced through `supersede_memory`. Without it they are kept, because they are the history that tool promises.
+- The survivor of a duplicate group is the pinned memory, then the newest. Its relationships move to it and its history records what was merged. Near-duplicates are not touched; use `dedupe_repo` for those.
+- A second run removes nothing.
+
+### `fossel explain`
+
+Shows how a query is answered for the current repo, so you can see why a memory did not come back.
+
+```bash
+npx -y fossel explain "alert messages slack"
+```
+
+```text
+Query: "alert messages slack"
+Repo: proj
+Tokens: alert, messages, slack
+Lead tier: OR
+Rows by tier: exact 0, OR 1, stemmed-prefix 0
+Vector leg: off (set FOSSEL_EMBEDDINGS=1)
+Latency: 8692 us
+
+#  id  tier  bm25     rrf      legs   note
+1  1   OR    -0.8274  0.01639  fts#1  Alerts go to the oncall channel in Slack
+```
+
+- **tier** is the FTS5 pass that found the row: `exact` (every term present), `OR` (any term present, used when no row has every term) or `stemmed-prefix` (`alert*` for `alerts`, which fills leftover slots only).
+- **bm25** is SQLite's raw `bm25()` value. More negative is a better match.
+- **rrf** is the fused score from the same weighted Reciprocal Rank Fusion `get_context` uses. **legs** shows the position in each leg that returned the row (`fts`, `vector`, `entity`, `edge`).
+- **Latency** is retrieval plus fusion, in microseconds.
+- It uses the same weights and legs as `get_context` (limit 8) and does not record access, so running it never changes the stale count. The query is every word after `explain`, so quotes are optional.
+
+### `fossel inspect`
+
+A small interactive inspector for the terminal. It uses only Node's `readline` and plain ANSI colour, and starts on the current repo (or on all repos when this repo has no memories yet).
+
+| Command | What it does |
+|---------|--------------|
+| `repos` | List repos with live, superseded and pinned counts. |
+| `repo <key\|all>` | Limit the other commands to one repo, or to all. |
+| `list [n]` | Newest memories in scope, pinned first (default 20, at most 200). |
+| `show <id>` | Print one memory in full: note, tags, dates, access and history. |
+| `search <query>` | Run a live query and show the `explain` report. Needs a single repo. |
+| `stale [days]` | Unpinned memories never returned by a query and older than N days (default 90). |
+| `delete <id>` | Ask, then delete only if the next line is `y` or `yes`. |
+| `help`, `quit` | Show commands. Leave with `quit`, `exit`, `q` or Ctrl-D. |
+
+Ids are the numbers in the `id` column. Lookups are limited to the current scope and to live memories, so an id from another repo is refused until you switch with `repo`.
+
+It also works with piped input. The prompt and colour appear only on a terminal, so a script gets plain text:
+
+```bash
+printf 'list\nshow 2\nsearch pnpm workspaces\nquit\n' | npx -y fossel inspect
+```
+
+Anything other than `y` or `yes` after `delete` cancels, and so does the input ending, so a script cannot delete by accident. Set `NO_COLOR` to turn colour off on a terminal.
 
 ---
 

@@ -6,6 +6,20 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **`fossel compact` (#133).** Removes exact duplicate memories in every repo,
+  optionally deletes superseded ones (`--purge-superseded`), runs the FTS5
+  `optimize` command, checkpoints the WAL and runs `VACUUM`, then reports entry
+  counts and bytes reclaimed. `--dry-run` changes nothing. The duplicate logic
+  that `init` and `doctor --fix` use moved to `src/lib/compact.ts` unchanged.
+- **`fossel explain "<query>"` (#134).** Prints which FTS5 tier matched each
+  result (`exact`, `OR`, `stemmed-prefix`), the raw BM25 value, the fused RRF
+  score, the position in each retrieval leg, and latency in microseconds.
+  `searchFts` now also returns the tier per row; rows and ranking are unchanged
+  and the benchmark snapshots still match.
+- **`fossel inspect` (#135).** A terminal inspector built on `node:readline`
+  with no new dependency: `repos`, `repo`, `list`, `show`, `search`, `stale`
+  and `delete`. Delete needs an explicit `y` on the next line; piped input gets
+  plain text and cannot delete by accident.
 - **`fossel --version` (and `-v`)** prints the installed version (#120).
 
 ### Fixed
