@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync, appendFileSync, statSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
@@ -14,6 +15,12 @@ import {
   resolveRepo,
 } from "./lib/repo.js";
 import { gatherHealthMetrics, gatherRepoStats } from "./lib/stats.js";
+import {
+  createInspectorState,
+  finishInspector,
+  inspectorBanner,
+  runInspectorCommand,
+} from "./lib/inspector.js";
 import { getVersion } from "./lib/version.js";
 
 const DEFAULT_DB_PATH = join(homedir(), ".fossel", "memory.db");
@@ -456,6 +463,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   stats: [],
   compact: ["--dry-run", "--purge-superseded"],
   explain: [],
+  inspect: [],
 };
 
 /** Commands whose positional arguments are the query text, not mistakes. */
@@ -608,8 +616,46 @@ function runExplain(query: string): void {
   closeDb();
 }
 
+/**
+ * Interactive inspector. The same loop serves a terminal and piped input: the
+ * prompt and colour appear only on a TTY, and every command is handled by
+ * `runInspectorCommand`, which is tested without a terminal.
+ */
+async function runInspect(): Promise<void> {
+  initDb(resolveDbPath());
+  const db = getDb();
+  const resolved = resolveRepo(process.cwd(), db);
+  const known = db.prepare("SELECT 1 FROM memories WHERE repo = ? LIMIT 1").get(resolved.canonical);
+  const state = createInspectorState(known ? resolved.canonical : null);
+
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const color = interactive && !process.env.NO_COLOR;
+  const print = (lines: string[]): void => {
+    if (lines.length > 0) console.log(lines.join("\n"));
+  };
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive });
+  const prompt = (): void => {
+    if (!interactive) return;
+    rl.setPrompt(state.pendingDelete !== null ? "confirm [y/N]> " : "fossel> ");
+    rl.prompt();
+  };
+
+  print(inspectorBanner(db, state));
+  prompt();
+  for await (const line of rl) {
+    const result = runInspectorCommand(db, state, line, { color });
+    print(result.lines);
+    if (result.quit) break;
+    prompt();
+  }
+  print(finishInspector(state));
+  rl.close();
+  closeDb();
+}
+
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>"]';
+  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | inspect]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -655,6 +701,8 @@ async function main(): Promise<void> {
         dryRun: parseFlag(args, "dry-run"),
         purgeSuperseded: parseFlag(args, "purge-superseded"),
       });
+    } else if (command === "inspect") {
+      await runInspect();
     } else if (command === "explain") {
       runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
     } else {
