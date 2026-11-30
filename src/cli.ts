@@ -5,9 +5,8 @@ import { join } from "node:path";
 import { existsSync, readFileSync, appendFileSync, statSync } from "node:fs";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
+import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
-import { repointEdges } from "./lib/edges.js";
-import { parseMetadata } from "./lib/merge.js";
 import {
   findMemoriesMentioningAlias,
   mergeRepoKeys,
@@ -104,87 +103,6 @@ function findMergeCandidates(canonical: string): SiblingRepo[] {
     const otherTail = row.repo.split("/").at(-1) ?? row.repo;
     return otherTail === tail || otherTail === canonical || row.repo === tail;
   });
-}
-
-/**
- * Collapse exact-text duplicate memories under `repo`. Returns the number of
- * rows removed. Runs inside a single transaction so an interruption can't
- * leave the DB half-merged.
- *
- * "Exact" here means same `note_normalized` and same `memory_type`. Near
- * duplicates remain available via `dedupe_repo` with a similarity threshold.
- */
-function autoDedupeExact(repo: string): number {
-  const db = getDb();
-  const groups = db
-    .prepare(
-      `
-        SELECT note_normalized, type, COUNT(*) AS count
-        FROM memories
-        WHERE repo = ? AND note_normalized != '' AND valid_to IS NULL
-        GROUP BY note_normalized, type
-        HAVING COUNT(*) > 1
-      `,
-    )
-    .all(repo) as Array<{ note_normalized: string; type: string; count: number }>;
-
-  if (groups.length === 0) {
-    return 0;
-  }
-
-  let removed = 0;
-  const tx = db.transaction(() => {
-    for (const group of groups) {
-      const rows = db
-        .prepare(
-          `
-            SELECT rowid AS row_id, id, note, pinned, updated_at, metadata_json
-            FROM memories
-            WHERE repo = ? AND note_normalized = ? AND type = ? AND valid_to IS NULL
-            ORDER BY pinned DESC, updated_at DESC, rowid DESC
-          `,
-        )
-        .all(repo, group.note_normalized, group.type) as Array<{
-        row_id: number;
-        id: string;
-        note: string;
-        pinned: number;
-        updated_at: number;
-        metadata_json: string;
-      }>;
-
-      // Keep the first row (pinned wins, then most recent), drop the rest.
-      const [keep, ...rest] = rows;
-      if (!keep) continue;
-
-      const drop = db.prepare("DELETE FROM memories WHERE rowid = ?");
-      const saveHistory = db.prepare(
-        "UPDATE memories SET metadata_json = ? WHERE rowid = ?",
-      );
-      const now = Math.floor(Date.now() / 1000);
-      const metadata = parseMetadata(keep.metadata_json);
-      const changelog = metadata.changelog ?? [];
-      for (const row of rest) {
-        // Keep the duplicate's relationships on the surviving row.
-        repointEdges(db, row.id, keep.id);
-        // Record what was removed, the way `dedupe_repo` does, so a wrong merge
-        // is recoverable from the surviving memory's history.
-        changelog.push({
-          at: now,
-          action: "deduped",
-          similarity: 1,
-          merged_from: row.row_id,
-          previous_note: row.note,
-        });
-        drop.run(row.row_id);
-        removed += 1;
-      }
-      metadata.changelog = changelog;
-      saveHistory.run(JSON.stringify(metadata), keep.row_id);
-    }
-  });
-  tx();
-  return removed;
 }
 
 const HINT_MARKER = "<!-- fossel:get_context -->";
@@ -287,7 +205,7 @@ function runInit(options: { autoDedupe: boolean }): void {
 
   let autoMerged = 0;
   if (options.autoDedupe) {
-    autoMerged = autoDedupeExact(resolved.canonical);
+    autoMerged = dedupeExact(db, resolved.canonical);
   }
 
   const countRow = db
@@ -515,7 +433,7 @@ function runDoctor(options: { fix: boolean }): void {
   }
 
   // 2. Auto-dedupe exact duplicates.
-  const removed = autoDedupeExact(resolved.canonical);
+  const removed = dedupeExact(db, resolved.canonical);
 
   console.log("Applied fixes:");
   console.log(`  merged repo memory rows:  ${movedMemories}`);
@@ -535,6 +453,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   init: ["--no-dedupe"],
   doctor: ["--fix"],
   stats: [],
+  compact: ["--dry-run", "--purge-superseded"],
 };
 
 /** Edit distance, used only to suggest a fix for a mistyped option. */
@@ -662,7 +581,14 @@ function runStats(): void {
   closeDb();
 }
 
-const USAGE = "Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats]";
+function runCompact(options: { dryRun: boolean; purgeSuperseded: boolean }): void {
+  initDb(resolveDbPath());
+  console.log(formatCompactReport(compactMemories(getDb(), options)).join("\n"));
+  closeDb();
+}
+
+const USAGE =
+  "Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded]]";
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -703,6 +629,11 @@ async function main(): Promise<void> {
       runInit({ autoDedupe: !parseFlag(args, "no-dedupe") });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });
+    } else if (command === "compact") {
+      runCompact({
+        dryRun: parseFlag(args, "dry-run"),
+        purgeSuperseded: parseFlag(args, "purge-superseded"),
+      });
     } else {
       runStats();
     }
