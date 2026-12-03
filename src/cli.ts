@@ -10,12 +10,6 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import {
-  isStopHookActive,
-  isSupportedHookEvent,
-  parseHookPayload,
-  runHook,
-} from "./lib/hook.js";
-import {
   findMemoriesMentioningAlias,
   mergeRepoKeys,
   resolveRepo,
@@ -470,14 +464,10 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   compact: ["--dry-run", "--purge-superseded"],
   explain: [],
   inspect: [],
-  hook: [],
 };
 
 /** Commands whose positional arguments are the query text, not mistakes. */
 const QUERY_COMMANDS: readonly string[] = ["explain"];
-
-/** Commands that take one positional argument (a query or hook event). */
-const POSITIONAL_COMMANDS: readonly string[] = ["explain", "hook"];
 
 /** Edit distance, used only to suggest a fix for a mistyped option. */
 function editDistance(a: string, b: string): number {
@@ -523,7 +513,7 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
       continue;
     }
     if (!arg.startsWith("-")) {
-      if (POSITIONAL_COMMANDS.includes(command)) {
+      if (QUERY_COMMANDS.includes(command)) {
         words += 1;
         continue;
       }
@@ -536,23 +526,6 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
     const accepts =
       allowed.length === 0 ? `${command} takes no options` : `${command} accepts ${allowed.join(", ")}`;
     return { ok: false, message: `Unknown option for ${command}: ${arg}${hint}. ${accepts}.` };
-  }
-  if (command === "hook") {
-    if (words === 0 && !help) {
-      return {
-        ok: false,
-        message: "hook needs an event, e.g. fossel hook SessionStart",
-      };
-    }
-    if (words > 1) {
-      return { ok: false, message: "hook takes exactly one event." };
-    }
-    if (words === 1 && !help) {
-      const event = args.find((arg) => !arg.startsWith("-"));
-      if (event !== undefined && !isSupportedHookEvent(event)) {
-        return { ok: false, message: `Unknown hook event: ${event}` };
-      }
-    }
   }
   if (QUERY_COMMANDS.includes(command) && words === 0 && !help) {
     return { ok: false, message: `${command} needs a query, e.g. fossel ${command} "how do we deploy"` };
@@ -643,41 +616,6 @@ function runExplain(query: string): void {
   closeDb();
 }
 
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY) {
-    return "";
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-/**
- * `fossel hook <event>`: read the client's JSON payload, run the gated recall
- * or Stop check, and print the client-specific response. Every failure path is
- * silent and exits 0 so a hook can never block the agent.
- */
-async function runHookCommand(eventArg: string): Promise<void> {
-  try {
-    const raw = await readStdin();
-    const payload = parseHookPayload(raw);
-    // Claude sets stop_hook_active when a Stop hook already forced a turn.
-    // Exit before opening the DB or touching state so the nudge cannot loop.
-    if (isStopHookActive(payload)) {
-      return;
-    }
-    initDb(resolveDbPath());
-    const output = runHook({ eventArg, payload, db: getDb() });
-    if (output) {
-      process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
-    }
-  } catch {
-    // Fail open: no stdout, no non-zero exit.
-  }
-}
-
 /**
  * Interactive inspector. The same loop serves a terminal and piped input: the
  * prompt and colour appear only on a TTY, and every command is handled by
@@ -717,7 +655,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect]';
+  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | inspect]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -767,8 +705,6 @@ async function main(): Promise<void> {
       await runInspect();
     } else if (command === "explain") {
       runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
-    } else if (command === "hook") {
-      await runHookCommand(args[0]);
     } else {
       runStats();
     }
@@ -795,4 +731,4 @@ if (isDirectEntry) {
   });
 }
 
-export { runDoctor, runInit, runHookCommand };
+export { runDoctor, runInit };
