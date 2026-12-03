@@ -81,6 +81,12 @@ export interface FetchContextOptions {
   driftWeight?: number;
   /** Workspace to check drift against. Only read when `driftWeight > 0`. */
   cwd?: string;
+  /** Skip pinned and recent rows, returning only query matches. Used by the
+   * first-prompt hook so it never pads a query with unrelated recent memory. */
+  searchOnly?: boolean;
+  /** Set false when a caller will record access only for rows it actually
+   * displays (the hook filters candidates before injection). Defaults true. */
+  recordAccess?: boolean;
 }
 
 /**
@@ -168,17 +174,19 @@ export function fetchRepoContext(
     rows.push({ ...memory, source, rank });
   };
 
-  const pinned = db
-    .prepare(
-      `
-        SELECT rowid AS row_id, id, repo, type, note, tags, created_at, updated_at, pinned
-        FROM memories
-        WHERE repo = ? AND pinned = 1 AND valid_to IS NULL
-        ORDER BY updated_at DESC
-        LIMIT ?
-      `,
-    )
-    .all(repo, fetchLimit) as MemoryRecord[];
+  const pinned = options.searchOnly
+    ? []
+    : (db
+        .prepare(
+          `
+            SELECT rowid AS row_id, id, repo, type, note, tags, created_at, updated_at, pinned
+            FROM memories
+            WHERE repo = ? AND pinned = 1 AND valid_to IS NULL
+            ORDER BY updated_at DESC
+            LIMIT ?
+          `,
+        )
+        .all(repo, fetchLimit) as MemoryRecord[]);
   for (const row of pinned) {
     push(row, "pinned");
   }
@@ -187,7 +195,7 @@ export function fetchRepoContext(
   // so relevant matches lead and recent rows only fill leftover slots; without
   // a query, recent fills immediately (pinned + recent context block).
   const pushRecent = () => {
-    if (rows.length >= limit) {
+    if (options.searchOnly || rows.length >= limit) {
       return;
     }
     const recent = db
@@ -353,7 +361,9 @@ export function fetchRepoContext(
   }
 
   const accessedIds = rows.slice(0, limit).map(r => r.row_id);
-  recordAccess(db, accessedIds);
+  if (options.recordAccess !== false) {
+    recordAccess(db, accessedIds);
+  }
 
   return rows.slice(0, limit);
 }
