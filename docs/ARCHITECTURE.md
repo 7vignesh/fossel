@@ -101,6 +101,17 @@ vector weight is **coupled to embedder quality and was chosen by sweeping it
 against the benchmark** (`npx tsx bench/sweep.ts`), not by feel. If the
 embedder changes, re-sweep it.
 
+### Drift ranking
+
+`get_context` multiplies the fused score of a memory by `1 + DEFAULT_DRIFT_WEIGHT`
+(0.02) when a file it references has changed since the memory was written
+(`findStaleFileRefs`). Adjacent RRF ranks differ by about 1.5%, so the bonus
+reorders near-ties and cannot override a clear lexical winner. The weight was
+picked from a sweep (`npx tsx bench/drift.ts --sweep`), where 0.0165-0.03 is a
+plateau and 0.04 upward starts demoting correct unchanged memories. It applies
+only to `get_context` in a git workspace, only to the top 16 fused candidates,
+and not to `search_memory`.
+
 ## The migration model
 
 `migrate.ts` is the runtime source of truth: an ordered array of **named**

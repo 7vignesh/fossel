@@ -6,6 +6,13 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Drift-aware ranking in `get_context` (#30).** A memory whose referenced
+  file changed since it was written gets its fused score multiplied by 1.02, so
+  it wins near-ties. Weight chosen from `npx tsx bench/drift.ts --sweep`:
+  `contested` MRR 0.5 -> 1.0, every other category unchanged, `repo-memory`
+  snapshot unchanged. Checks only the top 16 candidates and does nothing outside
+  a git workspace. Cost: git subprocess calls on each query that has file
+  references.
 - **`fossel compact` (#133).** Removes exact duplicate memories in every repo,
   optionally deletes superseded ones (`--purge-superseded`), runs the FTS5
   `optimize` command, checkpoints the WAL and runs `VACUUM`, then reports entry

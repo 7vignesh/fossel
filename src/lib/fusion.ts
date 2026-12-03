@@ -108,6 +108,28 @@ export function recencyDecay(ageSeconds: number, halfLifeDays: number): number {
   return Math.pow(0.5, ageDays / halfLifeDays);
 }
 
+/**
+ * Score bonus for a memory whose referenced file has changed since the memory
+ * was written (#30): the fused score is multiplied by `1 + weight`. 0 disables
+ * the signal.
+ *
+ * Chosen with `npx tsx bench/drift.ts --sweep` on the git-drift dataset. Fused
+ * RRF scores of adjacent ranks differ by about 1.5%, so a small multiplier only
+ * reorders near-ties and cannot override a clear lexical winner. Contested MRR
+ * (a drifted memory at rank 2 behind an unchanged near-tie) goes 0.5 -> 1.0
+ * for any weight from 0.0165 to 0.03. From 0.04 up the boost starts beating
+ * genuine lexical winners and the `unchanged` category falls from MRR 1.0 to
+ * 0.833. 0.02 sits inside the plateau, away from both edges.
+ *
+ * Limits of the evidence: the plateau comes from two contested queries whose
+ * fixtures were written to encode "the drifted memory is the intended answer",
+ * so this shows the signal works when that is true, not that it is true in
+ * general. It also costs git calls per query (see DRIFT_CANDIDATES in
+ * `context.ts`). Outside a git workspace the signal is absent and ranking is
+ * unchanged.
+ */
+export const DEFAULT_DRIFT_WEIGHT = 0.02;
+
 export interface FusionWeights {
   fts: number;
   vector: number;

@@ -137,8 +137,11 @@ state and reports two things:
 1. **Drift detection** — per state, whether `findStaleFileRefs` classifies the
    file as drifted or not. This is the signal #30 will rank on, so its accuracy
    is the number that matters here, not a ranking figure.
-2. **FTS retrieval by drift category** — the pre-ranking baseline a drift-aware
-   ranking change must beat without regressing the `unchanged` category.
+2. **Retrieval by drift category** — with the drift ranking weight
+   (`DEFAULT_DRIFT_WEIGHT`, #30) applied. The `contested` category holds two
+   near-tied memories where the drifted one is the intended answer: MRR 0.5
+   without the signal, 1.0 with it, while `unchanged` stays at 1.0.
+   `npx tsx bench/drift.ts --sweep` prints the same metrics across weights.
 
 The runner skips cleanly when git is unavailable, so a git-less CI runner does
 not fail on it. Line-ending normalization in `--check` keeps it stable across

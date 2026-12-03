@@ -56,7 +56,7 @@
 <h2>7. Detect code drift</h2>
 <p>A memory that says "the auth middleware in <code>src/auth.ts</code> rejects expired tokens" goes wrong when that file changes. When you save a note inside a git repository, Fossel finds the file paths in it (names ending in a recognized code or config extension) and records each file's git blob hash at that moment.</p>
 <p>On every <code>get_context</code>, Fossel compares those hashes with the files now. A memory whose file has changed gets a marker: <code>⚠ may be stale</code>, and <em>has uncommitted changes</em> when the edit is not committed yet. A path that git cannot resolve (an untracked, ignored or non-existent file) gets a different marker, <code>ⓘ unverified</code>, because it was never checked, and the absence of a warning there means nothing.</p>
-<p>Both markers are advisories. Fossel does not hide or rewrite the memory. Outside a git repository nothing is recorded and nothing is flagged.</p>
+<p>Both markers are advisories. Fossel does not hide or rewrite the memory. When a query ranks two memories almost equally, <code>get_context</code> puts the one whose file has changed first, on the assumption that code you are touching is more relevant. Outside a git repository nothing is recorded and nothing is flagged.</p>
 <tool-example step="get-context-drift"></tool-example>
 <tool-example step="get-context-drift-dirty"></tool-example>
 <p>Only <code>get_context</code> shows these markers. <code>search_memory</code> and <code>get_repo_context</code> do not. <code>fossel stats</code> reports a count of memories whose files have drifted.</p>

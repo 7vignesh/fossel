@@ -3,13 +3,15 @@
  *
  *   npm run bench:drift            # run and refresh the snapshot
  *   npm run bench:drift -- --check # fail on drift vs the committed snapshot
+ *   npx tsx bench/drift.ts --sweep # sweep the drift ranking weight (#30)
  *
  * Reports two things for the committed git-drift fixtures:
  *
  *  1. Drift detection accuracy per state — does `findStaleFileRefs` correctly
  *     classify each memory's file as drifted or not.
- *  2. FTS retrieval metrics per drift category — the pre-ranking baseline that
- *     #30 (drift-aware ranking) will have to beat.
+ *  2. Retrieval metrics per drift category, with the drift ranking weight (#30)
+ *     applied. `--sweep` shows the same metrics across weights, including 0
+ *     (the pre-#30 baseline).
  *
  * Results go to bench/results/git-drift.json so a change shows up as a diff.
  * Skips cleanly when git is unavailable, so a git-less CI runner does not fail.
@@ -48,6 +50,29 @@ interface Snapshot {
   };
 }
 
+function sweep(dataset: DriftDataset, limit: number): void {
+  console.log(`Sweeping the drift weight on ${dataset.name}`);
+  console.log("weight  overall MRR  contested MRR  contested hit@1  unchanged MRR  other MRR");
+  for (const weight of [0, 0.01, 0.015, 0.0165, 0.017, 0.02, 0.03, 0.04, 0.05, 0.1, 0.5]) {
+    const ingest = ingestDrift(dataset);
+    try {
+      const r = scoreDriftRetrieval(ingest, dataset, limit, weight);
+      const c = r.byCategory.contested;
+      const u = r.byCategory.unchanged;
+      const others = Object.entries(r.byCategory).filter(
+        ([name]) => name !== "contested" && name !== "unchanged",
+      );
+      const otherMrr = others.reduce((sum, [, m]) => sum + m.mrr * m.queries, 0) /
+        others.reduce((sum, [, m]) => sum + m.queries, 0);
+      console.log(
+        `${String(weight).padEnd(6)}  ${r.search.mrr.toFixed(3).padEnd(11)}  ${c.mrr.toFixed(3).padEnd(13)}  ${c.hitRate[1].toFixed(2).padEnd(15)}  ${u.mrr.toFixed(3).padEnd(13)}  ${otherMrr.toFixed(3)}`,
+      );
+    } finally {
+      ingest.cleanup();
+    }
+  }
+}
+
 function main(): void {
   const check = process.argv.includes("--check");
 
@@ -60,6 +85,11 @@ function main(): void {
     readFileSync(join(HERE, "datasets", "git-drift.json"), "utf8"),
   ) as DriftDataset;
   const limit = 10;
+
+  if (process.argv.includes("--sweep")) {
+    sweep(dataset, limit);
+    return;
+  }
 
   console.log(`Dataset: ${dataset.name}`);
   console.log(
@@ -88,7 +118,7 @@ function main(): void {
       }
     }
 
-    console.log("\nFTS retrieval by drift category (search surface, pre-ranking baseline)");
+    console.log("\nRetrieval by drift category (search surface, default drift weight)");
     const cats = Object.keys(retrieval.byCategory).sort();
     for (const cat of cats) {
       const m = retrieval.byCategory[cat];

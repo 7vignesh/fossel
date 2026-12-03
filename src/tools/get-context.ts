@@ -30,6 +30,7 @@ export function registerGetContextTool(server: McpServer): void {
         const rows = fetchRepoContext(db, resolved.canonical, limit, query, {
           tags,
           tagMatch,
+          cwd: getWorkspaceRoot(),
         });
         // Flag any memory whose referenced files have changed since it was
         // written. Fails safe to no advisories outside a git repo.

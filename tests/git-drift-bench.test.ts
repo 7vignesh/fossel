@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { fetchRepoContext } from "../src/lib/context.js";
+import { DEFAULT_DRIFT_WEIGHT } from "../src/lib/fusion.js";
 import {
   DRIFT_STATES,
   gitAvailable,
@@ -83,12 +86,11 @@ test("the harness is deterministic across repeated runs", { skip: !GIT }, () => 
   assert.deepEqual(a.retrieval.search, b.retrieval.search);
 });
 
-test("every drift query retrieves its target memory (pre-ranking baseline)", { skip: !GIT }, () => {
+test("every drift query retrieves its target memory", { skip: !GIT }, () => {
   const ingest = ingestDrift(DATASET);
   try {
     const retrieval = scoreDriftRetrieval(ingest, DATASET);
-    // The fixtures are written so plain FTS already finds every target; a
-    // drift-aware ranking change (#30) must not regress this.
+    // Plain FTS already finds every target; drift ranking (#30) must not lose any.
     assert.equal(retrieval.search.hitRate[5], 1, "every query should hit@5 before ranking changes");
   } finally {
     ingest.cleanup();
@@ -114,6 +116,55 @@ test("a working-tree-dirty file reverts to clean when the edit is undone", { ski
       stale.misclassified.some((m) => m.key === dirty.key && m.detectedDrift === false),
       "restoring the file should clear its working-tree drift",
     );
+  } finally {
+    ingest.cleanup();
+  }
+});
+
+// --- drift-aware ranking (#30) ------------------------------------------------
+
+function firstSearchKey(ingest: ReturnType<typeof ingestDrift>, query: string, weight: number, cwd?: string): string | undefined {
+  const rows = fetchRepoContext(ingest.db, DATASET.repo, 10, query, { driftWeight: weight, cwd });
+  const top = rows.find((row) => row.source === "search");
+  return top ? ingest.rowIdToKey.get(top.row_id) : undefined;
+}
+
+test("drift weight lifts a drifted near-tie to rank 1, and weight 0 does not", { skip: !GIT }, () => {
+  const ingest = ingestDrift(DATASET);
+  try {
+    for (const id of ["q-contested-worker", "q-contested-ratelimit"]) {
+      const q = DATASET.queries.find((x) => x.id === id)!;
+      assert.notEqual(firstSearchKey(ingest, q.query, 0, ingest.dir), q.relevant[0], `${id}: baseline`);
+      assert.equal(firstSearchKey(ingest, q.query, DEFAULT_DRIFT_WEIGHT, ingest.dir), q.relevant[0], `${id}: default weight`);
+    }
+  } finally {
+    ingest.cleanup();
+  }
+});
+
+test("drift ranking fails safe: no cwd, or a non-git cwd, leaves ranking unchanged", { skip: !GIT }, () => {
+  const ingest = ingestDrift(DATASET);
+  const plain = mkdtempSync(join(tmpdir(), "fossel-nogit-"));
+  try {
+    const q = DATASET.queries.find((x) => x.id === "q-contested-worker")!;
+    const baseline = firstSearchKey(ingest, q.query, 0);
+    assert.equal(firstSearchKey(ingest, q.query, DEFAULT_DRIFT_WEIGHT), baseline, "no cwd");
+    assert.equal(firstSearchKey(ingest, q.query, DEFAULT_DRIFT_WEIGHT, plain), baseline, "non-git cwd");
+  } finally {
+    rmSync(plain, { recursive: true, force: true });
+    ingest.cleanup();
+  }
+});
+
+test("drift ranking does not move non-contested categories", { skip: !GIT }, () => {
+  const ingest = ingestDrift(DATASET);
+  try {
+    const off = scoreDriftRetrieval(ingest, DATASET, 10, 0).byCategory;
+    const on = scoreDriftRetrieval(ingest, DATASET, 10).byCategory;
+    for (const category of Object.keys(off).filter((name) => name !== "contested")) {
+      assert.equal(on[category].mrr, off[category].mrr, `${category} MRR must not change`);
+    }
+    assert.equal(on.contested.mrr, 1);
   } finally {
     ingest.cleanup();
   }
