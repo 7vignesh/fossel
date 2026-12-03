@@ -13,8 +13,14 @@ export function registerResolveRepoTool(server: McpServer): void {
     "resolve_repo",
     {
       description:
-        "Return the canonical repo key for a working directory along with any aliases and the detected git remote. Useful for clients that want to display which repo Fossel is targeting before making other tool calls.",
+        "Use when you need to confirm which canonical repo key the current workspace resolves to, or when the user asks where memories are being stored. Returns the canonical key, aliases, working directory, detected git remote, and resolution source.",
       inputSchema: resolveRepoInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ cwd }) => {
       try {

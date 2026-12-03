@@ -34,8 +34,14 @@ export function registerConsolidateTool(server: McpServer): void {
     "consolidate_memory",
     {
       description:
-        "Analyze repo memories for stale, redundant, or contradicted entries. Returns a prompt-ready report with suggested actions. Does not modify any data — read-only analysis.",
+        "Use when the user asks to clean up or review memory quality, or when retrieval feels noisy or contradictory. Analyzes repo memories for stale, redundant, or contradicted entries and returns a prompt-ready report with suggested actions. Does not modify any data — read-only analysis.",
       inputSchema: consolidateInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ repo, max_candidates, stale_days }) => {
       try {

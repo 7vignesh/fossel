@@ -15,8 +15,14 @@ export function registerDeleteMemoryTool(server: McpServer): void {
     "delete_memory",
     {
       description:
-        "Delete a memory from storage by id. Accepts either the numeric row id or the legacy string id.",
+        "Permanently delete a memory by id, but only when it was stored by mistake or the user explicitly asks for deletion. For a fact that was true but is no longer true, use supersede_memory instead so the history survives. Accepts either the numeric row id or the legacy string id.",
       inputSchema: deleteMemoryInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ id }) => {
       try {

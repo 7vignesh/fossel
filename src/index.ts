@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getDb, initDb } from "./db/client.js";
+import { SERVER_INSTRUCTIONS } from "./lib/agent-guidance.js";
 import { fetchRepoContext, formatContext } from "./lib/context.js";
 import { resolveRepo } from "./lib/repo.js";
 import { getVersion } from "./lib/version.js";
@@ -91,10 +92,15 @@ export async function startServer(): Promise<void> {
   const dbPath = resolveDbPath();
   initDb(dbPath);
 
-  const server = new McpServer({
-    name: "fossel",
-    version: getVersion(),
-  });
+  const server = new McpServer(
+    {
+      name: "fossel",
+      version: getVersion(),
+    },
+    {
+      instructions: SERVER_INSTRUCTIONS,
+    },
+  );
 
   // Phase 1 ambient tools
   registerRememberTool(server);

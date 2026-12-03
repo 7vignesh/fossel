@@ -45,8 +45,14 @@ export function registerSupersedeMemoryTool(server: McpServer): void {
     "supersede_memory",
     {
       description:
-        "Tombstone a memory so it stops surfacing in live retrieval while preserving the row and its history (Zep invalidate-never-delete pattern). Accepts either the numeric row_id or the legacy nanoid string.",
+        "Use when a memory was true but is no longer true, including when remember reports that a new note contradicts or replaces an older one. Tombstones the old memory so it stops surfacing in live retrieval while preserving the row and its history (Zep invalidate-never-delete pattern). Pass superseded_by with the replacement memory's id when there is one. Accepts either the numeric row_id or the legacy nanoid string.",
       inputSchema: supersedeMemoryInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ id, superseded_by, reason }) => {
       try {

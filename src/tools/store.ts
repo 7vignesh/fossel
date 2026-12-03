@@ -22,8 +22,14 @@ export function registerStoreContextTool(server: McpServer): void {
     "store_context",
     {
       description:
-        "Store repository-specific contributor context such as bug fixes, conventions, and decisions. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.",
+        "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.",
       inputSchema: storeContextInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ repo, type, note: rawNote, tags }) => {
       try {

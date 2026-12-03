@@ -32,8 +32,14 @@ export function registerGetRepoContextTool(server: McpServer): void {
     "get_repo_context",
     {
       description:
-        "Get recent memories for a repository grouped by memory type. The repo argument is resolved to a canonical key automatically; omit it to use the current workspace.",
+        "Use when you need a complete, type-grouped view of a repo's memories rather than a query-ranked context block. The repo argument is resolved to a canonical key automatically; omit it to use the current workspace.",
       inputSchema: getRepoContextInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ repo, limit }) => {
       try {
