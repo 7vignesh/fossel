@@ -5,7 +5,7 @@
   <thead><tr><th>Command</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>fossel</code></td><td>Start the MCP server on stdio. This is what an MCP client launches.</td></tr>
-    <tr><td><code>fossel init [--no-dedupe]</code></td><td>Onboarding. Resolve the repo key, merge memories saved under older keys, remove exact duplicates (skip with <code>--no-dedupe</code>), add a starter memory if the whole database is empty, print the MCP config, and append a <code>get_context</code> hint to rule files that already exist.</td></tr>
+    <tr><td><code>fossel init [--no-dedupe] [--hooks]</code></td><td>Onboarding. Resolve the repo key, merge memories saved under older keys, remove exact duplicates (skip with <code>--no-dedupe</code>), add a starter memory if the whole database is empty, print the MCP config, and write the marked Fossel agent-guidance block to <code>AGENTS.md</code> and detected client rule files. Add <code>--hooks</code> to install client hooks, <code>--global</code> for home-directory configs, and <code>--claude</code>/<code>--cursor</code>/<code>--kiro</code> to filter clients.</td></tr>
     <tr><td><code>fossel hook &lt;event&gt;</code></td><td>Client hook entry point. Reads one JSON payload on stdin, writes the client-specific context response, and fails open on any error.</td></tr>
     <tr><td><code>fossel doctor [--fix]</code></td><td>Check the repo's health. Without <code>--fix</code> it changes nothing and exits 1 if it finds a problem. With <code>--fix</code> it merges sibling keys, rewrites stale mentions and removes exact duplicates.</td></tr>
     <tr><td><code>fossel stats</code></td><td>Print a read-only summary for the current repo.</td></tr>
@@ -21,11 +21,14 @@
 <cli-example id="cli-unknown"></cli-example>
 
 <h2><code>fossel init</code></h2>
-<p>Run it from the root of a repo. The output below is from a repo that already has an <code>AGENTS.md</code>, so <code>init</code> appends its hint there. It writes to rule files that already exist and never creates one. It looks for <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.cursor/rules</code>, <code>.cursor/rules.md</code>, <code>.windsurfrules</code>, <code>.windsurf/rules.md</code>, <code>.clinerules</code> and <code>.rules</code>. A marker comment makes the append idempotent.</p>
+<p>Run it from the root of a repo. It creates <code>AGENTS.md</code> when absent and writes a marked block (<code>&lt;!-- fossel:start --&gt;</code> … <code>&lt;!-- fossel:end --&gt;</code>) to detected rule files: <code>CLAUDE.md</code>, <code>.cursor/rules/fossel.md</code>, <code>.kiro/steering/fossel.md</code>, and the legacy <code>.windsurfrules</code>, <code>.clinerules</code> and <code>.rules</code>. Re-running replaces only the block and preserves everything outside it. The example below is from a repo that already had an <code>AGENTS.md</code>.</p>
 <cli-example id="cli-init"></cli-example>
-<p>Running it again changes nothing: no starter memory, no second hint.</p>
+<p>Running it again changes nothing: no starter memory, no duplicate block.</p>
 <cli-example id="cli-init-again"></cli-example>
 <p>The starter memory is added only when the entire database has no memories at all, not when only this repo has none.</p>
+
+<h3><code>fossel init --hooks</code></h3>
+<p>Also installs hook configs for Claude Code, Cursor and Kiro: <code>.claude/settings.json</code>, <code>.cursor/hooks.json</code> and <code>.kiro/hooks/fossel.json</code>. <code>--global</code> writes the same paths under your home directory instead. <code>--claude</code>, <code>--cursor</code> and <code>--kiro</code> limit the install to those clients; without a filter all three are written. Existing JSON and unrelated hooks are preserved, and malformed JSON is skipped with a warning. Hooks use <code>fossel hook &lt;event&gt;</code> when <code>fossel</code> is on <code>PATH</code>, otherwise <code>npx -y fossel hook &lt;event&gt;</code>.</p>
 
 <h2><code>fossel hook &lt;event&gt;</code></h2>
 <p>Used by client hook configs. <code>SessionStart</code> loads a small context, the first substantive prompt performs query-relevant recall, and <code>Stop</code> can nudge once when the working tree changed but no memory was saved. Claude Code and Kiro use <code>SessionStart</code>, <code>UserPromptSubmit</code> and <code>Stop</code>; Cursor uses <code>sessionStart</code>, <code>beforeSubmitPrompt</code> and <code>postToolUse</code>. Cursor's <code>beforeSubmitPrompt</code> cannot inject context, so the prompt is captured there and injected on the next <code>postToolUse</code>. Every failure exits 0 with no output.</p>

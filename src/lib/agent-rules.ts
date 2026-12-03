@@ -1,0 +1,165 @@
+import {
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { AGENT_RULE_BLOCK_BODY } from "./agent-guidance.js";
+
+export const FOSSEL_BLOCK_START = "<!-- fossel:start -->";
+export const FOSSEL_BLOCK_END = "<!-- fossel:end -->";
+
+const LEGACY_MARKER = "<!-- fossel:get_context -->";
+const LEGACY_HINT_LINE =
+  "At the start of a session, call the Fossel `get_context` MCP tool to load " +
+  "this repo's saved conventions, decisions and bug fixes.";
+
+/** The exact marked block written by `fossel init`. */
+export function renderAgentRuleBlock(): string {
+  return `${FOSSEL_BLOCK_START}\n${AGENT_RULE_BLOCK_BODY}\n${FOSSEL_BLOCK_END}`;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Remove the pre-block one-line hint so init migrates it instead of duplicating. */
+function stripLegacyHint(existing: string): string {
+  return existing
+    .split("\n")
+    .filter(
+      (line) =>
+        line.trim() !== LEGACY_MARKER && line.trim() !== LEGACY_HINT_LINE,
+    )
+    .join("\n");
+}
+
+/**
+ * Insert or replace the Fossel block while preserving everything outside the
+ * markers. Re-running with the same generated block is byte-for-byte stable.
+ */
+export function upsertMarkedBlock(
+  existing: string,
+  block: string = renderAgentRuleBlock(),
+): string {
+  const base = stripLegacyHint(existing);
+  const start = base.indexOf(FOSSEL_BLOCK_START);
+  const end = base.indexOf(FOSSEL_BLOCK_END);
+
+  if (start !== -1 && end !== -1 && end > start) {
+    const before = base.slice(0, start);
+    const after = base.slice(end + FOSSEL_BLOCK_END.length);
+    // Keep the user's bytes outside the markers exactly as they were. Only add
+    // a separator newline when the marker was not already on its own line.
+    const beforeSep = before && !before.endsWith("\n") ? "\n" : "";
+    const afterSep = after && !after.startsWith("\n") ? "\n" : "";
+    return `${before}${beforeSep}${block}${afterSep}${after}`;
+  }
+
+  // A lone marker is malformed user content; leave it alone rather than
+  // guessing where the block should end.
+  if (start !== -1 || end !== -1) {
+    return existing;
+  }
+
+  if (!base) {
+    return `${block}\n`;
+  }
+  const separator = base.endsWith("\n\n")
+    ? ""
+    : base.endsWith("\n")
+      ? "\n"
+      : "\n\n";
+  return `${base}${separator}${block}\n`;
+}
+
+function addIfFile(targets: string[], path: string): void {
+  if (isFile(path)) {
+    targets.push(path);
+  }
+}
+
+/**
+ * Write the Fossel agent-guidance block to AGENTS.md (created when absent) and
+ * every detected client rule location. Existing content is preserved and only
+ * the marked block is replaced, so re-running init is idempotent.
+ *
+ * Returns a comma-separated list of files created/updated, or null when there
+ * was nothing to change.
+ */
+export function writeInvocationHint(cwd: string): string | null {
+  const targets: string[] = [join(cwd, "AGENTS.md")];
+
+  // Claude Code's project memory file, when the project has opted into it.
+  addIfFile(targets, join(cwd, "CLAUDE.md"));
+
+  // Cursor: prefer the .cursor/rules/ directory, but keep supporting the older
+  // single-file .cursor/rules and .cursor/rules.md forms.
+  const cursorDir = join(cwd, ".cursor");
+  const cursorRules = join(cursorDir, "rules");
+  if (isDirectory(cursorRules)) {
+    targets.push(join(cursorRules, "fossel.md"));
+  } else if (isFile(cursorRules)) {
+    targets.push(cursorRules);
+  } else if (isDirectory(cursorDir)) {
+    mkdirSync(cursorRules, { recursive: true });
+    targets.push(join(cursorRules, "fossel.md"));
+  }
+  addIfFile(targets, join(cursorDir, "rules.md"));
+
+  // Kiro: .kiro/steering/*.md, created when the .kiro directory is present.
+  const kiroDir = join(cwd, ".kiro");
+  const kiroSteering = join(kiroDir, "steering");
+  if (isDirectory(kiroSteering)) {
+    targets.push(join(kiroSteering, "fossel.md"));
+  } else if (isDirectory(kiroDir)) {
+    mkdirSync(kiroSteering, { recursive: true });
+    targets.push(join(kiroSteering, "fossel.md"));
+  }
+
+  // Legacy/client rule files Fossel has supported since Phase 5c.
+  addIfFile(targets, join(cwd, ".windsurfrules"));
+  addIfFile(targets, join(cwd, ".windsurf", "rules.md"));
+  addIfFile(targets, join(cwd, ".clinerules"));
+  addIfFile(targets, join(cwd, ".clinerules", "rules.md"));
+  addIfFile(targets, join(cwd, ".rules"));
+
+  const written: string[] = [];
+  for (const path of [...new Set(targets)]) {
+    let existing = "";
+    try {
+      existing = readFileSync(path, "utf8");
+    } catch {
+      // Missing files are created only for targets that allow it (AGENTS.md,
+      // and rule dirs under an existing client directory).
+    }
+
+    const next = upsertMarkedBlock(existing);
+    if (next === existing) {
+      continue;
+    }
+
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, next, "utf8");
+      written.push(path);
+    } catch {
+      // A read-only or otherwise unwritable rule file is not fatal to init.
+    }
+  }
+
+  return written.length > 0 ? written.join(", ") : null;
+}

@@ -411,14 +411,14 @@
       "title": "Usage.",
       "command": "fossel --help",
       "exitCode": 0,
-      "output": "Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\" | hook <event> | inspect]"
+      "output": "Usage: fossel [init [--no-dedupe] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\" | hook <event> | inspect]"
     },
     {
       "id": "cli-init",
       "title": "Onboarding in a repo that already has an AGENTS.md.",
       "command": "fossel init",
       "exitCode": 0,
-      "output": "Fossel — local-first MCP memory for your repos.\n\nCanonical repo key: acme/storefront\n  source: git-remote\n  git remote: https://github.com/acme/storefront.git\n  aliases: acme/storefront, storefront\n\nMCP config (Cursor: ~/.cursor/mcp.json, Claude Desktop: settings):\n{\n  \"mcpServers\": {\n    \"fossel\": {\n      \"command\": \"npx\",\n      \"args\": [\n        \"-y\",\n        \"fossel\"\n      ],\n      \"env\": {\n        \"FOSSEL_WORKSPACE\": \"${workspaceFolder}\"\n      }\n    }\n  }\n}\n\nDB path: /home/dev/.fossel/memory.db\nMemories for acme/storefront: 1\nInserted one starter memory because the database was empty.\n\nQuick usage in chat:\n  remember           — natural-language save (no type/tags needed)\n  get_context        — pinned + recent + matching memories\n  resolve_repo       — show which repo key Fossel will use\n  store_context      — explicit save (advanced)\n  dedupe_repo        — merge near-duplicate memories\n\nSet FOSSEL_WORKSPACE in your MCP config to your project root if Fossel detects the wrong repo.\n\nAdded get_context invocation hint to /home/dev/storefront/AGENTS.md."
+      "output": "Fossel — local-first MCP memory for your repos.\n\nCanonical repo key: acme/storefront\n  source: git-remote\n  git remote: https://github.com/acme/storefront.git\n  aliases: acme/storefront, storefront\n\nMCP config (Cursor: ~/.cursor/mcp.json, Claude Desktop: settings):\n{\n  \"mcpServers\": {\n    \"fossel\": {\n      \"command\": \"npx\",\n      \"args\": [\n        \"-y\",\n        \"fossel\"\n      ],\n      \"env\": {\n        \"FOSSEL_WORKSPACE\": \"${workspaceFolder}\"\n      }\n    }\n  }\n}\n\nDB path: /home/dev/.fossel/memory.db\nMemories for acme/storefront: 1\nInserted one starter memory because the database was empty.\n\nQuick usage in chat:\n  remember           — natural-language save (no type/tags needed)\n  get_context        — pinned + recent + matching memories\n  resolve_repo       — show which repo key Fossel will use\n  store_context      — explicit save (advanced)\n  dedupe_repo        — merge near-duplicate memories\n\nSet FOSSEL_WORKSPACE in your MCP config to your project root if Fossel detects the wrong repo.\n\nUpdated Fossel agent guidance in /home/dev/storefront/AGENTS.md."
     },
     {
       "id": "cli-init-again",
@@ -460,7 +460,7 @@
       "title": "An unknown command.",
       "command": "fossel frobnicate",
       "exitCode": 1,
-      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\" | hook <event> | inspect]"
+      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\" | hook <event> | inspect]"
     }
   ]
 }

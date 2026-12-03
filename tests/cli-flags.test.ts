@@ -18,6 +18,11 @@ const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
 test("known options are accepted", () => {
   assert.deepEqual(checkCommandArgs("init", []), { ok: true, help: false });
   assert.deepEqual(checkCommandArgs("init", ["--no-dedupe"]), { ok: true, help: false });
+  assert.deepEqual(checkCommandArgs("init", ["--hooks"]), { ok: true, help: false });
+  assert.deepEqual(
+    checkCommandArgs("init", ["--hooks", "--global", "--claude", "--cursor", "--kiro"]),
+    { ok: true, help: false },
+  );
   assert.deepEqual(checkCommandArgs("doctor", ["--fix"]), { ok: true, help: false });
   assert.deepEqual(checkCommandArgs("stats", []), { ok: true, help: false });
 });
