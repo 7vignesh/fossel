@@ -35,6 +35,7 @@ import { runMigrations } from "../../src/db/migrate.js";
 import { fetchRepoContext } from "../../src/lib/context.js";
 import { normalizeText } from "../../src/lib/dedupe.js";
 import { recordFileRefs, findStaleFileRefs } from "../../src/lib/file-refs.js";
+import { DEFAULT_DRIFT_WEIGHT } from "../../src/lib/fusion.js";
 import { summarize, summarizeByCategory, type QueryOutcome } from "./metrics.js";
 
 export type DriftState =
@@ -274,12 +275,17 @@ export interface DriftRetrievalResult {
 }
 
 /**
- * Score plain FTS retrieval on the drift dataset. This is the pre-ranking
- * baseline: drift is not yet a ranking input, so these numbers describe search
- * before #30. A drift-aware ranking change is kept only if it moves them in the
- * intended direction without regressing the `unchanged` category.
+ * Score retrieval on the drift dataset with the drift ranking weight applied
+ * (`DEFAULT_DRIFT_WEIGHT` unless given). Weight 0 is the pre-#30 baseline. The
+ * default is kept only because it moves `contested` in the intended direction
+ * without regressing `unchanged`.
  */
-export function scoreDriftRetrieval(ingest: DriftIngest, dataset: DriftDataset, limit = 10): DriftRetrievalResult {
+export function scoreDriftRetrieval(
+  ingest: DriftIngest,
+  dataset: DriftDataset,
+  limit = 10,
+  driftWeight = DEFAULT_DRIFT_WEIGHT,
+): DriftRetrievalResult {
   const toKeys = (rowIds: number[]): string[] =>
     rowIds
       .map((rowId) => ingest.rowIdToKey.get(rowId))
@@ -289,7 +295,10 @@ export function scoreDriftRetrieval(ingest: DriftIngest, dataset: DriftDataset, 
   const labelled: Array<{ category: string; outcome: QueryOutcome }> = [];
 
   for (const query of dataset.queries) {
-    const rows = fetchRepoContext(ingest.db, dataset.repo, limit, query.query);
+    const rows = fetchRepoContext(ingest.db, dataset.repo, limit, query.query, {
+      driftWeight,
+      cwd: ingest.dir,
+    });
     const retrieved = toKeys(
       rows.filter((row) => row.source === "search").map((row) => row.row_id),
     );

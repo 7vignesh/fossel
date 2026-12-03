@@ -9,9 +9,10 @@ import { normalizeText } from "./dedupe.js";
 import { embeddingsEnabled } from "./embeddings.js";
 import { extractEntities, findEntityMatches } from "./entities.js";
 import { findEdgeNeighbors } from "./edges.js";
-import type { StaleFileRef } from "./file-refs.js";
+import { findStaleFileRefs, type StaleFileRef } from "./file-refs.js";
 import { searchFts, type FtsRow } from "./fts.js";
 import {
+  DEFAULT_DRIFT_WEIGHT,
   DEFAULT_FUSION_WEIGHTS,
   DEFAULT_RECENCY_HALF_LIFE_DAYS,
   DEFAULT_VECTOR_SCORE_FLOOR,
@@ -30,6 +31,11 @@ export interface ContextRow extends MemoryRecord {
  * traversal expands from the strongest anchors rather than the whole result
  * set, which would blur the signal. */
 export const EDGE_SEED_COUNT = 3;
+
+/** How many of the top fused candidates are checked for drift. Each distinct
+ * file costs a git call, and a near-tie boost only matters near the top of the
+ * list, so the lookup is bounded rather than run over every candidate. */
+export const DRIFT_CANDIDATES = 16;
 
 const SECTION_TITLES: Record<MemoryType, string> = {
   convention: "Conventions",
@@ -68,6 +74,13 @@ export interface FetchContextOptions {
    * default) disables decay. Sweepable; see lib/fusion.ts for the measured
    * decision to keep this off. */
   recencyHalfLifeDays?: number;
+  /** Bonus for memories whose referenced files changed since they were written
+   * (fused score x (1 + weight)). Defaults to DEFAULT_DRIFT_WEIGHT. Applies
+   * only when `cwd` is given and is a git workspace; otherwise ranking is
+   * unchanged. */
+  driftWeight?: number;
+  /** Workspace to check drift against. Only read when `driftWeight > 0`. */
+  cwd?: string;
 }
 
 /**
@@ -120,6 +133,8 @@ export function fetchRepoContext(
     options.vectorScoreFloor ?? DEFAULT_VECTOR_SCORE_FLOOR;
   const recencyHalfLifeDays =
     options.recencyHalfLifeDays ?? DEFAULT_RECENCY_HALF_LIFE_DAYS;
+  const driftWeight = options.driftWeight ?? DEFAULT_DRIFT_WEIGHT;
+  const driftActive = driftWeight > 0 && options.cwd !== undefined;
   const tagFilter = makeTagFilter(options.tags, options.tagMatch ?? "or");
   const tagFilterActive =
     (options.tags ?? []).some((tag) => tag.trim().length > 0);
@@ -242,7 +257,12 @@ export function fetchRepoContext(
           )
         : [];
 
-    if (vectorRows.length > 0 || entityRows.length > 0 || edgeRows.length > 0) {
+    if (
+      vectorRows.length > 0 ||
+      entityRows.length > 0 ||
+      edgeRows.length > 0 ||
+      driftActive
+    ) {
       const FTS_LIST = 0;
       const fusionLegs: Array<{ items: MemoryRecord[]; weight: number }> = [
         { items: ftsRows, weight: weights.fts },
@@ -279,6 +299,30 @@ export function fetchRepoContext(
             Math.min(...a.positions.values()) -
               Math.min(...b.positions.values()),
         );
+      }
+
+      // Optional drift bonus (#30). Scores are RRF sums, so adjacent ranks
+      // differ by well under 1%; a small multiplier is enough to reorder a
+      // near-tie. Pinned rows are already in `rows`, so they keep their place.
+      if (driftActive && fused.length > 0) {
+        const stale = findStaleFileRefs(
+          db,
+          fused.slice(0, DRIFT_CANDIDATES).map((entry) => entry.item.row_id),
+          options.cwd as string,
+        );
+        if (stale.size > 0) {
+          for (const entry of fused) {
+            if (stale.has(entry.item.row_id)) {
+              entry.score *= 1 + driftWeight;
+            }
+          }
+          fused.sort(
+            (a, b) =>
+              b.score - a.score ||
+              Math.min(...a.positions.values()) -
+                Math.min(...b.positions.values()),
+          );
+        }
       }
 
       for (const entry of fused) {
