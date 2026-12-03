@@ -1,0 +1,109 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * Per-session hook state. Hooks are separate short-lived processes, so the
+ * gates (first-prompt recall, one Stop nudge) need a small on-disk record.
+ * Files live outside the memory DB so a hook never contends with an MCP write.
+ */
+export interface HookSessionState {
+  version: 1;
+  sessionId: string;
+  cwd: string;
+  startedAt: number;
+  promptRecallDone: boolean;
+  shownMemoryIds: number[];
+  stopNudgeFired: boolean;
+  /** Cursor captures the prompt in beforeSubmitPrompt and injects on the next
+   * postToolUse, because beforeSubmitPrompt cannot add context. */
+  pendingPrompt?: string;
+  pendingPromptAt?: number;
+}
+
+export function defaultHookStateDir(): string {
+  const override = process.env.FOSSEL_HOOK_STATE_DIR?.trim();
+  if (override) {
+    return override;
+  }
+  return join(homedir(), ".fossel", "hook-state");
+}
+
+function statePath(sessionId: string, cwd: string, dir: string): string {
+  const hash = createHash("sha256")
+    .update(`${cwd}\u0000${sessionId}`)
+    .digest("hex")
+    .slice(0, 32);
+  return join(dir, `${hash}.json`);
+}
+
+export function createHookState(
+  sessionId: string,
+  cwd: string,
+  now: number,
+): HookSessionState {
+  return {
+    version: 1,
+    sessionId,
+    cwd,
+    startedAt: now,
+    promptRecallDone: false,
+    shownMemoryIds: [],
+    stopNudgeFired: false,
+  };
+}
+
+function isState(value: unknown): value is HookSessionState {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const state = value as Partial<HookSessionState>;
+  return (
+    state.version === 1 &&
+    typeof state.sessionId === "string" &&
+    typeof state.cwd === "string" &&
+    typeof state.startedAt === "number" &&
+    typeof state.promptRecallDone === "boolean" &&
+    Array.isArray(state.shownMemoryIds) &&
+    state.shownMemoryIds.every((id) => typeof id === "number") &&
+    typeof state.stopNudgeFired === "boolean"
+  );
+}
+
+/** Load state for this session, or null when missing/corrupt/stale. */
+export function loadHookState(
+  sessionId: string,
+  cwd: string,
+  dir: string = defaultHookStateDir(),
+): HookSessionState | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(statePath(sessionId, cwd, dir), "utf8"),
+    );
+    if (!isState(parsed) || parsed.sessionId !== sessionId || parsed.cwd !== cwd) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist state. Failure is non-fatal: hooks always fail open. */
+export function saveHookState(
+  state: HookSessionState,
+  dir: string = defaultHookStateDir(),
+): boolean {
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      statePath(state.sessionId, state.cwd, dir),
+      JSON.stringify(state),
+      "utf8",
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
