@@ -11,8 +11,9 @@ All notable changes to Fossel are recorded in this file.
   it wins near-ties. Weight chosen from `npx tsx bench/drift.ts --sweep`:
   `contested` MRR 0.5 -> 1.0, every other category unchanged, `repo-memory`
   snapshot unchanged. Checks only the top 16 candidates and does nothing outside
-  a git workspace. Cost: git subprocess calls on each query that has file
-  references.
+  a git workspace. Cost: git subprocess calls, only when a top candidate
+  has a file reference. No file references means no git call, which also
+  speeds up `get_context` for notes that name no file.
 - **`fossel compact` (#133).** Removes exact duplicate memories in every repo,
   optionally deletes superseded ones (`--purge-superseded`), runs the FTS5
   `optimize` command, checkpoints the WAL and runs `VACUUM`, then reports entry

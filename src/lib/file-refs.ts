@@ -126,7 +126,8 @@ export interface StaleFileRef {
  * current blob sha differs from the one recorded when the memory was written.
  *
  * Returns an empty map when the workspace is not a git repo, so retrieval in a
- * non-git workspace produces no advisories. Batches the `changedFiles` lookup
+ * non-git workspace produces no advisories. Makes no git call when none of the
+ * memories has a tracked file reference. Batches the `changedFiles` lookup
  * once for the whole set rather than per memory.
  */
 export function findStaleFileRefs(
@@ -135,7 +136,7 @@ export function findStaleFileRefs(
   cwd: string,
 ): Map<number, StaleFileRef[]> {
   const result = new Map<number, StaleFileRef[]>();
-  if (memoryRowIds.length === 0 || !isGitRepo(cwd)) {
+  if (memoryRowIds.length === 0) {
     return result;
   }
 
@@ -155,7 +156,9 @@ export function findStaleFileRefs(
     blob_sha: string;
   }>;
 
-  if (rows.length === 0) {
+  // Checked before spawning git: most memories name no file, and every git call
+  // is a subprocess. Same result as before, an empty map.
+  if (rows.length === 0 || !isGitRepo(cwd)) {
     return result;
   }
 
