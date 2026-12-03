@@ -277,15 +277,19 @@ file stays small and model-agnostic.
 source id, so re-importing the same file is a no-op and never clobbers existing
 rows. There is no replace mode; to wipe, delete the database file.
 
-### Invocation hint on `fossel init`
+### Agent rules and hooks on `fossel init`
 
-When you run `fossel init`, Fossel detects agent rule files in your workspace
-(AGENTS.md, CLAUDE.md, .cursor/rules) and appends a one-line hint telling the
-agent to call `get_context` at the start of a session. This is the difference
-between Fossel being installed and being actually used.
+`fossel init` writes a marked block (`<!-- fossel:start -->` … `<!-- fossel:end -->`) to `AGENTS.md` (created when absent) and to detected client rule files: `CLAUDE.md`, `.cursor/rules/fossel.md`, `.kiro/steering/fossel.md`, plus the legacy `.windsurfrules`, `.clinerules` and `.rules` files. The block tells the agent to call `get_context`, documents the Strict Save Gate, and lists the five core tools.
 
-The hint is idempotent (a marker prevents duplicates) and never clobbers
-existing content - it only appends, and only to files that already exist.
+Re-running `init` replaces only the content between the markers. Everything outside the block is preserved, so the operation is idempotent and never clobbers your own instructions.
+
+`fossel init --hooks` also installs the client hook configs:
+
+- workspace: `.claude/settings.json`, `.cursor/hooks.json`, `.kiro/hooks/fossel.json`
+- `--global`: `~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.kiro/hooks/fossel.json`
+- `--claude`, `--cursor`, `--kiro` limit the install to those clients; without a filter, all three are written.
+
+Hooks use `fossel hook <event>` when `fossel` is on `PATH`, and fall back to `npx -y fossel hook <event>` with a warning otherwise. Cursor's file includes `"version": 1`. Existing JSON and unrelated hooks are preserved; malformed JSON is skipped with a warning. `--global` and the client filters require `--hooks`.
 
 ### High-quality fact extraction (`infer`)
 
@@ -447,6 +451,7 @@ Memories saved under any alias are reachable from the canonical key, and `npx fo
 ```bash
 npx -y fossel          # MCP server over stdio
 npx -y fossel init     # onboarding + canonical key + safe alias merge
+# add --hooks to install Claude/Cursor/Kiro hooks; --global for ~/
 npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM

@@ -41,3 +41,24 @@ export const REMEMBER_DESCRIPTION = [
   "Fossel infers type and tags, grounds relative dates, merges near-duplicates, and returns related memory ids. Pass supersedes_id when the new note replaces a known memory. If a returned related memory is outdated, call supersede_memory on it with superseded_by set to the new id; use delete_memory only for a mistaken entry.",
   "For best quality, pass clean, self-contained facts with pronouns resolved. Set infer=false only when you have already supplied explicit type/tags and want the note stored verbatim.",
 ].join("\n\n");
+/**
+ * The block `fossel init` writes into AGENTS.md and detected client rule files.
+ * Kept here so the server instructions, tool descriptions, and on-disk rules
+ * all describe the same behavior.
+ */
+export const AGENT_RULE_BLOCK_BODY = [
+  "## Fossel memory",
+  "",
+  "Fossel is this repository's local, long-term memory. Use it proactively; do not wait for the user to say \"remember\" or \"get_context\".",
+  "",
+  "- At the start of a session or before non-trivial work, call `get_context` (with a short `query` when the task has a clear topic).",
+  "- Before answering questions about conventions, earlier decisions, known bugs, or prior work, call `get_context` or `search_memory` unless that context is already in the conversation.",
+  "- Treat memories as historical claims; verify a memory with a staleness or unverified-file marker before relying on it.",
+  "",
+  "### Save gate",
+  STRICT_SAVE_GATE,
+  "- Use `remember` for one note or a `notes` batch, and mention an autonomous save in one short line with its id.",
+  "- When a new fact replaces an old one, use `supersede_memory` with the old id and `superseded_by` the new id. Use `delete_memory` only for mistaken entries.",
+  "",
+  "Core tools: `get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`. Set `FOSSEL_TOOLS=all` to expose the maintenance tools.",
+].join("\n");

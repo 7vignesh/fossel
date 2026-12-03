@@ -2,13 +2,15 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { existsSync, readFileSync, appendFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
+import { writeInvocationHint } from "./lib/agent-rules.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
+import { installHookConfigs, type HookClient } from "./lib/hook-config.js";
 import {
   isStopHookActive,
   isSupportedHookEvent,
@@ -119,83 +121,12 @@ function findMergeCandidates(canonical: string): SiblingRepo[] {
   });
 }
 
-const HINT_MARKER = "<!-- fossel:get_context -->";
-const HINT_LINE =
-  "At the start of a session, call the Fossel `get_context` MCP tool to load " +
-  "this repo's saved conventions, decisions and bug fixes.";
-
-/**
- * Append a one-line get_context invocation hint to whichever agent rule files
- * the workspace already uses (AGENTS.md, CLAUDE.md, .cursor/rules*, .windsurfrules,
- * .clinerules, Zed's .rules). This is the
- * difference between Fossel being installed and being actually used — clients
- * read these files on session start.
- *
- * Rules:
- *  - **Idempotent.** A marker comment is written alongside the hint; if the
- *    marker is already present the file is left untouched, so re-running init
- *    never duplicates the line.
- *  - **Never clobbers.** The hint is *appended* as a marked block; existing
- *    content is never rewritten.
- *  - **Only touches files that already exist.** We do not create rule files a
- *    project has not opted into. If none exist, nothing is written.
- *
- * Returns a comma-separated list of the files written to, or null when there was
- * nothing to do.
- */
-export function writeInvocationHint(cwd: string): string | null {
-  const candidates = [
-    join(cwd, "AGENTS.md"),
-    join(cwd, "CLAUDE.md"),
-    join(cwd, ".cursor", "rules"),
-    join(cwd, ".cursor", "rules.md"),
-    // Windsurf: single-file .windsurfrules, and the newer .windsurf/rules/ dir.
-    join(cwd, ".windsurfrules"),
-    join(cwd, ".windsurf", "rules.md"),
-    // Cline: single-file .clinerules, and the v3 .clinerules/ dir.
-    join(cwd, ".clinerules"),
-    join(cwd, ".clinerules", "rules.md"),
-    // Zed-native rule file (Zed also reads AGENTS.md/CLAUDE.md above).
-    join(cwd, ".rules"),
-  ];
-
-  const block = `\n\n${HINT_MARKER}\n${HINT_LINE}\n`;
-  const written: string[] = [];
-
-  for (const path of candidates) {
-    let isFile = false;
-    try {
-      isFile = statSync(path).isFile();
-    } catch {
-      isFile = false;
-    }
-    if (!isFile) {
-      continue;
-    }
-
-    let existing = "";
-    try {
-      existing = readFileSync(path, "utf8");
-    } catch {
-      continue;
-    }
-    // Idempotent: skip if the marker is already there.
-    if (existing.includes(HINT_MARKER)) {
-      continue;
-    }
-
-    try {
-      appendFileSync(path, block, "utf8");
-      written.push(path);
-    } catch {
-      // A read-only or otherwise unwritable rule file is not fatal to init.
-    }
-  }
-
-  return written.length > 0 ? written.join(", ") : null;
-}
-
-function runInit(options: { autoDedupe: boolean }): void {
+function runInit(options: {
+  autoDedupe: boolean;
+  hooks?: boolean;
+  global?: boolean;
+  clients?: HookClient[];
+}): void {
   const dbPath = resolveDbPath();
   initDb(dbPath);
   const db = getDb();
@@ -269,12 +200,34 @@ function runInit(options: { autoDedupe: boolean }): void {
   console.log("");
   console.log("Set FOSSEL_WORKSPACE in your MCP config to your project root if Fossel detects the wrong repo.");
 
-  // 5c: write a get_context invocation hint into agent rule files so the agent
-  // actually uses Fossel on session start rather than just having it installed.
-  const hintResult = writeInvocationHint(process.cwd());
-  if (hintResult) {
+  // Write the marked agent-guidance block to AGENTS.md (created if absent) and
+  // any detected client rule files. Idempotent: re-running init changes nothing.
+  const rulesResult = writeInvocationHint(process.cwd());
+  if (rulesResult) {
     console.log("");
-    console.log(`Added get_context invocation hint to ${hintResult}.`);
+    console.log(`Updated Fossel agent guidance in ${rulesResult}.`);
+  }
+
+  if (options.hooks) {
+    const hookResult = installHookConfigs({
+      cwd: process.cwd(),
+      global: options.global,
+      clients: options.clients,
+    });
+    if (hookResult.usedNpx) {
+      console.log("");
+      console.log(
+        "Warning: fossel was not found on PATH; hooks use `npx -y fossel hook ...`.",
+      );
+    }
+    if (hookResult.written.length > 0) {
+      console.log(
+        `Installed Fossel hooks in ${hookResult.written.join(", ")}.`,
+      );
+    }
+    for (const warning of hookResult.warnings) {
+      console.log(`Warning: ${warning}`);
+    }
   }
 
   closeDb();
@@ -462,9 +415,24 @@ function parseFlag(args: string[], name: string): boolean {
   return args.includes(`--${name}`);
 }
 
+function parseHookClients(args: string[]): HookClient[] | undefined {
+  const clients: HookClient[] = [];
+  if (args.includes("--claude")) clients.push("claude");
+  if (args.includes("--cursor")) clients.push("cursor");
+  if (args.includes("--kiro")) clients.push("kiro");
+  return clients.length > 0 ? clients : undefined;
+}
+
 /** The options each subcommand accepts. `--help` and `-h` are accepted by all. */
 const COMMAND_OPTIONS: Record<string, readonly string[]> = {
-  init: ["--no-dedupe"],
+  init: [
+    "--no-dedupe",
+    "--hooks",
+    "--global",
+    "--claude",
+    "--cursor",
+    "--kiro",
+  ],
   doctor: ["--fix"],
   stats: [],
   compact: ["--dry-run", "--purge-superseded"],
@@ -552,6 +520,19 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
       if (event !== undefined && !isSupportedHookEvent(event)) {
         return { ok: false, message: `Unknown hook event: ${event}` };
       }
+    }
+  }
+  if (command === "init") {
+    const has = (flag: string) => args.includes(flag);
+    if (has("--global") && !has("--hooks")) {
+      return { ok: false, message: "--global requires --hooks." };
+    }
+    const clientFlags = ["--claude", "--cursor", "--kiro"];
+    if (clientFlags.some(has) && !has("--hooks")) {
+      return {
+        ok: false,
+        message: "--claude, --cursor and --kiro require --hooks.",
+      };
     }
   }
   if (QUERY_COMMANDS.includes(command) && words === 0 && !help) {
@@ -717,7 +698,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect]';
+  'Usage: fossel [init [--no-dedupe] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -755,7 +736,12 @@ async function main(): Promise<void> {
 
     if (command === "init") {
       // init auto-dedupes exact duplicates by default; pass --no-dedupe to skip.
-      runInit({ autoDedupe: !parseFlag(args, "no-dedupe") });
+      runInit({
+        autoDedupe: !parseFlag(args, "no-dedupe"),
+        hooks: parseFlag(args, "hooks"),
+        global: parseFlag(args, "global"),
+        clients: parseHookClients(args),
+      });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });
     } else if (command === "compact") {
@@ -795,4 +781,4 @@ if (isDirectEntry) {
   });
 }
 
-export { runDoctor, runInit, runHookCommand };
+export { runDoctor, runInit, runHookCommand, writeInvocationHint, installHookConfigs };
