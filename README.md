@@ -451,6 +451,7 @@ npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
 npx -y fossel explain "how do we deploy"  # why a query matched, or missed
+npx -y fossel hook SessionStart  # client hook entry point (JSON on stdin)
 npx -y fossel inspect  # browse, search and delete memories in the terminal
 ```
 
@@ -519,6 +520,14 @@ Latency: 8692 us
 - **rrf** is the fused score from the same weighted Reciprocal Rank Fusion `get_context` uses. **legs** shows the position in each leg that returned the row (`fts`, `vector`, `entity`, `edge`).
 - **Latency** is retrieval plus fusion, in microseconds.
 - It uses the same weights and legs as `get_context` (limit 8) and does not record access, so running it never changes the stale count. The query is every word after `explain`, so quotes are optional.
+
+### `fossel hook <event>`
+
+The entry point used by client hooks. It reads one JSON payload on stdin, writes the client-specific response, and fails open (exit 0, no output) on any error. `SessionStart` loads a small context; the first substantive prompt performs query-relevant recall; `Stop` can nudge once when the working tree changed but no memory was saved. It supports Claude Code and Kiro (`SessionStart`, `UserPromptSubmit`, `Stop`) and Cursor (`sessionStart`, `beforeSubmitPrompt`, `postToolUse`).
+
+Cursor's `beforeSubmitPrompt` cannot inject context, so Fossel captures the prompt there and injects on the next `postToolUse`. Claude Code's `Stop` payload with `stop_hook_active: true` exits immediately, and the per-session flag prevents a second nudge.
+
+Per-session state lives in `~/.fossel/hook-state`; set `FOSSEL_HOOK_STATE_DIR` to relocate it.
 
 ### `fossel inspect`
 
