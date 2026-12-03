@@ -55,6 +55,14 @@ All notable changes to Fossel are recorded in this file.
   buttons with a blank space and a console warning; they use the GitHub mark
   as inline SVG. README examples use `acme/storefront` instead of a real
   project name.
+- **Queries in accented Latin and Cyrillic find their notes (#122).**
+  `tokenizeQuery` stripped every non-ASCII character, so `café` was searched as
+  `caf` and `Токены` as nothing. It now keeps letters, marks and digits of every
+  script and NFC-normalizes. FTS5 folds diacritics, so `zurich` also matches
+  `Zürich`. CJK: `unicode61` indexes an unbroken run as one token, so a query
+  matches from the start of a run, not the middle. That limit is documented and
+  tested. New `non-ascii` bench dataset: FTS hit@5 50% -> 90%, hybrid 70% ->
+  100%. `repo-memory` is unchanged.
 
 ## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed
 
