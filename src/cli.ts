@@ -2,7 +2,8 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { statSync } from "node:fs";import { createInterface } from "node:readline";
+import { statSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { writeInvocationHint } from "./lib/agent-rules.js";
@@ -10,12 +11,6 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import { installHookConfigs, type HookClient } from "./lib/hook-config.js";
-import {
-  isStopHookActive,
-  isSupportedHookEvent,
-  parseHookPayload,
-  runHook,
-} from "./lib/hook.js";
 import {
   isStopHookActive,
   isSupportedHookEvent,
