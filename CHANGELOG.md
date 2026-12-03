@@ -60,8 +60,8 @@ All notable changes to Fossel are recorded in this file.
   `caf` and `Токены` as nothing. It now keeps letters, marks and digits of every
   script and NFC-normalizes. FTS5 folds diacritics, so `zurich` also matches
   `Zürich`. CJK: `unicode61` indexes an unbroken run as one token, so a query
-  matches from the start of a run, not the middle. That limit is documented and
-  tested. New `non-ascii` bench dataset: FTS hit@5 50% -> 90%, hybrid 70% ->
+  matches only through the prefix tier: four or more characters from the start
+  of the run. That limit is documented and tested. New `non-ascii` bench dataset: FTS hit@5 50% -> 90%, hybrid 70% ->
   100%. `repo-memory` is unchanged.
 
 ## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed

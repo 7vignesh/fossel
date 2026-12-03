@@ -89,9 +89,10 @@ export function buildPrefixExpression(tokens: string[]): string | null {
  * FTS5 syntax.
  *
  * CJK: `unicode61` has no word segmentation, so an unbroken CJK run is one
- * index token. A query matches such a note only from the start of that run
- * (via the prefix tier), not from the middle. Substring search over CJK would
- * need a second trigram index, which is not done here.
+ * index token. A query matches such a note only through the prefix tier, which
+ * needs at least four characters taken from the start of the run. Shorter
+ * queries and terms inside the run find nothing. Substring search over CJK
+ * would need a second trigram index, which is not done here.
  */
 export function tokenizeQuery(query: string): string[] {
   return query

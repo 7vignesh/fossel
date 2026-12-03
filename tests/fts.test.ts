@@ -287,12 +287,14 @@ test("searchFts finds accented Latin and Cyrillic notes", () => {
   assert.deepEqual(find("cafe\u0301"), ["Use café style naming in the résumé parser"]);
 });
 
-test("searchFts CJK: matches from the start of a run, not from the middle", () => {
+test("searchFts CJK: only a 4+ character prefix of a run matches", () => {
   // Decision for #122: unicode61 has no CJK segmentation, so a run is one token.
+  // The prefix tier needs a stem of at least 4 characters (MIN_STEM_LENGTH).
   insertMemory(ctx.db, REPO, "本番環境ではJWTを使わない");
 
   const find = (q: string) => searchFts(ctx.db, q, { repo: REPO, limit: 5 }).rows.length;
 
   assert.equal(find("本番環境"), 1, "run-initial prefix matches via the prefix tier");
+  assert.equal(find("本番環"), 0, "a 3-character prefix is below the stem minimum");
   assert.equal(find("jwt"), 0, "a term inside the run is not found");
 });
