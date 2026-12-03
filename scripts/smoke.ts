@@ -47,6 +47,8 @@ async function main(): Promise<void> {
     env: {
       ...process.env,
       FOSSEL_DB_PATH: join(tmpdir(), `fossel-smoke-${Date.now()}.db`),
+      // Smoke exercises the maintenance tools too, so opt into the full set.
+      FOSSEL_TOOLS: "all",
     },
     stderr: "inherit",
   });

@@ -9,6 +9,7 @@ import { getDb, initDb } from "./db/client.js";
 import { SERVER_INSTRUCTIONS } from "./lib/agent-guidance.js";
 import { fetchRepoContext, formatContext } from "./lib/context.js";
 import { resolveRepo } from "./lib/repo.js";
+import { resolveToolSurface } from "./lib/tool-surface.js";
 import { getVersion } from "./lib/version.js";
 import { getWorkspaceRoot } from "./lib/workspace.js";
 import { registerConsolidateTool } from "./tools/consolidate.js";
@@ -35,6 +36,34 @@ export function resolveDbPath(): string {
     process.env.FOSSEL_DB_PATH?.trim() || join(homedir(), ".fossel", "memory.db")
   );
 }
+
+type ToolRegistrar = (server: McpServer) => void;
+
+// The default agent surface: recall, search, save, supersede, delete.
+const CORE_TOOL_REGISTRARS: ToolRegistrar[] = [
+  registerGetContextTool,
+  registerSearchMemoryTool,
+  registerRememberTool,
+  registerSupersedeMemoryTool,
+  registerDeleteMemoryTool,
+];
+
+// Power-user and maintenance tools, available with FOSSEL_TOOLS=all.
+const ALL_TOOL_REGISTRARS: ToolRegistrar[] = [
+  ...CORE_TOOL_REGISTRARS,
+  registerResolveRepoTool,
+  registerDedupeRepoTool,
+  registerConsolidateTool,
+  registerStoreContextTool,
+  registerGetRepoContextTool,
+  registerUpdateMemoryTool,
+  registerPinMemoryTool,
+  registerUnpinMemoryTool,
+  registerSummarizeRepoContextTool,
+  registerListReposTool,
+  registerExportMemoriesTool,
+  registerImportMemoriesTool,
+];
 
 /**
  * Register a static MCP resource that previews the workspace's top memories.
@@ -102,26 +131,15 @@ export async function startServer(): Promise<void> {
     },
   );
 
-  // Phase 1 ambient tools
-  registerRememberTool(server);
-  registerGetContextTool(server);
-  registerResolveRepoTool(server);
-  registerDedupeRepoTool(server);
-  registerConsolidateTool(server);
-
-  // Existing power-user tools (kept for backwards compatibility)
-  registerStoreContextTool(server);
-  registerGetRepoContextTool(server);
-  registerSearchMemoryTool(server);
-  registerDeleteMemoryTool(server);
-  registerUpdateMemoryTool(server);
-  registerSupersedeMemoryTool(server);
-  registerPinMemoryTool(server);
-  registerUnpinMemoryTool(server);
-  registerSummarizeRepoContextTool(server);
-  registerListReposTool(server);
-  registerExportMemoriesTool(server);
-  registerImportMemoriesTool(server);
+  // Keep the default surface small so agents can choose reliably. Set
+  // FOSSEL_TOOLS=all to expose the full 17-tool maintenance/power-user set.
+  const registrars =
+    resolveToolSurface(process.env.FOSSEL_TOOLS) === "all"
+      ? ALL_TOOL_REGISTRARS
+      : CORE_TOOL_REGISTRARS;
+  for (const register of registrars) {
+    register(server);
+  }
 
   registerStartupContextResource(server);
 

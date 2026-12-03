@@ -414,6 +414,9 @@ async function runMcpSession(base, normalize, setClock) {
     FOSSEL_DB_PATH: join(base, "mcp.db"),
     FOSSEL_WORKSPACE: repo,
     FOSSEL_DOCS_CLOCK_FILE: join(base, "clock"),
+    // The scripted session exercises every tool, including the 12 hidden by
+    // the default core surface.
+    FOSSEL_TOOLS: "all",
   };
   const transport = new StdioClientTransport({
     command: process.execPath,

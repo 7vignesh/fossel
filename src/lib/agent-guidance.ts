@@ -30,13 +30,14 @@ export const SERVER_INSTRUCTIONS = [
   "",
   "Save:",
   STRICT_SAVE_GATE,
-  "After an autonomous save, mention it in one short line that includes the memory id. Do not ask permission for each durable save.",
+  "After an autonomous save, mention it in one short line that includes the memory id. Do not ask permission for each durable save. When several durable facts emerge in one task, save them together in a single remember batch.",
   "When a new fact replaces an existing memory, save the new fact and call supersede_memory on the old id with superseded_by set to the new id, so history survives. Use delete_memory only when a memory was stored by mistake.",
 ].join("\n");
 
 /** Behavioral description for the primary write tool. */
 export const REMEMBER_DESCRIPTION = [
   "Save durable repo knowledge proactively, without asking. " + STRICT_SAVE_GATE,
-  "Fossel infers type and tags, grounds relative dates, merges near-duplicates, and returns related memories with their ids. If a returned memory was true but is no longer true, call supersede_memory on it with superseded_by set to the new memory id; use delete_memory only for a mistaken entry.",
-  "For best quality, pass one clean, self-contained fact with pronouns resolved. Set infer=false only when you have already supplied explicit type/tags and want the note stored verbatim. Prefer this tool over store_context for everyday use.",
+  "Accepts one note, an inline note array, or a notes array (max 50). Batch items may be strings or objects with note, type, tags, infer, and supersedes_id; top-level type/tags/infer act as defaults for a batch. Returns one compact line per item with its id. Notes containing private keys or high-confidence token patterns are rejected without echoing the secret.",
+  "Fossel infers type and tags, grounds relative dates, merges near-duplicates, and returns related memory ids. Pass supersedes_id when the new note replaces a known memory. If a returned related memory is outdated, call supersede_memory on it with superseded_by set to the new id; use delete_memory only for a mistaken entry.",
+  "For best quality, pass clean, self-contained facts with pronouns resolved. Set infer=false only when you have already supplied explicit type/tags and want the note stored verbatim.",
 ].join("\n\n");
