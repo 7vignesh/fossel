@@ -742,6 +742,42 @@ npm i @huggingface/transformers
 
 Fossel gains no dependency from this — that's the point of the hook.
 
+#### Measured: built-in vs MiniLM (`repo-memory`, hit@5, search surface)
+
+Same 45 memories and 33 queries, run with and without
+`FOSSEL_EMBEDDER_CMD=node examples/embedder-transformers.mjs`
+(`Xenova/all-MiniLM-L6-v2`, 384 dimensions, q8, transformers.js 4.3.2).
+
+| Retrieval | Synonym (3 q) | Paraphrase (10 q) | Overall hit@5 | MRR |
+|-----------|---------------|-------------------|---------------|-----|
+| FTS only | 66.7% | 90% | 93.9% | 0.864 |
+| Vector leg alone, built-in | 0% | 50% | 72.7% | 0.632 |
+| Vector leg alone, MiniLM | 100% | 100% | 100% | 0.947 |
+| Hybrid, built-in, weight 0.8 (default) | 66.7% | 90% | 93.9% | 0.844 |
+| Hybrid, MiniLM, weight 0.8 (default) | 66.7% | 90% | 93.9% | 0.894 |
+| Hybrid, MiniLM, weight 2 | 100% | 100% | 100% | 0.944 |
+
+Read this honestly:
+
+- The embedder is far better on its own (synonym 0% to 100%), but **at the
+  shipped fusion weight the hybrid does not recover those queries**. The
+  default `DEFAULT_VECTOR_WEIGHT = 0.8` was tuned for the weaker built-in
+  embedder. With MiniLM, the sweep (`npx tsx bench/sweep.ts`) keeps improving up
+  to weight 2 (MRR 0.894 to 0.944); with the built-in embedder the same weight
+  drops MRR to 0.788. The weight is a constant in `src/lib/fusion.ts` and is
+  **not configurable at runtime** yet, so today the gain is partly out of
+  reach without editing and rebuilding Fossel.
+- The corpus is small (3 synonym queries), so one query is 33 points. Treat the
+  direction as solid and the exact numbers as rough.
+- Cost: loading the model takes about 0.5 s on the machine used. Each query
+  spawns the embedder, so `get_context` with a query pays that every call
+  (about 0.54 s per single-text call here). Indexing 45 notes took 0.74 s in one
+  spawn, and 1,000 notes about 52 s.
+- First run downloads about 23 MB (the quantized model) into the cache, then it
+  runs offline. This is opt-in and outside the zero-download default.
+- Switching embedders re-indexes automatically (vectors are keyed by a hash of
+  the command).
+
 #### Protocol
 
 Fossel speaks two shapes, and an embedder should handle both:

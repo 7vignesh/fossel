@@ -30,6 +30,17 @@ All notable changes to Fossel are recorded in this file.
   plain text and cannot delete by accident.
 - **`fossel --version` (and `-v`)** prints the installed version (#120).
 
+### Changed
+
+- **Reference embedder hardened and benchmarked (#32).**
+  `examples/embedder-transformers.mjs` now embeds in chunks of 32, so a large
+  batch no longer holds one padded tensor per note. The README gains measured
+  numbers for the built-in embedder against MiniLM and a note that the default
+  fusion weight (0.8) is tuned for the built-in embedder: the vector leg alone
+  goes from 0% to 100% on synonym queries, but the hybrid at weight 0.8 does not
+  move until the weight is raised. Offline tests cover the missing-package and
+  empty-input paths.
+
 ### Fixed
 
 - **`npm run bench:check` failed on a clean Windows checkout (#125).** With
