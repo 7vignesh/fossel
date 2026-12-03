@@ -2,6 +2,8 @@
 
 **Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Works with **Cursor**, **Claude Desktop**, and any **stdio MCP** client. **No accounts, no cloud.**
 
+Docs: [fossel.app/docs](https://fossel.app/docs/)
+
 ---
 
 ## Quick start (~2 minutes)
