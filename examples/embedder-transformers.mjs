@@ -49,6 +49,11 @@
 
 const MODEL = process.env.FOSSEL_EMBED_MODEL || "Xenova/all-MiniLM-L6-v2";
 
+// Texts per model call. One call pads every text to the longest in the call, so
+// embedding a whole repo in a single call holds every padded tensor in memory at
+// once. Chunking keeps memory flat; the model is still loaded once per process.
+const CHUNK_SIZE = 32;
+
 function readStdin() {
   return new Promise((resolve, reject) => {
     let data = "";
@@ -122,8 +127,14 @@ async function main() {
   // Mean pooling plus L2 normalization is the standard sentence-embedding recipe
   // for these models. Fossel re-normalizes anyway, but doing it here keeps the
   // script correct on its own terms.
-  const output = await extract(texts, { pooling: "mean", normalize: true });
-  const rows = output.tolist();
+  const rows = [];
+  for (let start = 0; start < texts.length; start += CHUNK_SIZE) {
+    const output = await extract(texts.slice(start, start + CHUNK_SIZE), {
+      pooling: "mean",
+      normalize: true,
+    });
+    rows.push(...output.tolist());
+  }
 
   if (batch) {
     process.stdout.write(rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
