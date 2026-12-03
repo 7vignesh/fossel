@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
+import { REMEMBER_DESCRIPTION } from "../lib/agent-guidance.js";
 import {
   findDuplicate,
   findRelatedCandidates,
@@ -83,9 +84,14 @@ export function registerRememberTool(server: McpServer): void {
   server.registerTool(
     "remember",
     {
-      description:
-        "Save a memory from a natural-language note. By default Fossel infers memory_type and generates tags. For best quality, extract a single clean, self-contained fact before calling (resolve pronouns and vague references), and you may pass an explicit type and tags. Set infer=false when you have already supplied type/tags and want the note stored verbatim. Relative dates in the note (\"last week\", \"3 days ago\") are grounded to absolute dates automatically. Fossel resolves the repo, merges near-duplicates, and lists related memories so you can reconcile contradictions — call update_memory to revise or delete_memory to remove a superseded memory. Prefer this tool over store_context for everyday use.",
+      description: REMEMBER_DESCRIPTION,
       inputSchema: rememberInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ note: rawNote, repo, type, tags, infer }) => {
       try {
@@ -206,13 +212,14 @@ export function registerRememberTool(server: McpServer): void {
 
         // Conflict-review hint: surface related-but-not-duplicate memories so
         // the client's model can decide whether the new note supersedes or
-        // contradicts them (calling update_memory / delete_memory). Fossel
-        // stays dependency-free by delegating the judgment to the agent.
+        // contradicts them (calling supersede_memory, or delete_memory only for
+        // a mistaken entry). Fossel stays dependency-free by delegating the
+        // judgment to the agent.
         const related = findRelatedCandidates(db, resolved.canonical, note);
         // Persist the same result as edges, so the relationship outlives this
         // one-off notice. Idempotent: a repeated proposal is a no-op.
         recordRelatedEdges(db, id, related);
-        const conflictNotice = formatConflictNotice(related);
+        const conflictNotice = formatConflictNotice(related, inserted?.row_id);
 
         return {
           content: [
@@ -251,7 +258,10 @@ interface MemoryRowWithMetadata {
  * MCP client's model can reconcile them. Returns an empty string when there
  * is nothing to flag, so the common case adds no noise.
  */
-function formatConflictNotice(related: RelatedCandidate[]): string {
+function formatConflictNotice(
+  related: RelatedCandidate[],
+  newRowId: number | undefined,
+): string {
   if (related.length === 0) {
     return "";
   }
@@ -270,12 +280,14 @@ function formatConflictNotice(related: RelatedCandidate[]): string {
   });
 
   const anyContradiction = related.some((c) => c.possibleContradiction);
+  const replacement = newRowId === undefined ? "the new memory id" : String(newRowId);
   const guidance = anyContradiction
-    ? "If this new note replaces or contradicts any of them, call update_memory " +
-      "to revise the existing memory or delete_memory to remove the stale one. " +
-      "Otherwise no action is needed."
-    : "If this new note updates any of them, consider update_memory; otherwise " +
-      "keeping both is fine.";
+    ? "If this new note replaces or contradicts any of them, call supersede_memory " +
+      `with id set to the old memory id and superseded_by set to ${replacement}. ` +
+      "This preserves the history; use delete_memory only if the old memory was " +
+      "stored by mistake. Otherwise no action is needed."
+    : "If this new note updates any of them, call supersede_memory with id set to " +
+      `the old memory id and superseded_by set to ${replacement}; otherwise keeping both is fine.`;
 
   return (
     `\n\nRelated existing memories you may want to reconcile:\n` +

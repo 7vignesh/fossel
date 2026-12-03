@@ -7,10 +7,14 @@ export function registerListReposTool(server: McpServer): void {
     "list_repos",
     {
       description:
-        "List every repository that has stored memories, with per-repo counts " +
-        "(live, superseded, pinned) and the last-updated time. Useful for " +
-        "discovering which projects Fossel has memory for.",
+        "Use when the user asks which repositories have Fossel memories, or when you need to discover the right repo key before a cross-repo operation. Lists every repository with per-repo counts (live, superseded, pinned) and the last-updated time.",
       inputSchema: {},
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async () => {
       try {

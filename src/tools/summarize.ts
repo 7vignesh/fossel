@@ -28,8 +28,15 @@ export function registerSummarizeRepoContextTool(server: McpServer): void {
   server.registerTool(
     "summarize_repo_context",
     {
-      description: "Generate a structured markdown summary of all memories for a repository.",
+      description:
+        "Use when the user asks for a PR-ready or human-readable summary of everything Fossel knows about a repo. Generates a structured markdown summary grouped by memory type; use get_context instead when you need query-ranked context for your own next action.",
       inputSchema: summarizeRepoContextInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ repo }) => {
       try {

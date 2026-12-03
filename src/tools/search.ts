@@ -36,8 +36,14 @@ export function registerSearchMemoryTool(server: McpServer): void {
     "search_memory",
     {
       description:
-        "Search memories using full-text search with optional repository and tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
+        "Search memories when the user asks what Fossel remembers about a specific topic, or when you need a targeted lookup by keywords or tags rather than the broader get_context brief. Uses full-text search with optional repository and tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
       inputSchema: searchMemoryInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ query, repo, limit, tags, tagMatch }) => {
       try {

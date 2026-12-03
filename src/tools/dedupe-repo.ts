@@ -20,8 +20,14 @@ export function registerDedupeRepoTool(server: McpServer): void {
     "dedupe_repo",
     {
       description:
-        "Scan a repository for near-duplicate memories. Returns a plan by default; pass apply=true to merge duplicates into the most recently updated row, appending a changelog entry to metadata_json.",
+        "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json.",
       inputSchema: dedupeRepoInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ repo, threshold, apply }) => {
       try {

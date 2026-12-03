@@ -20,8 +20,14 @@ export function registerGetContextTool(server: McpServer): void {
     "get_context",
     {
       description:
-        "Unified retrieval tool. Returns pinned memories first, then recent ones, then FTS matches when a query is provided. Optionally restrict to memories carrying given tags (tagMatch 'or' keeps any, 'and' requires all). Default limit is tuned for direct injection into an LLM system prompt. Use format='markdown' for a PR-ready brief.",
+        "Load durable repo context before answering or starting work. Call this at the start of a session, before non-trivial changes, and whenever the user asks about this repo's conventions, earlier decisions, known bugs, or prior work. Returns pinned memories first, then recent ones, then FTS matches when a query is provided. Optionally restrict to memories carrying given tags (tagMatch 'or' keeps any, 'and' requires all). Default limit is tuned for direct injection into an LLM system prompt. Use format='markdown' for a PR-ready brief.",
       inputSchema: getContextInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ repo, query, limit, format, tags, tagMatch }) => {
       try {

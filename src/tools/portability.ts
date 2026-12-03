@@ -49,12 +49,14 @@ export function registerExportMemoriesTool(server: McpServer): void {
     "export_memories",
     {
       description:
-        "Export all memories (with repo aliases and the edges between memories) as a portable JSON envelope. " +
-        "Embeddings are not included — they are re-derived on import so the file stays small " +
-        "and model-agnostic. Pass a repo to scope the export; omit to export everything. " +
-        "Pass a path to write the envelope to a file (within the workspace) and get a short " +
-        "summary back instead of the full JSON.",
+        "Use when the user asks to back up, share, or migrate Fossel memories. Exports all memories (with repo aliases and the edges between memories) as a portable JSON envelope. Embeddings are not included — they are re-derived on import so the file stays small and model-agnostic. Pass a repo to scope the export; omit to export everything. Pass a path to write the envelope to a file (within the workspace) and get a short summary back instead of the full JSON.",
       inputSchema: exportInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ repo, path }) => {
       try {
@@ -120,11 +122,14 @@ export function registerImportMemoriesTool(server: McpServer): void {
     "import_memories",
     {
       description:
-        "Import memories from a JSON envelope produced by export_memories. " +
-        "Additive and idempotent: existing memories with the same id are never overwritten, " +
-        "so re-importing the same file is a no-op. Embeddings, file references and entities are " +
-        "re-derived on import.",
+        "Use only when the user asks to restore or merge a Fossel export envelope. Additive and idempotent: existing memories with the same id are never overwritten, so re-importing the same file is a no-op. Embeddings, file references and entities are re-derived on import.",
       inputSchema: importInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ data }) => {
       if (data.length > MAX_IMPORT_PAYLOAD_BYTES) {

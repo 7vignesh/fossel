@@ -46,8 +46,15 @@ export function registerPinMemoryTool(server: McpServer): void {
   server.registerTool(
     "pin_memory",
     {
-      description: "Pin a memory to keep it at the top of repository context.",
+      description:
+        "Use when the user wants a memory to always appear at the top of get_context, such as a critical repo convention. Pin a memory by numeric row id or legacy string id.",
       inputSchema: pinInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ id }) => {
       try {
@@ -108,8 +115,15 @@ export function registerUnpinMemoryTool(server: McpServer): void {
   server.registerTool(
     "unpin_memory",
     {
-      description: "Unpin a previously pinned memory.",
+      description:
+        "Use when a memory should no longer be forced to the top of get_context. Unpin it by numeric row id or legacy string id; the memory itself is kept.",
       inputSchema: pinInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ id }) => {
       try {

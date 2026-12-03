@@ -61,8 +61,14 @@ export function registerUpdateMemoryTool(server: McpServer): void {
     "update_memory",
     {
       description:
-        "Update an existing memory by id (numeric or legacy string) with partial fields.",
+        "Use to correct or enrich a memory that is still true, by id (numeric or legacy string) with partial fields. When a fact was true but has changed, prefer supersede_memory so the old version remains in history rather than overwriting it.",
       inputSchema: updateMemoryInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ id, content, memory_type }) => {
       try {

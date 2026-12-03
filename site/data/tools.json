@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "consolidate_memory",
-      "description": "Analyze repo memories for stale, redundant, or contradicted entries. Returns a prompt-ready report with suggested actions. Does not modify any data — read-only analysis.",
+      "description": "Use when the user asks to clean up or review memory quality, or when retrieval feels noisy or contradictory. Analyzes repo memories for stale, redundant, or contradicted entries and returns a prompt-ready report with suggested actions. Does not modify any data — read-only analysis.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -29,7 +29,7 @@
     },
     {
       "name": "dedupe_repo",
-      "description": "Scan a repository for near-duplicate memories. Returns a plan by default; pass apply=true to merge duplicates into the most recently updated row, appending a changelog entry to metadata_json.",
+      "description": "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -53,7 +53,7 @@
     },
     {
       "name": "delete_memory",
-      "description": "Delete a memory from storage by id. Accepts either the numeric row id or the legacy string id.",
+      "description": "Permanently delete a memory by id, but only when it was stored by mistake or the user explicitly asks for deletion. For a fact that was true but is no longer true, use supersede_memory instead so the history survives. Accepts either the numeric row id or the legacy string id.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -79,7 +79,7 @@
     },
     {
       "name": "export_memories",
-      "description": "Export all memories (with repo aliases and the edges between memories) as a portable JSON envelope. Embeddings are not included — they are re-derived on import so the file stays small and model-agnostic. Pass a repo to scope the export; omit to export everything. Pass a path to write the envelope to a file (within the workspace) and get a short summary back instead of the full JSON.",
+      "description": "Use when the user asks to back up, share, or migrate Fossel memories. Exports all memories (with repo aliases and the edges between memories) as a portable JSON envelope. Embeddings are not included — they are re-derived on import so the file stays small and model-agnostic. Pass a repo to scope the export; omit to export everything. Pass a path to write the envelope to a file (within the workspace) and get a short summary back instead of the full JSON.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -98,7 +98,7 @@
     },
     {
       "name": "get_context",
-      "description": "Unified retrieval tool. Returns pinned memories first, then recent ones, then FTS matches when a query is provided. Optionally restrict to memories carrying given tags (tagMatch 'or' keeps any, 'and' requires all). Default limit is tuned for direct injection into an LLM system prompt. Use format='markdown' for a PR-ready brief.",
+      "description": "Load durable repo context before answering or starting work. Call this at the start of a session, before non-trivial changes, and whenever the user asks about this repo's conventions, earlier decisions, known bugs, or prior work. Returns pinned memories first, then recent ones, then FTS matches when a query is provided. Optionally restrict to memories carrying given tags (tagMatch 'or' keeps any, 'and' requires all). Default limit is tuned for direct injection into an LLM system prompt. Use format='markdown' for a PR-ready brief.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -145,7 +145,7 @@
     },
     {
       "name": "get_repo_context",
-      "description": "Get recent memories for a repository grouped by memory type. The repo argument is resolved to a canonical key automatically; omit it to use the current workspace.",
+      "description": "Use when you need a complete, type-grouped view of a repo's memories rather than a query-ranked context block. The repo argument is resolved to a canonical key automatically; omit it to use the current workspace.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -165,7 +165,7 @@
     },
     {
       "name": "import_memories",
-      "description": "Import memories from a JSON envelope produced by export_memories. Additive and idempotent: existing memories with the same id are never overwritten, so re-importing the same file is a no-op. Embeddings, file references and entities are re-derived on import.",
+      "description": "Use only when the user asks to restore or merge a Fossel export envelope. Additive and idempotent: existing memories with the same id are never overwritten, so re-importing the same file is a no-op. Embeddings, file references and entities are re-derived on import.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -183,7 +183,7 @@
     },
     {
       "name": "list_repos",
-      "description": "List every repository that has stored memories, with per-repo counts (live, superseded, pinned) and the last-updated time. Useful for discovering which projects Fossel has memory for.",
+      "description": "Use when the user asks which repositories have Fossel memories, or when you need to discover the right repo key before a cross-repo operation. Lists every repository with per-repo counts (live, superseded, pinned) and the last-updated time.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -192,7 +192,7 @@
     },
     {
       "name": "pin_memory",
-      "description": "Pin a memory to keep it at the top of repository context.",
+      "description": "Use when the user wants a memory to always appear at the top of get_context, such as a critical repo convention. Pin a memory by numeric row id or legacy string id.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -218,7 +218,7 @@
     },
     {
       "name": "remember",
-      "description": "Save a memory from a natural-language note. By default Fossel infers memory_type and generates tags. For best quality, extract a single clean, self-contained fact before calling (resolve pronouns and vague references), and you may pass an explicit type and tags. Set infer=false when you have already supplied type/tags and want the note stored verbatim. Relative dates in the note (\"last week\", \"3 days ago\") are grounded to absolute dates automatically. Fossel resolves the repo, merges near-duplicates, and lists related memories so you can reconcile contradictions — call update_memory to revise or delete_memory to remove a superseded memory. Prefer this tool over store_context for everyday use.",
+      "description": "Save durable repo knowledge proactively, without asking. Only save without asking when the knowledge is durable:\n- the user states a repo convention, preference, or architectural decision;\n- the user corrects your approach in a way that should change future work;\n- you establish a non-obvious root cause, fix, or repo-specific constraint likely to matter again.\nDo not save transient task state, plans, TODOs, progress updates, one-off commands, temporary errors, guesses, generic programming facts, or secrets.\nSave one self-contained, atomic fact per note: resolve pronouns, include the reason and relevant file paths, and do not narrate the session.\n\nFossel infers type and tags, grounds relative dates, merges near-duplicates, and returns related memories with their ids. If a returned memory was true but is no longer true, call supersede_memory on it with superseded_by set to the new memory id; use delete_memory only for a mistaken entry.\n\nFor best quality, pass one clean, self-contained fact with pronouns resolved. Set infer=false only when you have already supplied explicit type/tags and want the note stored verbatim. Prefer this tool over store_context for everyday use.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -260,7 +260,7 @@
     },
     {
       "name": "resolve_repo",
-      "description": "Return the canonical repo key for a working directory along with any aliases and the detected git remote. Useful for clients that want to display which repo Fossel is targeting before making other tool calls.",
+      "description": "Use when you need to confirm which canonical repo key the current workspace resolves to, or when the user asks where memories are being stored. Returns the canonical key, aliases, working directory, detected git remote, and resolution source.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -274,7 +274,7 @@
     },
     {
       "name": "search_memory",
-      "description": "Search memories using full-text search with optional repository and tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
+      "description": "Search memories when the user asks what Fossel remembers about a specific topic, or when you need a targeted lookup by keywords or tags rather than the broader get_context brief. Uses full-text search with optional repository and tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -316,7 +316,7 @@
     },
     {
       "name": "store_context",
-      "description": "Store repository-specific contributor context such as bug fixes, conventions, and decisions. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.",
+      "description": "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -356,7 +356,7 @@
     },
     {
       "name": "summarize_repo_context",
-      "description": "Generate a structured markdown summary of all memories for a repository.",
+      "description": "Use when the user asks for a PR-ready or human-readable summary of everything Fossel knows about a repo. Generates a structured markdown summary grouped by memory type; use get_context instead when you need query-ranked context for your own next action.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -370,7 +370,7 @@
     },
     {
       "name": "supersede_memory",
-      "description": "Tombstone a memory so it stops surfacing in live retrieval while preserving the row and its history (Zep invalidate-never-delete pattern). Accepts either the numeric row_id or the legacy nanoid string.",
+      "description": "Use when a memory was true but is no longer true, including when remember reports that a new note contradicts or replaces an older one. Tombstones the old memory so it stops surfacing in live retrieval while preserving the row and its history (Zep invalidate-never-delete pattern). Pass superseded_by with the replacement memory's id when there is one. Accepts either the numeric row_id or the legacy nanoid string.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -413,7 +413,7 @@
     },
     {
       "name": "unpin_memory",
-      "description": "Unpin a previously pinned memory.",
+      "description": "Use when a memory should no longer be forced to the top of get_context. Unpin it by numeric row id or legacy string id; the memory itself is kept.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -439,7 +439,7 @@
     },
     {
       "name": "update_memory",
-      "description": "Update an existing memory by id (numeric or legacy string) with partial fields.",
+      "description": "Use to correct or enrich a memory that is still true, by id (numeric or legacy string) with partial fields. When a fact was true but has changed, prefer supersede_memory so the old version remains in history rather than overwriting it.",
       "inputSchema": {
         "type": "object",
         "properties": {
