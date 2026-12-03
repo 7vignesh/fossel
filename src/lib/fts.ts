@@ -80,13 +80,27 @@ export function buildPrefixExpression(tokens: string[]): string | null {
  * `/`, `_`, `-`, `.` are treated as separators so paths like `/api/auth` and
  * filenames like `env.schema.ts` produce useful tokens. Tokens shorter than two
  * characters are dropped as FTS noise.
+ *
+ * Letters, combining marks and digits of every script are kept, so `café`,
+ * `Zürich` and `Токены` reach FTS5 intact. Its `unicode61` tokenizer folds
+ * diacritics, so `zürich` and `zurich` match each other. The query is NFC
+ * normalized so a decomposed accent matches a precomposed one. Everything else
+ * is still removed and every token is quoted later, so user input cannot become
+ * FTS5 syntax.
+ *
+ * CJK: `unicode61` has no word segmentation, so an unbroken CJK run is one
+ * index token. A query matches such a note only through the prefix tier, which
+ * needs at least four characters taken from the start of the run. Shorter
+ * queries and terms inside the run find nothing. Substring search over CJK
+ * would need a second trigram index, which is not done here.
  */
 export function tokenizeQuery(query: string): string[] {
   return query
     .toLowerCase()
+    .normalize("NFC")
     .replace(/["()]/g, " ")
     .split(/[\s/_\-.,;:!?]+/)
-    .map((token) => token.replace(/[^a-z0-9*]/g, ""))
+    .map((token) => token.replace(/[^\p{L}\p{M}\p{N}*]/gu, ""))
     .filter((token) => token.length >= 2);
 }
 
@@ -148,8 +162,14 @@ function runMatch(
   }
 }
 
+/** The FTS tier that produced a row: every term (`AND`), any term (`OR`), or the
+ * stemmed-prefix pass (`prefix`). */
+export type FtsTier = "AND" | "OR" | "prefix";
+
 export interface FtsSearchResult {
   rows: FtsRow[];
+  /** The tier that produced each returned row, keyed by `row_id`. */
+  tiers: Map<number, FtsTier>;
   /** Which operator produced the leading rows. Null when nothing matched. */
   matched: "AND" | "OR" | null;
   /** True when the stemmed-prefix pass contributed rows the exact-token passes
@@ -198,17 +218,19 @@ export function searchFts(
 ): FtsSearchResult {
   const tokens = tokenizeQuery(query);
   if (tokens.length === 0) {
-    return { rows: [], matched: null, usedPrefix: false };
+    return { rows: [], tiers: new Map(), matched: null, usedPrefix: false };
   }
 
   let rows: FtsRow[] = [];
   let matched: "AND" | "OR" | null = null;
+  const tiers = new Map<number, FtsTier>();
 
   const andExpression = buildMatchExpression(tokens, "AND");
   if (andExpression) {
     rows = runMatch(db, andExpression, options.repo, options.limit);
     if (rows.length > 0) {
       matched = "AND";
+      for (const row of rows) tiers.set(row.row_id, "AND");
     }
   }
 
@@ -218,6 +240,7 @@ export function searchFts(
       rows = runMatch(db, orExpression, options.repo, options.limit);
       if (rows.length > 0) {
         matched = "OR";
+        for (const row of rows) tiers.set(row.row_id, "OR");
       }
     }
   }
@@ -236,11 +259,14 @@ export function searchFts(
       ).filter((row) => !seen.has(row.row_id));
       if (extra.length > 0) {
         rows = [...rows, ...extra].slice(0, options.limit);
+        for (const row of rows) {
+          if (!tiers.has(row.row_id)) tiers.set(row.row_id, "prefix");
+        }
         usedPrefix = true;
         matched = matched ?? "OR";
       }
     }
   }
 
-  return { rows, matched, usedPrefix };
+  return { rows, tiers, matched, usedPrefix };
 }

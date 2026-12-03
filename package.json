@@ -1,6 +1,6 @@
 {
   "name": "fossel",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Local-first MCP memory for Cursor & Claude: repo context in SQLite with hybrid keyword + semantic search, pins, PR summaries. No cloud.",
   "keywords": [
     "mcp",
@@ -19,7 +19,7 @@
     "ai",
     "llm"
   ],
-  "homepage": "https://github.com/7vignesh/fossel#readme",
+  "homepage": "https://fossel.app",
   "bugs": {
     "url": "https://github.com/7vignesh/fossel/issues"
   },
@@ -27,6 +27,7 @@
     "type": "git",
     "url": "git+https://github.com/7vignesh/fossel.git"
   },
+  "license": "MIT",
   "type": "module",
   "files": [
     "dist"
@@ -36,6 +37,9 @@
   },
   "scripts": {
     "build": "tsup",
+    "build:site": "node scripts/build-site.mjs",
+    "docs:snapshot": "node scripts/docs-snapshot.mjs",
+    "docs:snapshot:check": "node scripts/docs-snapshot.mjs --check",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "smoke": "tsx scripts/smoke.ts",
@@ -44,9 +48,10 @@
     "typecheck:bench": "tsc --noEmit -p bench/tsconfig.json",
     "bench": "tsx bench/run.ts",
     "bench:check": "tsx bench/run.ts --check",
+    "bench:neural": "tsx bench/neural-compare.ts",
     "bench:drift": "tsx bench/drift.ts",
     "bench:drift:check": "tsx bench/drift.ts --check",
-    "ci": "npm run typecheck && npm run typecheck:bench && npm run test && npm run build && npm run smoke"
+    "ci": "npm run typecheck && npm run typecheck:bench && npm run test && npm run build && npm run build:site && npm run smoke"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
@@ -55,8 +60,10 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^26.4.0",
+    "sqlite-vec": "^0.1.9",
     "tsup": "^8.5.1",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

@@ -2,7 +2,69 @@
 
 All notable changes to Fossel are recorded in this file.
 
-## [Unreleased] - Measured retrieval, and the defects measuring it exposed
+## [Unreleased]
+
+### Added
+
+- **`fossel compact` (#133).** Removes exact duplicate memories in every repo,
+  optionally deletes superseded ones (`--purge-superseded`), runs the FTS5
+  `optimize` command, checkpoints the WAL and runs `VACUUM`, then reports entry
+  counts and bytes reclaimed. `--dry-run` changes nothing. The duplicate logic
+  that `init` and `doctor --fix` use moved to `src/lib/compact.ts` unchanged.
+- **`fossel explain "<query>"` (#134).** Prints which FTS5 tier matched each
+  result (`exact`, `OR`, `stemmed-prefix`), the raw BM25 value, the fused RRF
+  score, the position in each retrieval leg, and latency in microseconds.
+  `searchFts` now also returns the tier per row; rows and ranking are unchanged
+  and the benchmark snapshots still match.
+- **`fossel inspect` (#135).** A terminal inspector built on `node:readline`
+  with no new dependency: `repos`, `repo`, `list`, `show`, `search`, `stale`
+  and `delete`. Delete needs an explicit `y` on the next line; piped input gets
+  plain text and cannot delete by accident.
+- **`fossel --version` (and `-v`)** prints the installed version (#120).
+
+### Fixed
+
+- **`npm run bench:check` failed on a clean Windows checkout (#125).** With
+  `core.autocrlf=true` the committed result files are written with CRLF line
+  endings, and the check compared raw text against freshly generated LF text.
+  Both `bench:check` and `bench:drift:check` now compare with line endings
+  normalized, through one shared helper; a changed metric still fails.
+- **Notes in non-Latin scripts were treated as empty, so distinct notes were
+  merged and deleted (#119).** `normalizeText` kept only `a-z0-9`, so a
+  Japanese or Russian note normalized to `""` and a mixed note kept only its
+  ASCII words. `dedupe_repo`, `remember`, `fossel init`, `fossel doctor --fix`
+  and `get_context` then treated different notes as identical. Letters and
+  digits of every script are now kept (ASCII results are unchanged). Migration
+  015 recomputes the stored value for existing rows; it cannot restore a note
+  an earlier merge already replaced or deleted. `fossel init` and
+  `doctor --fix` now also record a `deduped` history entry on the surviving
+  memory, as `dedupe_repo` does.
+- **The MCP server reported version `2.0.0` to clients (#120).** The string was
+  hard-coded in `src/index.ts` and had not changed since 2.0.0. `serverInfo` now
+  reports the version from `package.json`, the same one `fossel --version`
+  prints, and the smoke test fails if they ever differ.
+- **A misspelled CLI option was ignored, so `fossel init --no-dedup` still
+  deleted duplicates (#123).** `init`, `doctor` and `stats` now check every
+  argument against the options they accept and exit 1 with a message (and a
+  "did you mean" hint when one is close) before touching the database.
+  `fossel <command> --help` prints usage instead of running the command.
+- **The landing page loaded an unpinned third-party script and showed two
+  empty icon boxes (#126).** `lucide@latest` is now pinned to 1.81.0 with a
+  Subresource Integrity hash, so a new upstream release cannot change what runs
+  on the page. Lucide dropped its GitHub icon, which left the two GitHub
+  buttons with a blank space and a console warning; they use the GitHub mark
+  as inline SVG. README examples use `acme/storefront` instead of a real
+  project name.
+- **Queries in accented Latin and Cyrillic find their notes (#122).**
+  `tokenizeQuery` stripped every non-ASCII character, so `café` was searched as
+  `caf` and `Токены` as nothing. It now keeps letters, marks and digits of every
+  script and NFC-normalizes. FTS5 folds diacritics, so `zurich` also matches
+  `Zürich`. CJK: `unicode61` indexes an unbroken run as one token, so a query
+  matches only through the prefix tier: four or more characters from the start
+  of the run. That limit is documented and tested. New `non-ascii` bench dataset: FTS hit@5 50% -> 90%, hybrid 70% ->
+  100%. `repo-memory` is unchanged.
+
+## [2.2.0] - 2026-11-25 - Measured retrieval, and the defects measuring it exposed
 
 ### Added
 

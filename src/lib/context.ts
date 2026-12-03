@@ -5,6 +5,7 @@ import {
   type MemoryType,
 } from "../db/client.js";
 import { recordAccess } from "./access.js";
+import { normalizeText } from "./dedupe.js";
 import { embeddingsEnabled } from "./embeddings.js";
 import { extractEntities, findEntityMatches } from "./entities.js";
 import { findEdgeNeighbors } from "./edges.js";
@@ -12,8 +13,10 @@ import type { StaleFileRef } from "./file-refs.js";
 import { searchFts, type FtsRow } from "./fts.js";
 import {
   DEFAULT_FUSION_WEIGHTS,
+  DEFAULT_RECENCY_HALF_LIFE_DAYS,
   DEFAULT_VECTOR_SCORE_FLOOR,
   fuseRrf,
+  recencyDecay,
   type FusionWeights,
 } from "./fusion.js";
 import { vectorSearch } from "./vector-index.js";
@@ -26,7 +29,7 @@ export interface ContextRow extends MemoryRecord {
 /** How many of the top FTS hits seed the one-hop edge expansion. Kept small so
  * traversal expands from the strongest anchors rather than the whole result
  * set, which would blur the signal. */
-const EDGE_SEED_COUNT = 3;
+export const EDGE_SEED_COUNT = 3;
 
 const SECTION_TITLES: Record<MemoryType, string> = {
   convention: "Conventions",
@@ -48,19 +51,6 @@ export function parseTags(raw: string): string[] {
   }
 }
 
-/**
- * Lightweight read-time normalizer used to collapse near-identical notes when
- * rendering a context block. Mirrors `lib/dedupe.normalizeText` but is kept
- * local so this module doesn't depend on the dedupe layer.
- */
-function normalizeNoteForReadDedupe(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 export interface FetchContextOptions {
   /** Override the RRF leg weights. Exists so the benchmark can sweep them;
    * production callers use the measured defaults. */
@@ -74,6 +64,10 @@ export interface FetchContextOptions {
   /** How a multi-tag filter combines: "or" (default) keeps a memory sharing
    * any listed tag; "and" requires every listed tag. */
   tagMatch?: "and" | "or";
+  /** Half-life in days for an optional recency decay on fused scores. 0 (the
+   * default) disables decay. Sweepable; see lib/fusion.ts for the measured
+   * decision to keep this off. */
+  recencyHalfLifeDays?: number;
 }
 
 /**
@@ -124,6 +118,8 @@ export function fetchRepoContext(
   };
   const vectorScoreFloor =
     options.vectorScoreFloor ?? DEFAULT_VECTOR_SCORE_FLOOR;
+  const recencyHalfLifeDays =
+    options.recencyHalfLifeDays ?? DEFAULT_RECENCY_HALF_LIFE_DAYS;
   const tagFilter = makeTagFilter(options.tags, options.tagMatch ?? "or");
   const tagFilterActive =
     (options.tags ?? []).some((tag) => tag.trim().length > 0);
@@ -142,7 +138,7 @@ export function fetchRepoContext(
     if (!tagFilter(memory)) {
       return;
     }
-    const normalized = normalizeNoteForReadDedupe(memory.note);
+    const normalized = normalizeText(memory.note);
     // Pinned rows always win their normalized slot, so we record them first
     // and let recent/search rows skip when they collide. We never dedupe an
     // empty normalized form (could happen for purely punctuation notes) so
@@ -262,6 +258,28 @@ export function fetchRepoContext(
         fusionLegs,
         (memory) => memory.row_id,
       );
+
+      // Optional recency decay (#61). Off by default (half-life 0). When on,
+      // scale each fused score by an exponential decay on how much older the
+      // memory is than the newest in the fused set, then re-sort. Corpus-
+      // relative age keeps this a pure function of the stored data, not the
+      // wall clock. Pinned rows are already in `rows` from before fusion, so
+      // their ordering is untouched regardless of decay.
+      if (recencyHalfLifeDays > 0 && fused.length > 0) {
+        const newest = Math.max(...fused.map((e) => e.item.updated_at));
+        for (const entry of fused) {
+          entry.score *= recencyDecay(
+            newest - entry.item.updated_at,
+            recencyHalfLifeDays,
+          );
+        }
+        fused.sort(
+          (a, b) =>
+            b.score - a.score ||
+            Math.min(...a.positions.values()) -
+              Math.min(...b.positions.values()),
+        );
+      }
 
       for (const entry of fused) {
         // Preserve the BM25 rank when the row came from the keyword leg, so

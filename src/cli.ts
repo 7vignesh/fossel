@@ -3,16 +3,25 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync, appendFileSync, statSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
+import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
-import { repointEdges } from "./lib/edges.js";
+import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import {
   findMemoriesMentioningAlias,
   mergeRepoKeys,
   resolveRepo,
 } from "./lib/repo.js";
 import { gatherHealthMetrics, gatherRepoStats } from "./lib/stats.js";
+import {
+  createInspectorState,
+  finishInspector,
+  inspectorBanner,
+  runInspectorCommand,
+} from "./lib/inspector.js";
+import { getVersion } from "./lib/version.js";
 
 const DEFAULT_DB_PATH = join(homedir(), ".fossel", "memory.db");
 // New starter memory: points users at the ambient tools (`remember`,
@@ -102,68 +111,6 @@ function findMergeCandidates(canonical: string): SiblingRepo[] {
     const otherTail = row.repo.split("/").at(-1) ?? row.repo;
     return otherTail === tail || otherTail === canonical || row.repo === tail;
   });
-}
-
-/**
- * Collapse exact-text duplicate memories under `repo`. Returns the number of
- * rows removed. Runs inside a single transaction so an interruption can't
- * leave the DB half-merged.
- *
- * "Exact" here means same `note_normalized` and same `memory_type`. Near
- * duplicates remain available via `dedupe_repo` with a similarity threshold.
- */
-function autoDedupeExact(repo: string): number {
-  const db = getDb();
-  const groups = db
-    .prepare(
-      `
-        SELECT note_normalized, type, COUNT(*) AS count
-        FROM memories
-        WHERE repo = ? AND note_normalized != '' AND valid_to IS NULL
-        GROUP BY note_normalized, type
-        HAVING COUNT(*) > 1
-      `,
-    )
-    .all(repo) as Array<{ note_normalized: string; type: string; count: number }>;
-
-  if (groups.length === 0) {
-    return 0;
-  }
-
-  let removed = 0;
-  const tx = db.transaction(() => {
-    for (const group of groups) {
-      const rows = db
-        .prepare(
-          `
-            SELECT rowid AS row_id, id, pinned, updated_at
-            FROM memories
-            WHERE repo = ? AND note_normalized = ? AND type = ? AND valid_to IS NULL
-            ORDER BY pinned DESC, updated_at DESC, rowid DESC
-          `,
-        )
-        .all(repo, group.note_normalized, group.type) as Array<{
-        row_id: number;
-        id: string;
-        pinned: number;
-        updated_at: number;
-      }>;
-
-      // Keep the first row (pinned wins, then most recent), drop the rest.
-      const [keep, ...rest] = rows;
-      if (!keep) continue;
-
-      const drop = db.prepare("DELETE FROM memories WHERE rowid = ?");
-      for (const row of rest) {
-        // Keep the duplicate's relationships on the surviving row.
-        repointEdges(db, row.id, keep.id);
-        drop.run(row.row_id);
-        removed += 1;
-      }
-    }
-  });
-  tx();
-  return removed;
 }
 
 const HINT_MARKER = "<!-- fossel:get_context -->";
@@ -266,7 +213,7 @@ function runInit(options: { autoDedupe: boolean }): void {
 
   let autoMerged = 0;
   if (options.autoDedupe) {
-    autoMerged = autoDedupeExact(resolved.canonical);
+    autoMerged = dedupeExact(db, resolved.canonical);
   }
 
   const countRow = db
@@ -494,7 +441,7 @@ function runDoctor(options: { fix: boolean }): void {
   }
 
   // 2. Auto-dedupe exact duplicates.
-  const removed = autoDedupeExact(resolved.canonical);
+  const removed = dedupeExact(db, resolved.canonical);
 
   console.log("Applied fixes:");
   console.log(`  merged repo memory rows:  ${movedMemories}`);
@@ -507,6 +454,83 @@ function runDoctor(options: { fix: boolean }): void {
 
 function parseFlag(args: string[], name: string): boolean {
   return args.includes(`--${name}`);
+}
+
+/** The options each subcommand accepts. `--help` and `-h` are accepted by all. */
+const COMMAND_OPTIONS: Record<string, readonly string[]> = {
+  init: ["--no-dedupe"],
+  doctor: ["--fix"],
+  stats: [],
+  compact: ["--dry-run", "--purge-superseded"],
+  explain: [],
+  inspect: [],
+};
+
+/** Commands whose positional arguments are the query text, not mistakes. */
+const QUERY_COMMANDS: readonly string[] = ["explain"];
+
+/** Edit distance, used only to suggest a fix for a mistyped option. */
+function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const above = row[j];
+      row[j] = Math.min(
+        row[j] + 1,
+        row[j - 1] + 1,
+        diagonal + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+
+export type ArgCheck =
+  | { ok: true; help: boolean }
+  | { ok: false; message: string };
+
+/**
+ * Check a subcommand's arguments against the options it accepts.
+ *
+ * Every argument must be a known option. A misspelled one used to be ignored
+ * silently, which is dangerous for `init --no-dedupe`: the typo `--no-dedup`
+ * ran the deduplication the flag exists to prevent. `--help` / `-h` are
+ * recognized so that `fossel init --help` prints usage instead of running init.
+ */
+export function checkCommandArgs(command: string, args: string[]): ArgCheck {
+  const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : [];
+  let help = false;
+  let words = 0;
+  for (const arg of args) {
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+      continue;
+    }
+    if (allowed.includes(arg)) {
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      if (QUERY_COMMANDS.includes(command)) {
+        words += 1;
+        continue;
+      }
+      return { ok: false, message: `Unexpected argument for ${command}: ${arg}` };
+    }
+    const close = allowed
+      .filter((option) => editDistance(arg, option) <= 2)
+      .sort((a, b) => editDistance(arg, a) - editDistance(arg, b))[0];
+    const hint = close ? ` (did you mean ${close}?)` : "";
+    const accepts =
+      allowed.length === 0 ? `${command} takes no options` : `${command} accepts ${allowed.join(", ")}`;
+    return { ok: false, message: `Unknown option for ${command}: ${arg}${hint}. ${accepts}.` };
+  }
+  if (QUERY_COMMANDS.includes(command) && words === 0 && !help) {
+    return { ok: false, message: `${command} needs a query, e.g. fossel ${command} "how do we deploy"` };
+  }
+  return { ok: true, help };
 }
 
 function formatBytes(bytes: number): string {
@@ -578,8 +602,73 @@ function runStats(): void {
   closeDb();
 }
 
+function runCompact(options: { dryRun: boolean; purgeSuperseded: boolean }): void {
+  initDb(resolveDbPath());
+  console.log(formatCompactReport(compactMemories(getDb(), options)).join("\n"));
+  closeDb();
+}
+
+function runExplain(query: string): void {
+  initDb(resolveDbPath());
+  const db = getDb();
+  const resolved = resolveRepo(process.cwd(), db);
+  console.log(formatExplainReport(explainQuery(db, resolved.canonical, query)).join("\n"));
+  closeDb();
+}
+
+/**
+ * Interactive inspector. The same loop serves a terminal and piped input: the
+ * prompt and colour appear only on a TTY, and every command is handled by
+ * `runInspectorCommand`, which is tested without a terminal.
+ */
+async function runInspect(): Promise<void> {
+  initDb(resolveDbPath());
+  const db = getDb();
+  const resolved = resolveRepo(process.cwd(), db);
+  const known = db.prepare("SELECT 1 FROM memories WHERE repo = ? LIMIT 1").get(resolved.canonical);
+  const state = createInspectorState(known ? resolved.canonical : null);
+
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const color = interactive && !process.env.NO_COLOR;
+  const print = (lines: string[]): void => {
+    if (lines.length > 0) console.log(lines.join("\n"));
+  };
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive });
+  const prompt = (): void => {
+    if (!interactive) return;
+    rl.setPrompt(state.pendingDelete !== null ? "confirm [y/N]> " : "fossel> ");
+    rl.prompt();
+  };
+
+  print(inspectorBanner(db, state));
+  prompt();
+  for await (const line of rl) {
+    const result = runInspectorCommand(db, state, line, { color });
+    print(result.lines);
+    if (result.quit) break;
+    prompt();
+  }
+  print(finishInspector(state));
+  rl.close();
+  closeDb();
+}
+
+const USAGE =
+  'Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | inspect]';
+
 async function main(): Promise<void> {
   const command = process.argv[2];
+
+  if (command === "--help" || command === "-h") {
+    console.log(USAGE);
+    return;
+  }
+
+  if (command === "--version" || command === "-v") {
+    console.log(getVersion());
+    return;
+  }
 
   if (!command) {
     const { startServer } = await import("./index.js");
@@ -587,27 +676,43 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (command === "init") {
+  // Own-property check: `in` would also match "constructor" and "toString".
+  if (Object.hasOwn(COMMAND_OPTIONS, command)) {
     const args = process.argv.slice(3);
-    // init auto-dedupes exact duplicates by default; pass --no-dedupe to skip.
-    const autoDedupe = !parseFlag(args, "no-dedupe");
-    runInit({ autoDedupe });
-    return;
-  }
+    // Validate before anything runs, so a typo cannot reach the database.
+    const check = checkCommandArgs(command, args);
+    if (!check.ok) {
+      console.error(check.message);
+      console.error(USAGE);
+      process.exit(1);
+    }
+    if (check.help) {
+      console.log(USAGE);
+      return;
+    }
 
-  if (command === "doctor") {
-    const args = process.argv.slice(3);
-    runDoctor({ fix: parseFlag(args, "fix") });
-    return;
-  }
-
-  if (command === "stats") {
-    runStats();
+    if (command === "init") {
+      // init auto-dedupes exact duplicates by default; pass --no-dedupe to skip.
+      runInit({ autoDedupe: !parseFlag(args, "no-dedupe") });
+    } else if (command === "doctor") {
+      runDoctor({ fix: parseFlag(args, "fix") });
+    } else if (command === "compact") {
+      runCompact({
+        dryRun: parseFlag(args, "dry-run"),
+        purgeSuperseded: parseFlag(args, "purge-superseded"),
+      });
+    } else if (command === "inspect") {
+      await runInspect();
+    } else if (command === "explain") {
+      runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
+    } else {
+      runStats();
+    }
     return;
   }
 
   console.error(`Unknown command: ${command}`);
-  console.error("Usage: fossel [init [--no-dedupe] | doctor [--fix] | stats]");
+  console.error(USAGE);
   process.exit(1);
 }
 
