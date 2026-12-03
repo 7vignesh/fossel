@@ -1,0 +1,30 @@
+{
+  "name": "fossel-non-ascii-v1",
+  "description": "Queries in accented Latin and Cyrillic, plus CJK, against notes written in those scripts (acme/storefront). 'accented' and 'cyrillic' are cases the query tokenizer used to destroy by stripping non-ASCII characters. 'cjk-prefix' queries start at the beginning of an unbroken CJK run and match through the prefix tier. 'cjk-inner' queries target a term inside a run: unicode61 has no CJK segmentation, so these are a documented limit and are expected to miss. ASCII distractors share no terms with the queries.",
+  "repo": "acme/storefront",
+  "memories": [
+    { "key": "d-lint", "note": "Run Biome before every push and fix warnings.", "type": "convention" },
+    { "key": "d-branch", "note": "Feature branches are squash-merged into main.", "type": "convention" },
+    { "key": "d-cache", "note": "The product cache expires after ten minutes.", "type": "decision" },
+    { "key": "n-cafe", "note": "Use café style naming in the résumé parser.", "type": "convention" },
+    { "key": "n-zurich", "note": "Parse the Zürich timezone offset before comparing dates.", "type": "bug_fix" },
+    { "key": "n-naive", "note": "Handle naïve datetimes by attaching UTC at the boundary.", "type": "bug_fix" },
+    { "key": "n-espanol", "note": "Los mensajes de error se guardan en español y se traducen en el cliente.", "type": "convention" },
+    { "key": "n-cookie", "note": "Токены хранятся в httpOnly cookie, а не в localStorage.", "type": "decision" },
+    { "key": "n-deploy", "note": "Деплой в продакшен выполняется только после ревью двумя разработчиками.", "type": "convention" },
+    { "key": "n-prod", "note": "本番環境ではデータベースを直接更新しない", "type": "convention" },
+    { "key": "n-jwt", "note": "本番環境ではJWTを使わない", "type": "decision" }
+  ],
+  "queries": [
+    { "id": "acc-cafe", "query": "café", "relevant": ["n-cafe"], "category": "accented" },
+    { "id": "acc-zurich", "query": "Zürich offset", "relevant": ["n-zurich"], "category": "accented" },
+    { "id": "acc-naive", "query": "naïve datetimes", "relevant": ["n-naive"], "category": "accented" },
+    { "id": "acc-fold", "query": "zurich", "relevant": ["n-zurich"], "category": "accented", "rationale": "Plain spelling still finds the accented note (diacritics fold)." },
+    { "id": "acc-espanol", "query": "mensajes en español", "relevant": ["n-espanol"], "category": "accented" },
+    { "id": "cyr-tokens", "query": "Токены", "relevant": ["n-cookie"], "category": "cyrillic" },
+    { "id": "cyr-cookie", "query": "где хранятся токены cookie", "relevant": ["n-cookie"], "category": "cyrillic" },
+    { "id": "cyr-deploy", "query": "деплой продакшен", "relevant": ["n-deploy"], "category": "cyrillic" },
+    { "id": "cjk-prefix", "query": "本番環境", "relevant": ["n-prod", "n-jwt"], "category": "cjk-prefix" },
+    { "id": "cjk-inner", "query": "JWT", "relevant": ["n-jwt"], "category": "cjk-inner", "rationale": "Inside an unbroken CJK run; expected to miss." }
+  ]
+}

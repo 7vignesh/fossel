@@ -163,6 +163,18 @@ id, symmetric types ordered). The one-hop edge leg is swept with
 `src/lib/fusion.ts` for the measured result (recall@5 62.5% -> 100% with the leg
 on).
 
+### `non-ascii` (committed, offline)
+
+An eval for #122: 10 queries in accented Latin, Cyrillic and Japanese against
+notes in those scripts. FTS hit@5 moved from 50% to 90% when the query tokenizer
+stopped stripping non-ASCII characters; hybrid went from 70% to 100%. The one
+remaining FTS miss (`cjk-inner`) is deliberate: `unicode61` indexes an unbroken
+CJK run as one token, so a term inside the run is not found.
+
+```bash
+npm run bench -- --dataset non-ascii
+```
+
 ## Neural comparison (`npm run bench:neural`)
 
 Compares Fossel's real `searchFts()`, its built-in hybrid path, and an external

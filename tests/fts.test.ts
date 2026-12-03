@@ -254,3 +254,47 @@ test("the prefix tier appends rather than displacing exact-token hits", () => {
     "the exact-token match must rank ahead of the prefix-only match",
   );
 });
+
+test("tokenizeQuery keeps letters of every script", () => {
+  assert.deepEqual(tokenizeQuery("café"), ["café"]);
+  assert.deepEqual(tokenizeQuery("Zürich, naïve"), ["zürich", "naïve"]);
+  assert.deepEqual(tokenizeQuery("Токены cookie"), ["токены", "cookie"]);
+  assert.deepEqual(tokenizeQuery("本番環境"), ["本番環境"]);
+  // A decomposed accent (e + U+0301) is composed so it matches stored text.
+  assert.deepEqual(tokenizeQuery("cafe\u0301"), ["café"]);
+});
+
+test("tokenizeQuery still removes characters that could be FTS syntax", () => {
+  assert.deepEqual(tokenizeQuery('"foo" NEAR(bar) baz^ {x}'), ["foo", "near", "bar", "baz"]);
+});
+
+test("searchFts finds accented Latin and Cyrillic notes", () => {
+  insertMemory(ctx.db, REPO, "Use café style naming in the résumé parser");
+  insertMemory(ctx.db, REPO, "Parse the Zürich timezone offset");
+  insertMemory(ctx.db, REPO, "Handle naïve datetimes");
+  insertMemory(ctx.db, REPO, "Токены хранятся в httpOnly cookie");
+  insertMemory(ctx.db, REPO, "Unrelated note about linting");
+
+  const find = (q: string) =>
+    searchFts(ctx.db, q, { repo: REPO, limit: 5 }).rows.map((row) => row.note);
+
+  assert.deepEqual(find("café"), ["Use café style naming in the résumé parser"]);
+  assert.deepEqual(find("Zürich"), ["Parse the Zürich timezone offset"]);
+  assert.deepEqual(find("naïve"), ["Handle naïve datetimes"]);
+  assert.deepEqual(find("Токены"), ["Токены хранятся в httpOnly cookie"]);
+  // Diacritics fold, so the plain spelling still matches the accented note.
+  assert.deepEqual(find("zurich"), ["Parse the Zürich timezone offset"]);
+  assert.deepEqual(find("cafe\u0301"), ["Use café style naming in the résumé parser"]);
+});
+
+test("searchFts CJK: only a 4+ character prefix of a run matches", () => {
+  // Decision for #122: unicode61 has no CJK segmentation, so a run is one token.
+  // The prefix tier needs a stem of at least 4 characters (MIN_STEM_LENGTH).
+  insertMemory(ctx.db, REPO, "本番環境ではJWTを使わない");
+
+  const find = (q: string) => searchFts(ctx.db, q, { repo: REPO, limit: 5 }).rows.length;
+
+  assert.equal(find("本番環境"), 1, "run-initial prefix matches via the prefix tier");
+  assert.equal(find("本番環"), 0, "a 3-character prefix is below the stem minimum");
+  assert.equal(find("jwt"), 0, "a term inside the run is not found");
+});
