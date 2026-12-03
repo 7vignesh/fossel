@@ -17,6 +17,12 @@ import {
   runHook,
 } from "./lib/hook.js";
 import {
+  isStopHookActive,
+  isSupportedHookEvent,
+  parseHookPayload,
+  runHook,
+} from "./lib/hook.js";
+import {
   findMemoriesMentioningAlias,
   mergeRepoKeys,
   resolveRepo,
