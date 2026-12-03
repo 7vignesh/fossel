@@ -50,7 +50,7 @@
         "note": "JWT no longer lives in localStorage; it moved to httpOnly cookies and 401 still redirects to /login"
       },
       "isError": false,
-      "output": "Stored memory 3 for acme/storefront (type convention, tags: jwt, login, /login, cookies, httponly).\n\nRelated existing memories you may want to reconcile:\n  - #1 (similarity 0.48) ⚠ may contradict/supersede: JWT lives in localStorage; 401 redirects to /login.\nIf this new note replaces or contradicts any of them, call supersede_memory with id set to the old memory id and superseded_by set to 3. This preserves the history; use delete_memory only if the old memory was stored by mistake. Otherwise no action is needed."
+      "output": "Stored memory 3 for acme/storefront (type convention, tags: jwt, login, /login, cookies, httponly).\nRelated existing memories: #1 may contradict/supersede (0.48).\nIf one is outdated, call supersede_memory with id=<old> and superseded_by=3; use delete_memory only for a mistaken entry."
     },
     {
       "id": "remember-dates",

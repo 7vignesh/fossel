@@ -1,25 +1,40 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { nanoid } from "nanoid";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { REMEMBER_DESCRIPTION } from "../lib/agent-guidance.js";
+import type { MemoryIdInput } from "../lib/memory.js";
 import {
-  findDuplicate,
-  findRelatedCandidates,
-  normalizeText,
-  type RelatedCandidate,
-} from "../lib/dedupe.js";
-import { recordEntities } from "../lib/entities.js";
-import { recordRelatedEdges } from "../lib/edges.js";
-import { inferMemoryFromNote } from "../lib/inference.js";
-import { recordFileRefs } from "../lib/file-refs.js";
-import { resolveRepoArg } from "../lib/repo.js";
-import { groundTemporalReferences } from "../lib/temporal.js";
-import { indexMemoryEmbedding } from "../lib/vector-index.js";
+  rememberNote,
+  type RememberResult,
+  type RememberSaved,
+} from "../lib/remember.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
-const rememberInputSchema = {
+const memoryIdSchema = z.union([
+  z.number().int().positive(),
+  z.string().trim().min(1),
+]);
+
+const rememberNoteItemSchema = z.object({
   note: z.string().trim().min(1, "note is required"),
+  type: z.enum(MEMORY_TYPES).optional(),
+  tags: z.array(z.string().trim().min(1)).optional(),
+  infer: z.boolean().optional(),
+  supersedes_id: memoryIdSchema.optional(),
+});
+
+const batchItemSchema = z.union([
+  z.string().trim().min(1, "note is required"),
+  rememberNoteItemSchema,
+]);
+
+const batchSchema = z.array(batchItemSchema).min(1).max(50);
+
+const rememberInputSchema = {
+  // Single-note form (backwards compatible) or an inline batch array.
+  note: z.union([z.string().trim().min(1), batchSchema]).optional(),
+  // Named batch form; each item may be a string or a note object.
+  notes: batchSchema.optional(),
   repo: z.string().trim().min(1).optional(),
   type: z.enum(MEMORY_TYPES).optional(),
   tags: z.array(z.string().trim().min(1)).optional(),
@@ -28,56 +43,195 @@ const rememberInputSchema = {
   // supplied type/tags itself, so Fossel stores the note verbatim without
   // re-inferring. Mirrors mem0's `infer` escape hatch.
   infer: z.boolean().optional(),
+  // Single-note convenience (also valid for a one-item batch). In a
+  // multi-note batch this belongs on each note item.
+  supersedes_id: memoryIdSchema.optional(),
 };
 
-interface MetadataChangelogEntry {
-  at: number;
-  action: "merged" | "created";
-  similarity?: number;
-  previous_note?: string;
+type BatchItem = z.infer<typeof batchItemSchema>;
+
+interface NormalizedItem {
+  note: string;
+  type?: MemoryType;
+  tags?: string[];
+  infer?: boolean;
+  supersedesId?: MemoryIdInput;
 }
 
-interface StoredMetadata {
-  changelog?: MetadataChangelogEntry[];
-  [key: string]: unknown;
+interface Defaults {
+  type?: MemoryType;
+  tags?: string[];
+  infer?: boolean;
 }
 
-function mergeTagLists(...lists: Array<string[] | undefined>): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const list of lists) {
-    if (!list) continue;
-    for (const raw of list) {
-      const value = raw.trim().toLowerCase();
-      if (!value || seen.has(value)) continue;
-      seen.add(value);
-      out.push(value);
-    }
+type NormalizedCall =
+  | { mode: "single"; item: NormalizedItem }
+  | { mode: "batch"; items: NormalizedItem[] };
+
+function normalizeItem(raw: BatchItem, defaults: Defaults): NormalizedItem {
+  if (typeof raw === "string") {
+    return {
+      note: raw,
+      type: defaults.type,
+      tags: defaults.tags,
+      infer: defaults.infer,
+    };
   }
-  return out;
+  return {
+    note: raw.note,
+    type: raw.type ?? defaults.type,
+    tags: raw.tags ?? defaults.tags,
+    infer: raw.infer ?? defaults.infer,
+    supersedesId: raw.supersedes_id,
+  };
 }
 
-function parseStoredTags(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === "string")
-      : [];
-  } catch {
-    return [];
+/**
+ * Accept the legacy `{ note: "..." }` shape, an inline `note: [...]` batch, or
+ * a named `notes: [...]` batch. Exactly one form must be present.
+ */
+function normalizeCall(args: {
+  note?: string | BatchItem[];
+  notes?: BatchItem[];
+  type?: MemoryType;
+  tags?: string[];
+  infer?: boolean;
+  supersedes_id?: MemoryIdInput;
+}): NormalizedCall {
+  const hasNote = args.note !== undefined;
+  const hasNotes = args.notes !== undefined;
+  if (hasNote === hasNotes) {
+    throw new Error("Provide exactly one of note or notes.");
   }
+
+  const defaults: Defaults = {
+    type: args.type,
+    tags: args.tags,
+    infer: args.infer,
+  };
+
+  if (typeof args.note === "string") {
+    return {
+      mode: "single",
+      item: {
+        note: args.note,
+        type: args.type,
+        tags: args.tags,
+        infer: args.infer,
+        supersedesId: args.supersedes_id,
+      },
+    };
+  }
+
+  const rawItems = Array.isArray(args.note) ? args.note : args.notes;
+  if (!rawItems || rawItems.length === 0) {
+    throw new Error("notes must contain at least one note.");
+  }
+
+  if (args.supersedes_id !== undefined && rawItems.length > 1) {
+    throw new Error(
+      "In a multi-note batch, set supersedes_id on each note item instead of at the top level.",
+    );
+  }
+
+  const items = rawItems.map((item) => normalizeItem(item, defaults));
+  if (args.supersedes_id !== undefined && items.length === 1) {
+    // A one-item batch is unambiguous, so the single-note convenience applies.
+    items[0] = {
+      ...items[0],
+      supersedesId: items[0].supersedesId ?? args.supersedes_id,
+    };
+  }
+
+  return {
+    mode: "batch",
+    items,
+  };
 }
 
-function parseStoredMetadata(raw: string): StoredMetadata {
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as StoredMetadata;
-    }
-  } catch {
-    /* fall through */
+function formatTags(tags: string[]): string {
+  return tags.length > 0 ? tags.join(", ") : "none";
+}
+
+function formatSummary(result: RememberSaved, includeRepo: boolean): string {
+  const repo = includeRepo ? ` for ${result.repo}` : "";
+  if (result.status === "merged") {
+    const similarity =
+      result.similarity === undefined
+        ? "similarity unknown"
+        : `similarity ${result.similarity.toFixed(2)}`;
+    return `Merged into memory ${result.rowId}${repo} (${similarity}, type ${result.type}, tags: ${formatTags(result.tags)})`;
   }
-  return {};
+  return `Stored memory ${result.rowId}${repo} (type ${result.type}, tags: ${formatTags(result.tags)})`;
+}
+
+function formatSuperseded(result: RememberSaved): string {
+  if (!result.superseded) {
+    return "";
+  }
+  if (result.superseded.status === "superseded") {
+    return ` Superseded memory ${result.superseded.rowId}.`;
+  }
+  if (result.superseded.status === "already_superseded") {
+    return ` Memory ${result.superseded.rowId} was already superseded.`;
+  }
+  return "";
+}
+
+/**
+ * Compact conflict disclosure: ids, flags and the exact next call, without
+ * repeating note snippets the agent can fetch by id when needed.
+ */
+function formatRelated(result: RememberSaved, compact: boolean): string {
+  if (result.related.length === 0) {
+    return "";
+  }
+  const items = result.related.map((candidate) => {
+    const flag = candidate.possibleContradiction
+      ? " may contradict/supersede"
+      : "";
+    return `#${candidate.memory.row_id}${flag} (${candidate.similarity.toFixed(2)})`;
+  });
+  const action =
+    `call supersede_memory with id=<old> and superseded_by=${result.rowId}`;
+
+  if (compact) {
+    return ` Related: ${items.join("; ")}; ${action}.`;
+  }
+  return (
+    `\nRelated existing memories: ${items.join("; ")}.\n` +
+    `If one is outdated, ${action}; use delete_memory only for a mistaken entry.`
+  );
+}
+
+function formatSingle(result: RememberResult): string {
+  if (result.status === "rejected") {
+    return `Rejected memory: ${result.message}`;
+  }
+  return (
+    `${formatSummary(result, true)}.${formatSuperseded(result)}` +
+    formatRelated(result, false)
+  );
+}
+
+type BatchItemResult = RememberResult | { status: "error"; message: string };
+
+function formatBatch(results: BatchItemResult[]): string {
+  return results
+    .map((result, index) => {
+      const prefix = `${index + 1}. `;
+      if (result.status === "rejected") {
+        return `${prefix}Rejected: ${result.message}`;
+      }
+      if (result.status === "error") {
+        return `${prefix}Failed: ${result.message}`;
+      }
+      return (
+        `${prefix}${formatSummary(result, false)}.` +
+        `${formatSuperseded(result)}${formatRelated(result, true)}`
+      );
+    })
+    .join("\n");
 }
 
 export function registerRememberTool(server: McpServer): void {
@@ -93,148 +247,58 @@ export function registerRememberTool(server: McpServer): void {
         openWorldHint: false,
       },
     },
-    async ({ note: rawNote, repo, type, tags, infer }) => {
+    async (args) => {
       try {
+        const call = normalizeCall(args);
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
-        // Ground relative dates so the memory stays meaningful over time.
-        const note = groundTemporalReferences(rawNote);
-        // Skip heuristic inference when the agent opted out (infer=false),
-        // falling back to "general" type and the supplied tags only.
-        const shouldInfer = infer !== false;
-        const inferred = shouldInfer
-          ? inferMemoryFromNote(note)
-          : { type: "general" as MemoryType, tags: [] as string[] };
+        const workspace = getWorkspaceRoot();
 
-        const finalType: MemoryType = type ?? inferred.type;
-        const finalTags = mergeTagLists(tags, inferred.tags).slice(0, 5);
-
-        const now = Math.floor(Date.now() / 1000);
-        const duplicate = findDuplicate(db, resolved.canonical, note);
-
-        if (duplicate) {
-          const existing = duplicate.memory;
-          const existingTags = parseStoredTags(existing.tags);
-          const mergedTags = mergeTagLists(existingTags, finalTags);
-          const metadata = parseStoredMetadata(
-            (existing as MemoryRowWithMetadata).metadata_json ?? "{}",
-          );
-          const changelog = metadata.changelog ?? [];
-          changelog.push({
-            at: now,
-            action: "merged",
-            similarity: Number(duplicate.similarity.toFixed(3)),
-            previous_note: existing.note,
+        if (call.mode === "single") {
+          const result = rememberNote(db, workspace, {
+            ...call.item,
+            repo: args.repo,
           });
-          metadata.changelog = changelog;
-
-          // Prefer the longer note (more information). Keep the existing type
-          // unless the caller passed an explicit override.
-          const longerNote = note.length > existing.note.length ? note : existing.note;
-          const nextType: MemoryType = type ?? existing.type;
-
-          db.prepare(
-            `
-              UPDATE memories
-              SET note = ?, note_normalized = ?, tags = ?, type = ?, metadata_json = ?, updated_at = ?
-              WHERE rowid = ?
-            `,
-          ).run(
-            longerNote,
-            normalizeText(longerNote),
-            JSON.stringify(mergedTags),
-            nextType,
-            JSON.stringify(metadata),
-            now,
-            existing.row_id,
-          );
-
-          // Re-index: the merged note text changed, so its vector must too.
-          indexMemoryEmbedding(db, existing.row_id, longerNote);
-          // Re-record git file refs against the merged note.
-          recordFileRefs(db, existing.row_id, longerNote, getWorkspaceRoot());
-          // Re-record extracted entities for the merged note.
-          recordEntities(db, existing.row_id, longerNote);
-
           return {
+            ...(result.status === "rejected" ? { isError: true } : {}),
             content: [
               {
                 type: "text",
-                text:
-                  `Merged into memory ${existing.row_id} for ${resolved.canonical} ` +
-                  `(similarity ${duplicate.similarity.toFixed(2)}, type ${nextType}, tags: ${mergedTags.join(", ") || "none"}).`,
+                text: formatSingle(result),
               },
             ],
           };
         }
 
-        const id = nanoid();
-        const metadata: StoredMetadata = {
-          changelog: [
-            {
-              at: now,
-              action: "created",
-            },
-          ],
-          inferred: {
-            type: inferred.type,
-            tags: inferred.tags,
-            type_overridden: type !== undefined,
-          },
-        };
-
-        db.prepare(
-          `
-            INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-          `,
-        ).run(
-          id,
-          resolved.canonical,
-          finalType,
-          note,
-          JSON.stringify(finalTags),
-          now,
-          now,
-          JSON.stringify(metadata),
-          normalizeText(note),
+        const results: BatchItemResult[] = call.items.map((item) => {
+          try {
+            return rememberNote(db, workspace, { ...item, repo: args.repo });
+          } catch (error) {
+            return {
+              status: "error",
+              message:
+                error instanceof Error ? error.message : "Unknown error",
+            };
+          }
+        });
+        const allFailed = results.every(
+          (result) =>
+            result.status === "rejected" || result.status === "error",
         );
 
-        const inserted = db
-          .prepare("SELECT rowid AS row_id FROM memories WHERE id = ?")
-          .get(id) as { row_id: number } | undefined;
-
-        if (inserted) {
-          indexMemoryEmbedding(db, inserted.row_id, note);
-          recordFileRefs(db, inserted.row_id, note, getWorkspaceRoot());
-          recordEntities(db, inserted.row_id, note);
-        }
-
-        // Conflict-review hint: surface related-but-not-duplicate memories so
-        // the client's model can decide whether the new note supersedes or
-        // contradicts them (calling supersede_memory, or delete_memory only for
-        // a mistaken entry). Fossel stays dependency-free by delegating the
-        // judgment to the agent.
-        const related = findRelatedCandidates(db, resolved.canonical, note);
-        // Persist the same result as edges, so the relationship outlives this
-        // one-off notice. Idempotent: a repeated proposal is a no-op.
-        recordRelatedEdges(db, id, related);
-        const conflictNotice = formatConflictNotice(related, inserted?.row_id);
-
         return {
+          ...(allFailed ? { isError: true } : {}),
           content: [
             {
               type: "text",
-              text:
-                `Stored memory ${inserted?.row_id ?? "?"} for ${resolved.canonical} ` +
-                `(type ${finalType}, tags: ${finalTags.join(", ") || "none"}).` +
-                conflictNotice,
+              text: formatBatch(results),
             },
           ],
         };
       } catch (error) {
         const message =
-          error instanceof Error ? error.message : "Unknown error while remembering note.";
+          error instanceof Error
+            ? error.message
+            : "Unknown error while remembering note.";
         return {
           isError: true,
           content: [
@@ -246,51 +310,5 @@ export function registerRememberTool(server: McpServer): void {
         };
       }
     },
-  );
-}
-
-interface MemoryRowWithMetadata {
-  metadata_json?: string;
-}
-
-/**
- * Build an advisory notice listing related-but-not-duplicate memories so the
- * MCP client's model can reconcile them. Returns an empty string when there
- * is nothing to flag, so the common case adds no noise.
- */
-function formatConflictNotice(
-  related: RelatedCandidate[],
-  newRowId: number | undefined,
-): string {
-  if (related.length === 0) {
-    return "";
-  }
-
-  const lines = related.map((candidate) => {
-    const flag = candidate.possibleContradiction
-      ? " ⚠ may contradict/supersede"
-      : "";
-    const snippet =
-      candidate.memory.note.length > 100
-        ? `${candidate.memory.note.slice(0, 97)}...`
-        : candidate.memory.note;
-    return `  - #${candidate.memory.row_id} (similarity ${candidate.similarity.toFixed(
-      2,
-    )})${flag}: ${snippet}`;
-  });
-
-  const anyContradiction = related.some((c) => c.possibleContradiction);
-  const replacement = newRowId === undefined ? "the new memory id" : String(newRowId);
-  const guidance = anyContradiction
-    ? "If this new note replaces or contradicts any of them, call supersede_memory " +
-      `with id set to the old memory id and superseded_by set to ${replacement}. ` +
-      "This preserves the history; use delete_memory only if the old memory was " +
-      "stored by mistake. Otherwise no action is needed."
-    : "If this new note updates any of them, call supersede_memory with id set to " +
-      `the old memory id and superseded_by set to ${replacement}; otherwise keeping both is fine.`;
-
-  return (
-    `\n\nRelated existing memories you may want to reconcile:\n` +
-    `${lines.join("\n")}\n${guidance}`
   );
 }

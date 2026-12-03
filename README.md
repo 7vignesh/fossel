@@ -151,6 +151,19 @@ Two tools cover the 80% case. Neither needs you to specify `type` or `tags`.
 
 Just send a sentence. Fossel infers the memory type, generates tags, resolves the repo, and merges near-duplicates into the existing row.
 
+For several durable facts in one task, pass a batch. Each item can carry its own `type`, `tags`, `infer`, and `supersedes_id`; the response is one compact line per item with its id:
+
+```json
+{
+  "notes": [
+    { "note": "JWT moved to httpOnly cookies.", "supersedes_id": 12 },
+    "CI runs on GitHub Actions."
+  ]
+}
+```
+
+Notes containing private keys or high-confidence token patterns (for example `ghp_...` or `AKIA...`) are rejected without echoing the secret.
+
 > **You:** Remember: JWT lives in localStorage and 401 redirects to /login.
 >
 > **Agent calls** `remember({ note: "JWT lives in localStorage and 401 redirects to /login." })`
@@ -175,14 +188,14 @@ When you save a note that *relates to but does not duplicate* an existing
 memory, `remember` appends a short notice listing the related memories — and
 flags ones that look like they may be contradicted or superseded (e.g. you say
 you *no longer* use something). The new memory is always stored; the notice is
-advisory so your AI assistant can decide whether to revise the old memory
-(`update_memory`) or remove it (`delete_memory`).
+advisory so your AI assistant can decide whether to replace the old memory
+(`supersede_memory`) or, for a mistaken entry, remove it (`delete_memory`).
 
 > **You:** Remember: JWT no longer lives in localStorage; we moved it to httpOnly cookies.
 >
 > **Fossel:** Stored memory 3 …
-> Related existing memories you may want to reconcile:
-> - #2 (similarity 0.50) ⚠ may contradict/supersede: JWT lives in localStorage and 401 redirects to /login.
+> Related existing memories: #2 may contradict/supersede (0.50).
+> If one is outdated, call supersede_memory with id=<old> and superseded_by=3; use delete_memory only for a mistaken entry.
 
 This keeps memory from silently accumulating contradictions over time. Fossel
 stays dependency-free: it surfaces the candidates and lets the MCP client's own
@@ -345,7 +358,7 @@ The tool never auto-edits or auto-deletes; it flags and the model judges.
 
 ## Advanced mode
 
-Every original tool is still available for power users.
+Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 17.
 
 | Tool | Purpose |
 |------|---------|
