@@ -34,6 +34,10 @@
 <h2><code>fossel hook &lt;event&gt;</code></h2>
 <p>Used by client hook configs. <code>SessionStart</code> loads a small context, the first substantive prompt performs query-relevant recall, and <code>Stop</code> can nudge once when the working tree changed but no memory was saved. Claude Code and Kiro use <code>SessionStart</code>, <code>UserPromptSubmit</code> and <code>Stop</code>; Cursor uses <code>sessionStart</code>, <code>beforeSubmitPrompt</code> and <code>postToolUse</code>. Cursor's <code>beforeSubmitPrompt</code> cannot inject context, so the prompt is captured there and injected on the next <code>postToolUse</code>. Every failure exits 0 with no output.</p>
 
+<h2><code>fossel update</code></h2>
+<p>Updates Fossel the way it was installed: <code>npm install -g fossel@latest</code> for a global install, or <code>npx -y fossel@latest --version</code> to refresh the npx cache that MCP configs run. Any other install is left alone and the commands are printed. Restart your agent afterwards. This is the only command that reaches the network, and only because you ran it.</p>
+<p>After an upgrade, the first <code>get_context</code>, <code>SessionStart</code> hook or terminal command shows one line: <code>Fossel was updated to 2.3.0 (from 2.2.0)</code>, a short highlight, and, when the release changed the rule or hook templates, a hint to run <code>npx -y fossel init --global</code>. It is shown once per upgrade across all panes and clients, never on a fresh install.</p>
+
 <h2><code>fossel stats</code></h2>
 <p>Counts live, superseded and pinned memories, memories by type, memories that have never been returned by a context retrieval and were last updated more than 90 days ago (this count does not exclude pinned memories), memories whose referenced files have changed, the most common tags and entities, and the size of the database including its write-ahead log.</p>
 <cli-example id="cli-stats"></cli-example>
@@ -57,6 +61,7 @@
     <tr><td><code>FOSSEL_EMBEDDER_CMD</code></td><td>unset</td><td>A shell command that turns text into a vector, replacing the built-in embedder. Text goes in on standard input and a JSON array of numbers comes out on standard output. For many texts, Fossel sends one JSON-encoded string per line and expects one array per line. It runs with a 120-second timeout, and its output must be a numeric array. Changing the command makes Fossel re-embed every memory on the next search. This is the one place Fossel runs a command you configured.</td></tr>
     <tr><td><code>FOSSEL_TOOLS</code></td><td>core</td><td>Set to <code>all</code> to expose all 17 tools. The default exposes the five core tools: <code>get_context</code>, <code>search_memory</code>, <code>remember</code>, <code>supersede_memory</code> and <code>delete_memory</code>.</td></tr>
     <tr><td><code>FOSSEL_AGENT</code></td><td>detected</td><td>Name recorded as a memory's <code>source_agent</code> and shown in <code>get_context</code> as <code>[claude-code · 8m ago]</code>. By default it comes from the MCP client's name (Claude Code, Codex, Cursor, Pi); set it when a client reports something unhelpful.</td></tr>
+    <tr><td><code>FOSSEL_NO_UPDATE_NOTICE</code></td><td>unset</td><td>Set to <code>1</code> to never show the once-per-upgrade "Fossel was updated" line.</td></tr>
     <tr><td><code>FOSSEL_HOOK_STATE_DIR</code></td><td><code>~/.fossel/hook-state</code></td><td>Per-session state for <code>fossel hook</code>: first-prompt recall, shown memory ids and the one-time Stop nudge.</td></tr>
   </tbody>
 </table>
