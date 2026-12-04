@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { writeInvocationHint } from "./lib/agent-rules.js";
+import { installMcpConfigs } from "./lib/mcp-config.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
@@ -123,6 +124,7 @@ function findMergeCandidates(canonical: string): SiblingRepo[] {
 
 function runInit(options: {
   autoDedupe: boolean;
+  mcp?: boolean;
   hooks?: boolean;
   global?: boolean;
   clients?: HookClient[];
@@ -192,20 +194,29 @@ function runInit(options: {
   console.log("");
 
   console.log("Quick usage in chat:");
-  console.log("  remember           — natural-language save (no type/tags needed)");
   console.log("  get_context        — pinned + recent + matching memories");
-  console.log("  resolve_repo       — show which repo key Fossel will use");
-  console.log("  store_context      — explicit save (advanced)");
-  console.log("  dedupe_repo        — merge near-duplicate memories");
+  console.log("  search_memory      — full-text search across memories");
+  console.log("  remember           — natural-language save, one note or a batch");
+  console.log("  supersede_memory   — retire an outdated memory, keep its history");
+  console.log("  delete_memory      — remove a memory saved by mistake");
+  console.log("  (FOSSEL_TOOLS=all exposes the maintenance tools)");
   console.log("");
   console.log("Set FOSSEL_WORKSPACE in your MCP config to your project root if Fossel detects the wrong repo.");
 
-  // Write the marked agent-guidance block to AGENTS.md (created if absent) and
-  // any detected client rule files. Idempotent: re-running init changes nothing.
-  const rulesResult = writeInvocationHint(process.cwd());
-  if (rulesResult) {
-    console.log("");
-    console.log(`Updated Fossel agent guidance in ${rulesResult}.`);
+  // Register the MCP server with detected harnesses. Project configs by
+  // default, user-level with --global. Existing fossel entries are kept.
+  if (options.mcp !== false) {
+    const mcpResult = installMcpConfigs({
+      cwd: process.cwd(),
+      global: options.global,
+    });
+    if (mcpResult.registered.length > 0) {
+      console.log("");
+      console.log(`Registered the Fossel MCP server in ${mcpResult.registered.join(", ")}.`);
+    }
+    for (const warning of mcpResult.warnings) {
+      console.log(`Warning: ${warning}`);
+    }
   }
 
   if (options.hooks) {
@@ -228,6 +239,16 @@ function runInit(options: {
     for (const warning of hookResult.warnings) {
       console.log(`Warning: ${warning}`);
     }
+  }
+
+  // Write the marked agent-guidance block to AGENTS.md (created if absent) and
+  // any detected client rule files. Idempotent: re-running init changes nothing.
+  // Runs last so client directories created above (.cursor/, .kiro/) get
+  // their rule files in the same run.
+  const rulesResult = writeInvocationHint(process.cwd());
+  if (rulesResult) {
+    console.log("");
+    console.log(`Updated Fossel agent guidance in ${rulesResult}.`);
   }
 
   closeDb();
@@ -427,6 +448,7 @@ function parseHookClients(args: string[]): HookClient[] | undefined {
 const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   init: [
     "--no-dedupe",
+    "--no-mcp",
     "--hooks",
     "--global",
     "--claude",
@@ -524,8 +546,8 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
   }
   if (command === "init") {
     const has = (flag: string) => args.includes(flag);
-    if (has("--global") && !has("--hooks")) {
-      return { ok: false, message: "--global requires --hooks." };
+    if (has("--global") && has("--no-mcp") && !has("--hooks")) {
+      return { ok: false, message: "--global with --no-mcp requires --hooks." };
     }
     const clientFlags = ["--claude", "--cursor", "--kiro"];
     if (clientFlags.some(has) && !has("--hooks")) {
@@ -698,7 +720,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -738,6 +760,7 @@ async function main(): Promise<void> {
       // init auto-dedupes exact duplicates by default; pass --no-dedupe to skip.
       runInit({
         autoDedupe: !parseFlag(args, "no-dedupe"),
+        mcp: !parseFlag(args, "no-mcp"),
         hooks: parseFlag(args, "hooks"),
         global: parseFlag(args, "global"),
         clients: parseHookClients(args),

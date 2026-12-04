@@ -43,22 +43,18 @@ export const REMEMBER_DESCRIPTION = [
 ].join("\n\n");
 /**
  * The block `fossel init` writes into AGENTS.md and detected client rule files.
- * Kept here so the server instructions, tool descriptions, and on-disk rules
- * all describe the same behavior.
+ * Kept under 15 lines with its markers: it is loaded into every session, so
+ * each line costs context. The full policy lives in SERVER_INSTRUCTIONS.
  */
 export const AGENT_RULE_BLOCK_BODY = [
   "## Fossel memory",
   "",
-  "Fossel is this repository's local, long-term memory. Use it proactively; do not wait for the user to say \"remember\" or \"get_context\".",
-  "",
-  "- At the start of a session or before non-trivial work, call `get_context` (with a short `query` when the task has a clear topic).",
-  "- Before answering questions about conventions, earlier decisions, known bugs, or prior work, call `get_context` or `search_memory` unless that context is already in the conversation.",
-  "- Treat memories as historical claims; verify a memory with a staleness or unverified-file marker before relying on it.",
-  "",
-  "### Save gate",
-  STRICT_SAVE_GATE,
-  "- Use `remember` for one note or a `notes` batch, and mention an autonomous save in one short line with its id.",
-  "- When a new fact replaces an old one, use `supersede_memory` with the old id and `superseded_by` the new id. Use `delete_memory` only for mistaken entries.",
-  "",
-  "Core tools: `get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`. Set `FOSSEL_TOOLS=all` to expose the maintenance tools.",
+  "Fossel (MCP server `fossel`) is this repo's local long-term memory. Use it without being asked.",
+  "- At session start or before non-trivial work, call `get_context` (pass a short `query` when the task has a topic).",
+  "- Before answering about conventions, past decisions, known bugs or prior work, call `get_context` or `search_memory`.",
+  "- Memories are historical claims: verify one marked stale or unverified before relying on it.",
+  "- Save with `remember` only durable facts: stated conventions and decisions, corrections to your approach, non-obvious root causes and fixes. One self-contained fact per note, with the reason and file paths.",
+  "- Never save task progress, plans, TODOs, one-off commands, guesses, generic facts or secrets.",
+  "- Batch facts into one `remember` call and mention each save in one line with its id.",
+  "- When a fact replaces an old one, pass `supersedes_id` (or call `supersede_memory`). Use `delete_memory` only for mistakes.",
 ].join("\n");
