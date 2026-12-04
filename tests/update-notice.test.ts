@@ -186,6 +186,7 @@ test("runUpdate runs the planned command and reports failure without throwing", 
   assert.deepEqual(planUpdate("other").command, null);
 });
 
+const escapeRegExp = (value: string) => value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
 const cli = (args: string[], env: NodeJS.ProcessEnv) =>
   spawnSync(process.execPath, [tsxCli, join(process.cwd(), "src", "cli.ts"), ...args], {
@@ -201,7 +202,7 @@ test("terminal commands print the notice once on stderr; stdout and exit code ar
   const first = cli(["stats"], { FOSSEL_DB_PATH: db });
   assert.equal(first.status, 0, first.stderr);
   assert.doesNotMatch(first.stdout, /Fossel was updated/);
-  assert.match(first.stderr, new RegExp(`Fossel was updated to ${getVersion().replace(/\./g, "\\.")} \\(from 0\\.0\\.1\\)`));
+  assert.match(first.stderr, new RegExp(`Fossel was updated to ${escapeRegExp(getVersion())} \\(from 0\\.0\\.1\\)`));
   const second = cli(["stats"], { FOSSEL_DB_PATH: db });
   assert.equal(second.stderr, "");
   assert.ok(existsSync(state));
