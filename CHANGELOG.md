@@ -4,7 +4,56 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-05 - Hands-free across harnesses
+
+Breaking for agents that rely on maintenance tools: the server now registers
+five tools by default. Set `FOSSEL_TOOLS=all` to get all 17 back.
+
 ### Added
+
+- **`fossel init` registers the MCP server with every detected harness (#161,
+  #166).** Claude Code (`.mcp.json`, or `~/.claude.json` with `--global`),
+  Codex CLI (`.codex/config.toml`, or `~/.codex/config.toml` /
+  `$CODEX_HOME`), Pi (`.pi/mcp.json`, or `~/.pi/agent/mcp.json`) and Cursor
+  (`.cursor/mcp.json`, or `~/.cursor/mcp.json`). Only a missing `fossel`
+  entry is added; other servers and settings are kept, malformed files are
+  skipped with a warning, and writes are atomic. On Windows, Claude Code and
+  Codex entries use `cmd /c npx`. `--no-mcp` skips the step. `--global` no
+  longer requires `--hooks`.
+- **`source_agent` provenance (#160, #165).** Migration 016 adds a nullable
+  `memories.source_agent`, filled from `FOSSEL_AGENT`, the MCP client name
+  (`claude-code`, `codex`, `cursor`, `pi`), or harness environment markers.
+  `get_context` and hook output tag each memory `[claude-code · 8m ago]` and
+  start with a receipt line such as `Loaded 5 memories (3 claude-code, 2
+  codex) · newest 8m ago`. Export and import carry the field; older envelopes
+  import as unknown.
+- **Secret scrubbing in `remember` (#159, #164).** Notes with OpenAI/Anthropic,
+  Google, Stripe or npm keys or JWTs are rejected, alongside the existing
+  private-key, GitHub, AWS and Slack patterns. Bearer tokens,
+  `NAME_TOKEN=value` style assignments (entropy-checked, placeholders
+  ignored) and URL passwords are replaced with `[REDACTED]`, and the rest of
+  the note is saved. The secret is never echoed back.
+- **Batch `remember` with `supersedes_id` (#152, #156).** One call saves up to
+  50 notes, and each can retire the memory it replaces.
+- **`fossel hook <event>` (#153, #157).** Client hooks load context at session
+  start and on the first real prompt, and nudge once at `Stop` when files
+  changed but nothing was saved. Claude Code's `stop_hook_active` ends the
+  nudge before it can loop. Every failure exits 0 with no output.
+- **`fossel init --hooks` and the `AGENTS.md` block (#154, #158).** `init`
+  writes a short marked block to `AGENTS.md` and detected rule files;
+  `--hooks` installs hook configs for Claude Code, Cursor (`"version": 1`)
+  and Kiro, in the workspace or with `--global` in the home directory.
+- **Server instructions and tool annotations (#151, #155).** The MCP server
+  sends its recall/save policy as `instructions`, and every tool carries
+  read-only/destructive hints.
+- **`llms.txt`, install deep links and governance files (#162, #167).**
+  `fossel.app/llms.txt`, Cursor and VS Code one-click install links, Ask
+  Claude / Ask ChatGPT links, a one-prompt setup in the README, root
+  `ARCHITECTURE.md`, `SECURITY.md` with private vulnerability reporting, and
+  an issue template config.
+- **Documentation site at fossel.app/docs (#111-#114).** Getting started,
+  per-client setup, core concepts, and tool and CLI references recorded from
+  the running server.
 
 - **Drift-aware ranking in `get_context` (#30).** A memory whose referenced
   file changed since it was written gets its fused score multiplied by 1.02, so
@@ -32,6 +81,14 @@ All notable changes to Fossel are recorded in this file.
 
 ### Changed
 
+- **Five tools by default (#152, #156).** The server registers `get_context`,
+  `search_memory`, `remember`, `supersede_memory` and `delete_memory`.
+  `FOSSEL_TOOLS=all` registers the other 12.
+- **`CLAUDE.md` gets an `@AGENTS.md` pointer instead of a copy (#161, #166),**
+  and the managed block is 12 lines. An older copied block is replaced.
+- **Linked git worktrees share one repo key (#160, #165).** Repos without a
+  remote now resolve to the main checkout's folder name, so worktrees and
+  subdirectories share memories. Repos with a remote were already shared.
 - **Reference embedder hardened and benchmarked (#32).**
   `examples/embedder-transformers.mjs` now embeds in chunks of 32, so a large
   batch no longer holds one padded tensor per note. The README gains measured
@@ -43,6 +100,15 @@ All notable changes to Fossel are recorded in this file.
 
 ### Fixed
 
+- **Concurrent agents hit `SQLITE_BUSY` (#160, #165).** Connections now set a
+  10-second `busy_timeout`, and `remember`, `supersede_memory` and migrations
+  take the write lock up front (`BEGIN IMMEDIATE`). A read-then-write
+  transaction otherwise fails immediately when another process commits first,
+  which the timeout alone does not prevent. Six processes writing one database
+  at once now finish with no errors; before, 25 of 180 writes failed.
+- **The landing page overflowed to 498px on phones (#168).** Two grids
+  collapsed to a bare `1fr` column, which cannot shrink below its widest code
+  line; they now use `minmax(0, 1fr)`. Desktop layout is unchanged.
 - **`npm run bench:check` failed on a clean Windows checkout (#125).** With
   `core.autocrlf=true` the committed result files are written with CRLF line
   endings, and the check compared raw text against freshly generated LF text.
