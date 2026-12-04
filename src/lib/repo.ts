@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { normalizeText } from "./dedupe.js";
 
 export interface ResolvedRepo {
@@ -78,6 +78,34 @@ function detectFolderName(cwd: string): string {
   return name.length > 0 ? name : cwd;
 }
 
+/**
+ * Folder name of the main checkout, shared by every linked worktree and
+ * subdirectory of the same repository. `--git-common-dir` points at the main
+ * `.git` directory (or a bare `name.git`) from any worktree. Null outside git.
+ */
+export function detectMainCheckoutName(cwd: string): string | null {
+  try {
+    const result = spawnSync("git", ["rev-parse", "--git-common-dir"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const out = result.status === 0 ? result.stdout.trim() : "";
+    if (!out) {
+      return null;
+    }
+    const commonDir = resolve(cwd, out);
+    const name =
+      basename(commonDir) === ".git"
+        ? basename(dirname(commonDir))
+        : basename(commonDir).replace(/\.git$/i, "");
+    return name.length > 0 ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 function fetchAliases(db: Database.Database, canonical: string): string[] {
   const rows = db
     .prepare("SELECT alias FROM repo_aliases WHERE canonical = ? ORDER BY alias")
@@ -123,8 +151,11 @@ function lookupAlias(db: Database.Database, alias: string): AliasRow | null {
 /**
  * Resolve the canonical repo key for a working directory.
  * Order of precedence:
- *   1. git remote → owner/repo (if mappable)
- *   2. folder basename
+ *   1. git remote → owner/repo (if mappable). Linked worktrees share the main
+ *      checkout's remote, so they resolve to the same key.
+ *   2. without a remote, the main checkout's folder name, so worktrees and
+ *      subdirectories still share one key
+ *   3. folder basename outside git
  *
  * The result is recorded as an alias entry so future lookups by either form
  * (folder name or owner/repo) collapse to the same canonical key.
@@ -141,7 +172,7 @@ export function resolveRepo(cwd: string, db: Database.Database): ResolvedRepo {
     canonical = fromRemote;
     source = "git-remote";
   } else {
-    canonical = folder;
+    canonical = detectMainCheckoutName(cwd) ?? folder;
     source = "folder";
   }
 

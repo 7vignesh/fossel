@@ -10,6 +10,7 @@ import { embeddingsEnabled } from "./embeddings.js";
 import { extractEntities, findEntityMatches } from "./entities.js";
 import { findEdgeNeighbors } from "./edges.js";
 import { findStaleFileRefs, type StaleFileRef } from "./file-refs.js";
+import { formatAge } from "./source-agent.js";
 import { searchFts, type FtsRow } from "./fts.js";
 import {
   DEFAULT_DRIFT_WEIGHT,
@@ -380,6 +381,43 @@ export interface FormatContextOptions {
   /** Paths a note named but git could not resolve. Reported separately from
    * `staleRefs` so "never checked" does not read as "checked and current". */
   unverifiedRefs?: Map<number, string[]>;
+  /** Harness that wrote each memory. When given, rows are tagged with
+   * `[agent · 8m ago]` and a one-line receipt follows the header. */
+  sourceAgents?: Map<number, string>;
+  /** Unix seconds used for ages. Defaults to the current time. */
+  now?: number;
+}
+
+interface Provenance {
+  sourceAgents: Map<number, string>;
+  now: number;
+}
+
+function provenanceTag(row: ContextRow, provenance?: Provenance): string {
+  const agent = provenance?.sourceAgents.get(row.row_id);
+  if (!provenance || !agent) {
+    return "";
+  }
+  return ` [${agent} · ${formatAge(row.updated_at, provenance.now)}]`;
+}
+
+/** "Loaded 5 memories (3 claude-code, 1 codex) · newest 8m ago". */
+function receiptLine(rows: ContextRow[], provenance: Provenance): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const agent = provenance.sourceAgents.get(row.row_id);
+    if (agent) counts.set(agent, (counts.get(agent) ?? 0) + 1);
+  }
+  const byAgent = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([agent, count]) => `${count} ${agent}`)
+    .join(", ");
+  const newest = Math.max(...rows.map((row) => row.updated_at));
+  const noun = rows.length === 1 ? "memory" : "memories";
+  return (
+    `Loaded ${rows.length} ${noun}${byAgent ? ` (${byAgent})` : ""}` +
+    ` · newest ${formatAge(newest, provenance.now)}`
+  );
 }
 
 /**
@@ -392,6 +430,12 @@ export function formatContext(
   options: FormatContextOptions,
 ): string {
   const { repo, query, format = "text", staleRefs, unverifiedRefs } = options;
+  const provenance: Provenance | undefined = options.sourceAgents
+    ? {
+        sourceAgents: options.sourceAgents,
+        now: options.now ?? Math.floor(Date.now() / 1000),
+      }
+    : undefined;
 
   if (rows.length === 0) {
     if (format === "markdown") {
@@ -401,10 +445,10 @@ export function formatContext(
   }
 
   if (format === "markdown") {
-    return formatMarkdown(rows, repo, query, staleRefs, unverifiedRefs);
+    return formatMarkdown(rows, repo, query, staleRefs, unverifiedRefs, provenance);
   }
 
-  return formatText(rows, repo, query, staleRefs, unverifiedRefs);
+  return formatText(rows, repo, query, staleRefs, unverifiedRefs, provenance);
 }
 
 /**
@@ -451,14 +495,18 @@ function formatMarkdown(
   query?: string,
   staleRefs?: Map<number, StaleFileRef[]>,
   unverifiedRefs?: Map<number, string[]>,
+  provenance?: Provenance,
 ): string {
   const sections: string[] = [`# Fossel context: ${repo}`];
   if (query) {
     sections.push(`Query: \`${query}\``);
   }
+  if (provenance) {
+    sections.push(receiptLine(rows, provenance));
+  }
 
   const render = (row: ContextRow) =>
-    renderMarkdownRow(row, staleRefs, unverifiedRefs);
+    renderMarkdownRow(row, staleRefs, unverifiedRefs, provenance);
 
   const pinned = rows.filter((row) => row.pinned === 1);
   if (pinned.length > 0) {
@@ -482,11 +530,12 @@ function renderMarkdownRow(
   row: ContextRow,
   staleRefs?: Map<number, StaleFileRef[]>,
   unverifiedRefs?: Map<number, string[]>,
+  provenance?: Provenance,
 ): string {
   const tags = parseTags(row.tags);
   const tagSuffix = tags.length > 0 ? ` _(${tags.join(", ")})_` : "";
   return (
-    `- (${row.row_id}) ${row.note}${tagSuffix}` +
+    `- (${row.row_id}) ${row.note}${tagSuffix}${provenanceTag(row, provenance)}` +
     `${staleMarker(row.row_id, staleRefs)}` +
     `${unverifiedMarker(row.row_id, unverifiedRefs)}`
   );
@@ -498,12 +547,17 @@ function formatText(
   query?: string,
   staleRefs?: Map<number, StaleFileRef[]>,
   unverifiedRefs?: Map<number, string[]>,
+  provenance?: Provenance,
 ): string {
   const header = query
     ? `Repository context for ${repo} (query: "${query}")`
     : `Repository context for ${repo}`;
 
-  const lines: string[] = [header, `Total: ${rows.length}`, ""];
+  const lines: string[] = [header, `Total: ${rows.length}`];
+  if (provenance) {
+    lines.push(receiptLine(rows, provenance));
+  }
+  lines.push("");
 
   for (const row of rows) {
     const tags = parseTags(row.tags);
@@ -512,6 +566,7 @@ function formatText(
     const sourceLabel = row.source === "search" ? " [match]" : "";
     lines.push(
       `- (${row.row_id} | ${row.type})${sourceLabel} ${pinPrefix}${row.note}${tagSuffix}` +
+        `${provenanceTag(row, provenance)}` +
         `${staleMarker(row.row_id, staleRefs)}` +
         `${unverifiedMarker(row.row_id, unverifiedRefs)}`,
     );

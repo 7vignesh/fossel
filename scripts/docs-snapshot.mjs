@@ -97,7 +97,9 @@ function cleanEnv() {
   // TZ is pinned so date grounding ("last week") cannot depend on the machine.
   const env = { TZ: "UTC" };
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !key.startsWith("FOSSEL_")) env[key] = value;
+    // Harness markers would change the recorded source_agent provenance.
+    if (value === undefined || key.startsWith("FOSSEL_") || key === "CLAUDECODE" || key === "PI_CODING_AGENT") continue;
+    env[key] = value;
   }
   return env;
 }
@@ -417,6 +419,8 @@ async function runMcpSession(base, normalize, setClock) {
     // The scripted session exercises every tool, including the 12 hidden by
     // the default core surface.
     FOSSEL_TOOLS: "all",
+    // Provenance shown in get_context output, as a Claude Code session.
+    FOSSEL_AGENT: "claude-code",
   };
   const transport = new StdioClientTransport({
     command: process.execPath,
