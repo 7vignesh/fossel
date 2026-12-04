@@ -11,6 +11,7 @@ import {
   type HookSessionState,
 } from "./hook-state.js";
 import { resolveRepo } from "./repo.js";
+import { fetchSourceAgents } from "./source-agent.js";
 import { getWorkspaceRoot } from "./workspace.js";
 
 export type HookClient = "claude" | "kiro" | "cursor" | "unknown";
@@ -334,6 +335,7 @@ function formatRows(
     format: "markdown",
     staleRefs,
     unverifiedRefs,
+    sourceAgents: fetchSourceAgents(db, ids),
   });
 }
 

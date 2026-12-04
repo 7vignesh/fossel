@@ -296,7 +296,18 @@ rows. There is no replace mode; to wipe, delete the database file.
 
 ### Agent rules and hooks on `fossel init`
 
-`fossel init` writes a marked block (`<!-- fossel:start -->` … `<!-- fossel:end -->`) to `AGENTS.md` (created when absent) and to detected client rule files: `CLAUDE.md`, `.cursor/rules/fossel.md`, `.kiro/steering/fossel.md`, plus the legacy `.windsurfrules`, `.clinerules` and `.rules` files. The block tells the agent to call `get_context`, documents the Strict Save Gate, and lists the five core tools.
+`fossel init` writes a marked block (`<!-- fossel:start -->` … `<!-- fossel:end -->`, under 15 lines) to `AGENTS.md` (created when absent), the single rule source that Codex, Cursor, Pi and most other agents read. When `CLAUDE.md` already exists, it gets a one-line `@AGENTS.md` import inside the same markers instead of a second copy (nothing is added if it already imports `AGENTS.md`). Detected client rule files also get the block: `.cursor/rules/fossel.md`, `.kiro/steering/fossel.md`, plus the legacy `.windsurfrules`, `.clinerules` and `.rules` files.
+
+`init` also registers the stdio MCP server with every harness it detects on the machine (`--no-mcp` skips this). Project configs by default, user-level ones with `--global`:
+
+| Harness | Project | `--global` |
+| --- | --- | --- |
+| Claude Code | `.mcp.json` | `~/.claude.json` |
+| Codex CLI | `.codex/config.toml` | `~/.codex/config.toml` (or `$CODEX_HOME`) |
+| Pi | `.pi/mcp.json` | `~/.pi/agent/mcp.json` |
+| Cursor | `.cursor/mcp.json` | `~/.cursor/mcp.json` |
+
+An existing `fossel` entry is never changed, other servers and settings are kept, and malformed files are skipped with a warning. On Windows, Claude Code and Codex entries use `cmd /c npx` because those clients spawn without a shell.
 
 Re-running `init` replaces only the content between the markers. Everything outside the block is preserved, so the operation is idempotent and never clobbers your own instructions.
 
@@ -306,7 +317,7 @@ Re-running `init` replaces only the content between the markers. Everything outs
 - `--global`: `~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.kiro/hooks/fossel.json`
 - `--claude`, `--cursor`, `--kiro` limit the install to those clients; without a filter, all three are written.
 
-Hooks use `fossel hook <event>` when `fossel` is on `PATH`, and fall back to `npx -y fossel hook <event>` with a warning otherwise. Cursor's file includes `"version": 1`. Existing JSON and unrelated hooks are preserved; malformed JSON is skipped with a warning. `--global` and the client filters require `--hooks`.
+Hooks use `fossel hook <event>` when `fossel` is on `PATH`, and fall back to `npx -y fossel hook <event>` with a warning otherwise. Cursor's file includes `"version": 1`. Existing JSON and unrelated hooks are preserved; malformed JSON is skipped with a warning. The client filters require `--hooks`.
 
 ### High-quality fact extraction (`infer`)
 
@@ -613,6 +624,8 @@ Anything other than `y` or `yes` after `delete` cancels, and so does the input e
 ```
 
 `FOSSEL_WORKSPACE` pins Fossel to your project root. Without it, the server falls back to `process.cwd()`, which is occasionally wrong — Cursor and Claude Desktop sometimes spawn MCP servers from your home directory, which would silently route memories to the wrong repo. Cursor expands `${workspaceFolder}` automatically; Claude Desktop needs an absolute path.
+
+Several agents can share one database at once (one per terminal pane or git worktree). SQLite runs in WAL mode with a 10-second busy timeout, and every linked `git worktree` resolves to the main checkout's repo key, so parallel worktrees share one memory pool. Each memory records the harness that wrote it (`source_agent`, from the MCP client name or `FOSSEL_AGENT`), and `get_context` shows it as `[claude-code · 8m ago]`.
 
 ---
 

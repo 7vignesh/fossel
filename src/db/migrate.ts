@@ -462,6 +462,19 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    name: "016_add_memories_source_agent",
+    apply: (db) => {
+      // Which harness wrote the memory (claude-code, codex, pi, cursor, cli).
+      // Nullable: rows written before this migration have unknown provenance.
+      if (!hasColumn(db, "memories", "source_agent")) {
+        db.exec(`
+          ALTER TABLE memories
+          ADD COLUMN source_agent TEXT;
+        `);
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {
@@ -488,11 +501,16 @@ export function runMigrations(db: Database.Database): void {
       continue;
     }
 
+    // Two servers can start at once after an upgrade. Take the write lock first
+    // and re-check, so the second process skips what the first just applied.
     const applyTx = db.transaction(() => {
+      if (db.prepare("SELECT 1 FROM migrations WHERE name = ?").get(migration.name)) {
+        return;
+      }
       migration.apply(db);
       insertMigration.run(migration.name, Math.floor(Date.now() / 1000));
     });
 
-    applyTx();
+    applyTx.immediate();
   }
 }

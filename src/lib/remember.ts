@@ -18,7 +18,7 @@ import {
   type SupersedeResult,
 } from "./memory.js";
 import { resolveRepoArg } from "./repo.js";
-import { findSecretPattern } from "./secrets.js";
+import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { groundTemporalReferences } from "./temporal.js";
 import { indexMemoryEmbedding } from "./vector-index.js";
 
@@ -30,6 +30,8 @@ export interface RememberNoteInput {
   infer?: boolean;
   /** Tombstone this memory after the new note is stored or merged. */
   supersedesId?: MemoryIdInput;
+  /** Harness that wrote the note (see lib/source-agent.ts). */
+  sourceAgent?: string | null;
 }
 
 export interface RememberSaved {
@@ -42,6 +44,8 @@ export interface RememberSaved {
   similarity?: number;
   related: RelatedCandidate[];
   superseded?: SupersedeResult;
+  /** Number of credential values replaced with [REDACTED] before saving. */
+  redactions: number;
 }
 
 export interface RememberRejected {
@@ -149,10 +153,15 @@ export function rememberNote(
     };
   }
 
+  // Context-only credentials (bearer tokens, NAME=value, URL passwords) are
+  // redacted rather than rejected so the surrounding lesson is still saved.
+  const scrubbed = scrubSecrets(input.note);
+  const redactions = scrubbed.redactions;
+
   const run = db.transaction((): RememberResult => {
     const resolved = resolveRepoArg(input.repo, workspace, db);
     // Ground relative dates so the memory stays meaningful over time.
-    const note = groundTemporalReferences(input.note);
+    const note = groundTemporalReferences(scrubbed.text);
     // Skip heuristic inference when the agent opted out (infer=false),
     // falling back to "general" type and the supplied tags only.
     const shouldInfer = input.infer !== false;
@@ -209,7 +218,8 @@ export function rememberNote(
       db.prepare(
         `
           UPDATE memories
-          SET note = ?, note_normalized = ?, tags = ?, type = ?, metadata_json = ?, updated_at = ?
+          SET note = ?, note_normalized = ?, tags = ?, type = ?, metadata_json = ?, updated_at = ?,
+              source_agent = COALESCE(?, source_agent)
           WHERE rowid = ?
         `,
       ).run(
@@ -219,6 +229,7 @@ export function rememberNote(
         nextType,
         JSON.stringify(metadata),
         now,
+        input.sourceAgent ?? null,
         existing.row_id,
       );
 
@@ -249,6 +260,7 @@ export function rememberNote(
         similarity: duplicate.similarity,
         related: [],
         superseded,
+        redactions,
       };
     }
 
@@ -269,8 +281,8 @@ export function rememberNote(
 
     db.prepare(
       `
-        INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, source_agent)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
       `,
     ).run(
       id,
@@ -282,6 +294,7 @@ export function rememberNote(
       now,
       JSON.stringify(metadata),
       normalizeText(note),
+      input.sourceAgent ?? null,
     );
 
     const inserted = db
@@ -325,8 +338,12 @@ export function rememberNote(
       note,
       related,
       superseded,
+      redactions,
     };
   });
 
-  return run();
+  // IMMEDIATE takes the write lock up front. A deferred transaction that reads
+  // and then writes fails with SQLITE_BUSY without waiting when another
+  // process committed in between, which is the normal multi-terminal case.
+  return run.immediate();
 }

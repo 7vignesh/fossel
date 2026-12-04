@@ -8,6 +8,7 @@ import {
   type RememberResult,
   type RememberSaved,
 } from "../lib/remember.js";
+import { detectSourceAgent } from "../lib/source-agent.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
 const memoryIdSchema = z.union([
@@ -165,6 +166,12 @@ function formatSummary(result: RememberSaved, includeRepo: boolean): string {
   return `Stored memory ${result.rowId}${repo} (type ${result.type}, tags: ${formatTags(result.tags)})`;
 }
 
+function formatRedacted(result: RememberSaved): string {
+  return result.redactions > 0
+    ? ` Redacted ${result.redactions} credential value(s) before saving.`
+    : "";
+}
+
 function formatSuperseded(result: RememberSaved): string {
   if (!result.superseded) {
     return "";
@@ -209,7 +216,7 @@ function formatSingle(result: RememberResult): string {
     return `Rejected memory: ${result.message}`;
   }
   return (
-    `${formatSummary(result, true)}.${formatSuperseded(result)}` +
+    `${formatSummary(result, true)}.${formatSuperseded(result)}${formatRedacted(result)}` +
     formatRelated(result, false)
   );
 }
@@ -228,7 +235,7 @@ function formatBatch(results: BatchItemResult[]): string {
       }
       return (
         `${prefix}${formatSummary(result, false)}.` +
-        `${formatSuperseded(result)}${formatRelated(result, true)}`
+        `${formatSuperseded(result)}${formatRedacted(result)}${formatRelated(result, true)}`
       );
     })
     .join("\n");
@@ -252,11 +259,16 @@ export function registerRememberTool(server: McpServer): void {
         const call = normalizeCall(args);
         const db = getDb();
         const workspace = getWorkspaceRoot();
+        const sourceAgent = detectSourceAgent(
+          process.env,
+          server.server?.getClientVersion()?.name,
+        );
 
         if (call.mode === "single") {
           const result = rememberNote(db, workspace, {
             ...call.item,
             repo: args.repo,
+            sourceAgent,
           });
           return {
             ...(result.status === "rejected" ? { isError: true } : {}),
@@ -271,7 +283,11 @@ export function registerRememberTool(server: McpServer): void {
 
         const results: BatchItemResult[] = call.items.map((item) => {
           try {
-            return rememberNote(db, workspace, { ...item, repo: args.repo });
+            return rememberNote(db, workspace, {
+              ...item,
+              repo: args.repo,
+              sourceAgent,
+            });
           } catch (error) {
             return {
               status: "error",

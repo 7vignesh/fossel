@@ -42,6 +42,8 @@ export const exportedMemorySchema = z.object({
   // Optional for backward compatibility with v1 envelopes.
   access_count: z.number().int().optional(),
   last_accessed_at: z.number().int().optional(),
+  // Absent before migration 016 / older exports.
+  source_agent: z.string().nullable().optional(),
 });
 
 export const exportedAliasSchema = z.object({
@@ -87,6 +89,7 @@ export interface ExportedMemory {
   valid_to: number | null;
   access_count: number;
   last_accessed_at: number;
+  source_agent: string | null;
 }
 
 export interface ExportedAlias {
@@ -158,7 +161,8 @@ export function exportMemories(db: Database.Database, repo?: string): ExportEnve
     .prepare(
       `
         SELECT id, repo, type, note, tags, created_at, updated_at, pinned,
-               metadata_json, valid_from, valid_to, access_count, last_accessed_at
+               metadata_json, valid_from, valid_to, access_count, last_accessed_at,
+               source_agent
         FROM memories
         ${whereClause}
         ORDER BY created_at ASC
@@ -178,6 +182,7 @@ export function exportMemories(db: Database.Database, repo?: string): ExportEnve
     valid_to: number | null;
     access_count: number;
     last_accessed_at: number;
+    source_agent: string | null;
   }>;
 
   const aliases = db
@@ -241,8 +246,8 @@ export function importMemories(
   const insertMemory = db.prepare(
     `
       INSERT INTO memories
-        (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, valid_from, valid_to, access_count, last_accessed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, valid_from, valid_to, access_count, last_accessed_at, source_agent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
   );
 
@@ -303,6 +308,7 @@ export function importMemories(
       // (count 0, last-accessed = created_at) rather than inventing data.
       memory.access_count ?? 0,
       memory.last_accessed_at ?? memory.created_at,
+      memory.source_agent ?? null,
     );
     result.memoriesImported += 1;
 
