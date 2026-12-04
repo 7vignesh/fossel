@@ -166,6 +166,12 @@ function formatSummary(result: RememberSaved, includeRepo: boolean): string {
   return `Stored memory ${result.rowId}${repo} (type ${result.type}, tags: ${formatTags(result.tags)})`;
 }
 
+function formatRedacted(result: RememberSaved): string {
+  return result.redactions > 0
+    ? ` Redacted ${result.redactions} credential value(s) before saving.`
+    : "";
+}
+
 function formatSuperseded(result: RememberSaved): string {
   if (!result.superseded) {
     return "";
@@ -210,7 +216,7 @@ function formatSingle(result: RememberResult): string {
     return `Rejected memory: ${result.message}`;
   }
   return (
-    `${formatSummary(result, true)}.${formatSuperseded(result)}` +
+    `${formatSummary(result, true)}.${formatSuperseded(result)}${formatRedacted(result)}` +
     formatRelated(result, false)
   );
 }
@@ -229,7 +235,7 @@ function formatBatch(results: BatchItemResult[]): string {
       }
       return (
         `${prefix}${formatSummary(result, false)}.` +
-        `${formatSuperseded(result)}${formatRelated(result, true)}`
+        `${formatSuperseded(result)}${formatRedacted(result)}${formatRelated(result, true)}`
       );
     })
     .join("\n");
