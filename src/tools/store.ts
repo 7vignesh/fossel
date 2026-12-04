@@ -6,6 +6,7 @@ import { normalizeText } from "../lib/dedupe.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { recordEntities } from "../lib/entities.js";
 import { resolveRepoArg } from "../lib/repo.js";
+import { detectSourceAgent } from "../lib/source-agent.js";
 import { groundTemporalReferences } from "../lib/temporal.js";
 import { indexMemoryEmbedding } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -45,8 +46,8 @@ export function registerStoreContextTool(server: McpServer): void {
 
         db.prepare(
           `
-            INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, '{}', ?)
+            INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, source_agent)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, '{}', ?, ?)
           `,
         ).run(
           id,
@@ -57,6 +58,7 @@ export function registerStoreContextTool(server: McpServer): void {
           now,
           now,
           normalizeText(note),
+          detectSourceAgent(process.env, server.server?.getClientVersion()?.name),
         );
 
         const stored = db

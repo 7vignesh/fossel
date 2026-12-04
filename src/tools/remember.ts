@@ -8,6 +8,7 @@ import {
   type RememberResult,
   type RememberSaved,
 } from "../lib/remember.js";
+import { detectSourceAgent } from "../lib/source-agent.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
 const memoryIdSchema = z.union([
@@ -258,11 +259,16 @@ export function registerRememberTool(server: McpServer): void {
         const call = normalizeCall(args);
         const db = getDb();
         const workspace = getWorkspaceRoot();
+        const sourceAgent = detectSourceAgent(
+          process.env,
+          server.server?.getClientVersion()?.name,
+        );
 
         if (call.mode === "single") {
           const result = rememberNote(db, workspace, {
             ...call.item,
             repo: args.repo,
+            sourceAgent,
           });
           return {
             ...(result.status === "rejected" ? { isError: true } : {}),
@@ -277,7 +283,11 @@ export function registerRememberTool(server: McpServer): void {
 
         const results: BatchItemResult[] = call.items.map((item) => {
           try {
-            return rememberNote(db, workspace, { ...item, repo: args.repo });
+            return rememberNote(db, workspace, {
+              ...item,
+              repo: args.repo,
+              sourceAgent,
+            });
           } catch (error) {
             return {
               status: "error",

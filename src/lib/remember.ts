@@ -30,6 +30,8 @@ export interface RememberNoteInput {
   infer?: boolean;
   /** Tombstone this memory after the new note is stored or merged. */
   supersedesId?: MemoryIdInput;
+  /** Harness that wrote the note (see lib/source-agent.ts). */
+  sourceAgent?: string | null;
 }
 
 export interface RememberSaved {
@@ -216,7 +218,8 @@ export function rememberNote(
       db.prepare(
         `
           UPDATE memories
-          SET note = ?, note_normalized = ?, tags = ?, type = ?, metadata_json = ?, updated_at = ?
+          SET note = ?, note_normalized = ?, tags = ?, type = ?, metadata_json = ?, updated_at = ?,
+              source_agent = COALESCE(?, source_agent)
           WHERE rowid = ?
         `,
       ).run(
@@ -226,6 +229,7 @@ export function rememberNote(
         nextType,
         JSON.stringify(metadata),
         now,
+        input.sourceAgent ?? null,
         existing.row_id,
       );
 
@@ -277,8 +281,8 @@ export function rememberNote(
 
     db.prepare(
       `
-        INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, source_agent)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
       `,
     ).run(
       id,
@@ -290,6 +294,7 @@ export function rememberNote(
       now,
       JSON.stringify(metadata),
       normalizeText(note),
+      input.sourceAgent ?? null,
     );
 
     const inserted = db
@@ -337,5 +342,8 @@ export function rememberNote(
     };
   });
 
-  return run();
+  // IMMEDIATE takes the write lock up front. A deferred transaction that reads
+  // and then writes fails with SQLITE_BUSY without waiting when another
+  // process committed in between, which is the normal multi-terminal case.
+  return run.immediate();
 }
