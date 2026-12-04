@@ -5,6 +5,7 @@ import { fetchRepoContext, formatContext } from "../lib/context.js";
 import { findStaleFileRefs, findUnverifiedFileRefs } from "../lib/file-refs.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { fetchSourceAgents } from "../lib/source-agent.js";
+import { takeUpdateNotice } from "../lib/update-notice.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
 const getContextInputSchema = {
@@ -64,11 +65,14 @@ export function registerGetContextTool(server: McpServer): void {
           ),
         });
 
+        // Shown once per upgrade across every client and pane, never again.
+        const notice = takeUpdateNotice();
+
         return {
           content: [
             {
               type: "text",
-              text,
+              text: notice ? `${text}\n\n${notice}` : text,
             },
           ],
         };

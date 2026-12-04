@@ -1,0 +1,23 @@
+/**
+ * One-line release highlights, shipped inside the package so the upgrade
+ * notice needs no network. Add an entry for each release that users should
+ * hear about; a version with no entry still gets a plain "updated to" line.
+ *
+ * `refreshConfigs` marks releases that changed what `fossel init` writes (the
+ * AGENTS.md block, hook configs, or MCP registration). Existing installs keep
+ * the old files until init runs again, so the notice says so.
+ */
+export interface ReleaseNote {
+  highlight: string;
+  refreshConfigs: boolean;
+}
+
+export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "2.3.0": {
+    highlight:
+      "init registers the MCP server in Claude Code, Codex CLI, Pi and Cursor; get_context tags memories with the agent that saved them; remember redacts secrets",
+    refreshConfigs: true,
+  },
+};
+
+export const CHANGELOG_URL = "https://github.com/7vignesh/fossel/blob/main/CHANGELOG.md";

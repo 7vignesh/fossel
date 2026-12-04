@@ -12,6 +12,7 @@ import {
 } from "./hook-state.js";
 import { resolveRepo } from "./repo.js";
 import { fetchSourceAgents } from "./source-agent.js";
+import { takeUpdateNotice, type UpdateNoticeOptions } from "./update-notice.js";
 import { getWorkspaceRoot } from "./workspace.js";
 
 export type HookClient = "claude" | "kiro" | "cursor" | "unknown";
@@ -38,6 +39,8 @@ export interface RunHookOptions {
   stateDir?: string;
   /** Unix seconds, injectable for deterministic tests. */
   now?: number;
+  /** Upgrade-notice state, injectable for tests. */
+  updateNotice?: UpdateNoticeOptions;
 }
 
 const CURSOR_EVENT_NAMES = new Set([
@@ -431,10 +434,12 @@ export function runHook(options: RunHookOptions): string | null {
       const rows = fetchRepoContext(db, repo, 5);
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
       saveHookState(state, options.stateDir);
+      const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
       if (rows.length === 0) {
-        return null;
+        return notice ? contextOutput(client, notice) : null;
       }
-      return contextOutput(client, formatRows(db, repo, cwd, rows));
+      const text = formatRows(db, repo, cwd, rows);
+      return contextOutput(client, notice ? `${text}\n\n${notice}` : text);
     }
 
     if (kind === "prompt_capture") {

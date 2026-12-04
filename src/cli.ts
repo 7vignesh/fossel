@@ -8,6 +8,8 @@ import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { writeInvocationHint } from "./lib/agent-rules.js";
 import { installMcpConfigs } from "./lib/mcp-config.js";
+import { runUpdate } from "./lib/self-update.js";
+import { takeUpdateNotice } from "./lib/update-notice.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
@@ -461,6 +463,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   explain: [],
   inspect: [],
   hook: [],
+  update: [],
 };
 
 /** Commands whose positional arguments are the query text, not mistakes. */
@@ -720,7 +723,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -777,9 +780,21 @@ async function main(): Promise<void> {
     } else if (command === "explain") {
       runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
     } else if (command === "hook") {
+      // Hook output is the client's context; the SessionStart hook adds the
+      // notice there itself, so it must not be printed here as well.
       await runHookCommand(args[0]);
+      return;
+    } else if (command === "update") {
+      process.exitCode = runUpdate();
+      return;
     } else {
       runStats();
+    }
+    // Commands a person runs in a terminal end with the once-per-upgrade
+    // notice. stderr keeps scripted stdout (and doctor's exit code) unchanged.
+    const notice = takeUpdateNotice();
+    if (notice) {
+      console.error(`\n${notice}`);
     }
     return;
   }
