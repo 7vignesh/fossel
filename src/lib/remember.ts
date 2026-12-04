@@ -18,7 +18,7 @@ import {
   type SupersedeResult,
 } from "./memory.js";
 import { resolveRepoArg } from "./repo.js";
-import { findSecretPattern } from "./secrets.js";
+import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { groundTemporalReferences } from "./temporal.js";
 import { indexMemoryEmbedding } from "./vector-index.js";
 
@@ -42,6 +42,8 @@ export interface RememberSaved {
   similarity?: number;
   related: RelatedCandidate[];
   superseded?: SupersedeResult;
+  /** Number of credential values replaced with [REDACTED] before saving. */
+  redactions: number;
 }
 
 export interface RememberRejected {
@@ -149,10 +151,15 @@ export function rememberNote(
     };
   }
 
+  // Context-only credentials (bearer tokens, NAME=value, URL passwords) are
+  // redacted rather than rejected so the surrounding lesson is still saved.
+  const scrubbed = scrubSecrets(input.note);
+  const redactions = scrubbed.redactions;
+
   const run = db.transaction((): RememberResult => {
     const resolved = resolveRepoArg(input.repo, workspace, db);
     // Ground relative dates so the memory stays meaningful over time.
-    const note = groundTemporalReferences(input.note);
+    const note = groundTemporalReferences(scrubbed.text);
     // Skip heuristic inference when the agent opted out (infer=false),
     // falling back to "general" type and the supplied tags only.
     const shouldInfer = input.infer !== false;
@@ -249,6 +256,7 @@ export function rememberNote(
         similarity: duplicate.similarity,
         related: [],
         superseded,
+        redactions,
       };
     }
 
@@ -325,6 +333,7 @@ export function rememberNote(
       note,
       related,
       superseded,
+      redactions,
     };
   });
 
