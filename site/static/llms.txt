@@ -2,28 +2,28 @@
 
 > Local-first MCP memory server for coding agents. Stores per-repo conventions, bug fixes, decisions and reviewer patterns in SQLite (FTS5) on your machine and serves them back to Claude Code, Codex CLI, Cursor, Pi, Gemini CLI and any stdio MCP client. No account, no cloud, no LLM and no network at runtime.
 
-Install: `npx -y fossel init` in a repo root, then add the server to your client. Node.js 20+. MIT licensed. Source: https://github.com/7vignesh/fossel
+Install: `npx -y fossel init --global` in a repo root registers the server with every detected harness. Node.js 20+. MIT licensed. Source: https://github.com/7vignesh/fossel
 
 ## Setup for agents
 
 To set Fossel up for the user, from inside their repository:
 
-1. Run `npx -y fossel init`. It resolves the repo key from the git remote (for example `acme/storefront`), writes a short marked block to `AGENTS.md`, and prints the MCP config. Re-running it changes nothing.
-2. Register the stdio server `npx -y fossel` with the client:
-   - Claude Code: `claude mcp add fossel -- npx -y fossel`
-   - Codex CLI: `codex mcp add fossel -- npx -y fossel`, or add `[mcp_servers.fossel]` with `command = "npx"` and `args = ["-y", "fossel"]` to `~/.codex/config.toml`
-   - Pi: `pi mcp add fossel -- npx -y fossel`, or add to `~/.pi/agent/mcp.json`
-   - Cursor: add `{"mcpServers":{"fossel":{"command":"npx","args":["-y","fossel"],"env":{"FOSSEL_WORKSPACE":"${workspaceFolder}"}}}}` to `~/.cursor/mcp.json` or `.cursor/mcp.json`
-   - Any other client: command `npx`, args `["-y", "fossel"]`, transport stdio
-   - On native Windows, Claude Code and Codex need `cmd /c npx -y fossel`
-3. Optional: `npx -y fossel init --hooks` installs fail-open SessionStart/prompt/Stop hooks for Claude Code, Cursor and Kiro.
-4. Restart the client and call `get_context` to confirm.
+1. Run `npx -y fossel init --global`. It resolves the repo key from the git remote (for example `acme/storefront`), writes a short marked block to `AGENTS.md` (and an `@AGENTS.md` pointer in an existing `CLAUDE.md`), and registers the stdio server with every harness it detects. Re-running it changes nothing.
+2. MCP auto-wiring. `init` adds a `fossel` entry to each detected harness's config. With `--global` it writes the user-level file; without it, the project file. An existing `fossel` entry is never changed, other servers and settings are kept, and malformed files are skipped with a warning. `--no-mcp` skips this step.
+   - Claude Code: `~/.claude.json` (project: `.mcp.json`)
+   - Codex CLI: `[mcp_servers.fossel]` in `~/.codex/config.toml` or `$CODEX_HOME/config.toml` (project: `.codex/config.toml`)
+   - Pi: `~/.pi/agent/mcp.json` (project: `.pi/mcp.json`)
+   - Cursor: `~/.cursor/mcp.json` (project: `.cursor/mcp.json`), with `FOSSEL_WORKSPACE` set to `${workspaceFolder}`
+   - On native Windows, Claude Code and Codex entries use `cmd /c npx -y fossel`, because those clients start servers without a shell
+3. Any other client: register command `npx`, args `["-y", "fossel"]`, transport stdio.
+4. Optional: `npx -y fossel init --hooks` installs fail-open SessionStart/prompt/Stop hooks for Claude Code, Cursor and Kiro.
+5. Restart the client and call `get_context` to confirm.
 
 ## MCP tools
 
 Default surface (five tools; set `FOSSEL_TOOLS=all` for all 17):
 
-- `get_context`: pinned, recent and query-matching memories for the current repo. Call at session start and before non-trivial work.
+- `get_context`: pinned, recent and query-matching memories for the current repo. Call at session start and before non-trivial work. Each memory carries a provenance tag such as `[claude-code · 8m ago]`, and the output starts with a receipt line such as `Loaded 5 memories (3 claude-code, 2 codex) · newest 8m ago`.
 - `search_memory`: full-text search, optionally across all repos.
 - `remember`: save one note or a batch of up to 50. Infers type and tags, grounds relative dates, merges near-duplicates, rejects secrets, accepts `supersedes_id`.
 - `supersede_memory`: retire an outdated memory (a tombstone, history kept), optionally pointing at its replacement.
@@ -36,7 +36,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 ## CLI
 
 - `fossel` (no arguments): start the stdio MCP server.
-- `fossel init [--no-dedupe] [--hooks] [--global] [--claude] [--cursor] [--kiro]`: onboarding, repo-key alias merge, exact-duplicate cleanup, `AGENTS.md` block; `--hooks` installs hook configs (workspace, or home with `--global`), filtered by client flags.
+- `fossel init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro]`: onboarding, repo-key alias merge, exact-duplicate cleanup, `AGENTS.md` block, and MCP registration with detected harnesses (`--no-mcp` skips it). `--global` targets user-level configs instead of project ones. `--hooks` installs hook configs, filtered by the client flags.
 - `fossel doctor [--fix]`: health check for repo-key sprawl, duplicates and stale alias mentions; `--fix` repairs.
 - `fossel stats`: read-only summary of live, superseded and pinned memories.
 - `fossel compact [--dry-run] [--purge-superseded]`: dedupe and SQLite/FTS5 compaction.
@@ -49,6 +49,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - `FOSSEL_DB_PATH`: database file (default `~/.fossel/memory.db`).
 - `FOSSEL_WORKSPACE`: project root for repo detection when the client starts the server elsewhere.
 - `FOSSEL_TOOLS`: `all` exposes every tool; default is the five core tools.
+- `FOSSEL_AGENT`: name recorded as a memory's `source_agent`. By default it comes from the MCP client name (`claude-code`, `codex`, `cursor`, `pi`).
 - `FOSSEL_EMBEDDINGS`: `1` turns on local hybrid (keyword + vector) search.
 - `FOSSEL_EMBEDDER_CMD`: external embedder command (stdin text, stdout JSON vector).
 - `FOSSEL_HOOK_STATE_DIR`: per-session hook state (default `~/.fossel/hook-state`).
@@ -60,6 +61,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - Retrieval: three-tier FTS5 (AND, then OR, then stemmed prefix), optional vector search, entity matches, combined with weighted Reciprocal Rank Fusion; pinned first, recent backfill.
 - Git-aware: memories record blob SHAs of files they mention; `get_context` flags memories whose files changed.
 - Supersession: outdated facts are tombstoned (`valid_to`), never silently deleted.
+- Provenance: each memory stores `source_agent`, the harness that wrote it, so agents in different terminals see where a memory came from.
 - Export/import: versioned JSON envelope without embeddings; import is additive and idempotent.
 
 ## Docs
