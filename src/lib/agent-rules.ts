@@ -20,6 +20,48 @@ export function renderAgentRuleBlock(): string {
   return `${FOSSEL_BLOCK_START}\n${AGENT_RULE_BLOCK_BODY}\n${FOSSEL_BLOCK_END}`;
 }
 
+/** Claude Code import of AGENTS.md, so the rules live in one file. */
+export function renderClaudePointerBlock(): string {
+  return `${FOSSEL_BLOCK_START}\n@AGENTS.md\n${FOSSEL_BLOCK_END}`;
+}
+
+/** True when the user already imports AGENTS.md outside Fossel's block. */
+function importsAgentsMd(text: string): boolean {
+  const start = text.indexOf(FOSSEL_BLOCK_START);
+  const end = text.indexOf(FOSSEL_BLOCK_END);
+  const outside =
+    start !== -1 && end > start
+      ? text.slice(0, start) + text.slice(end + FOSSEL_BLOCK_END.length)
+      : text;
+  return /^\s*@(?:\.\/)?AGENTS\.md\s*$/m.test(outside);
+}
+
+/** Remove Fossel's marked block (and the blank line before it), if present. */
+export function removeMarkedBlock(existing: string): string {
+  const start = existing.indexOf(FOSSEL_BLOCK_START);
+  const end = existing.indexOf(FOSSEL_BLOCK_END);
+  if (start === -1 || end === -1 || end < start) {
+    return existing;
+  }
+  const before = existing.slice(0, start).replace(/\n\n$/, "\n");
+  const after = existing.slice(end + FOSSEL_BLOCK_END.length).replace(/^\n/, "");
+  return before + after;
+}
+
+/**
+ * CLAUDE.md gets a one-line `@AGENTS.md` import instead of a second copy of
+ * the rules. An older copied block is replaced; when the user already imports
+ * AGENTS.md themselves, Fossel's block is removed instead.
+ */
+export function upsertClaudePointer(existing: string): string {
+  const base = stripLegacyHint(existing);
+  if (importsAgentsMd(base)) {
+    const next = removeMarkedBlock(base);
+    return next === base ? existing : next;
+  }
+  return upsertMarkedBlock(existing, renderClaudePointerBlock());
+}
+
 function isFile(path: string): boolean {
   try {
     return statSync(path).isFile();
@@ -104,7 +146,9 @@ export function writeInvocationHint(cwd: string): string | null {
   const targets: string[] = [join(cwd, "AGENTS.md")];
 
   // Claude Code's project memory file, when the project has opted into it.
-  addIfFile(targets, join(cwd, "CLAUDE.md"));
+  // It receives an @AGENTS.md pointer, not a copy (see upsertClaudePointer).
+  const claudePath = join(cwd, "CLAUDE.md");
+  addIfFile(targets, claudePath);
 
   // Cursor: prefer the .cursor/rules/ directory, but keep supporting the older
   // single-file .cursor/rules and .cursor/rules.md forms.
@@ -147,7 +191,8 @@ export function writeInvocationHint(cwd: string): string | null {
       // and rule dirs under an existing client directory).
     }
 
-    const next = upsertMarkedBlock(existing);
+    const next =
+      path === claudePath ? upsertClaudePointer(existing) : upsertMarkedBlock(existing);
     if (next === existing) {
       continue;
     }
