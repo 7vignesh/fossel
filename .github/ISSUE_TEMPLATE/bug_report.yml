@@ -27,7 +27,8 @@ body:
     id: version
     attributes:
       label: Fossel version
-      placeholder: 1.4.0
+      description: Output of `npx fossel --version`.
+      placeholder: 2.2.0
   - type: input
     id: node
     attributes:
@@ -38,3 +39,15 @@ body:
     attributes:
       label: OS
       placeholder: macOS 15 / Windows 11 / Ubuntu 24.04
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      description: Which harness runs Fossel, and its version.
+      placeholder: Claude Code 2.1 / Codex CLI 0.165 / Cursor 2.0 / Pi 1.8
+  - type: textarea
+    id: doctor
+    attributes:
+      label: fossel doctor output
+      description: Run `npx fossel doctor` in the repo and paste the output. Remove anything private.
+      render: text

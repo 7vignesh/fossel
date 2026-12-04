@@ -1,0 +1,72 @@
+# Fossel
+
+> Local-first MCP memory server for coding agents. Stores per-repo conventions, bug fixes, decisions and reviewer patterns in SQLite (FTS5) on your machine and serves them back to Claude Code, Codex CLI, Cursor, Pi, Gemini CLI and any stdio MCP client. No account, no cloud, no LLM and no network at runtime.
+
+Install: `npx -y fossel init` in a repo root, then add the server to your client. Node.js 20+. MIT licensed. Source: https://github.com/7vignesh/fossel
+
+## Setup for agents
+
+To set Fossel up for the user, from inside their repository:
+
+1. Run `npx -y fossel init`. It resolves the repo key from the git remote (for example `acme/storefront`), writes a short marked block to `AGENTS.md`, and prints the MCP config. Re-running it changes nothing.
+2. Register the stdio server `npx -y fossel` with the client:
+   - Claude Code: `claude mcp add fossel -- npx -y fossel`
+   - Codex CLI: `codex mcp add fossel -- npx -y fossel`, or add `[mcp_servers.fossel]` with `command = "npx"` and `args = ["-y", "fossel"]` to `~/.codex/config.toml`
+   - Pi: `pi mcp add fossel -- npx -y fossel`, or add to `~/.pi/agent/mcp.json`
+   - Cursor: add `{"mcpServers":{"fossel":{"command":"npx","args":["-y","fossel"],"env":{"FOSSEL_WORKSPACE":"${workspaceFolder}"}}}}` to `~/.cursor/mcp.json` or `.cursor/mcp.json`
+   - Any other client: command `npx`, args `["-y", "fossel"]`, transport stdio
+   - On native Windows, Claude Code and Codex need `cmd /c npx -y fossel`
+3. Optional: `npx -y fossel init --hooks` installs fail-open SessionStart/prompt/Stop hooks for Claude Code, Cursor and Kiro.
+4. Restart the client and call `get_context` to confirm.
+
+## MCP tools
+
+Default surface (five tools; set `FOSSEL_TOOLS=all` for all 17):
+
+- `get_context`: pinned, recent and query-matching memories for the current repo. Call at session start and before non-trivial work.
+- `search_memory`: full-text search, optionally across all repos.
+- `remember`: save one note or a batch of up to 50. Infers type and tags, grounds relative dates, merges near-duplicates, rejects secrets, accepts `supersedes_id`.
+- `supersede_memory`: retire an outdated memory (a tombstone, history kept), optionally pointing at its replacement.
+- `delete_memory`: remove a memory saved by mistake.
+
+Maintenance tools with `FOSSEL_TOOLS=all`: `resolve_repo`, `dedupe_repo`, `consolidate_memory`, `store_context`, `get_repo_context`, `update_memory`, `pin_memory`, `unpin_memory`, `summarize_repo_context`, `list_repos`, `export_memories`, `import_memories`.
+
+What to save: durable facts only (stated conventions and decisions, corrections, non-obvious root causes and fixes). Not task progress, plans, one-off commands, guesses or secrets.
+
+## CLI
+
+- `fossel` (no arguments): start the stdio MCP server.
+- `fossel init [--no-dedupe] [--hooks] [--global] [--claude] [--cursor] [--kiro]`: onboarding, repo-key alias merge, exact-duplicate cleanup, `AGENTS.md` block; `--hooks` installs hook configs (workspace, or home with `--global`), filtered by client flags.
+- `fossel doctor [--fix]`: health check for repo-key sprawl, duplicates and stale alias mentions; `--fix` repairs.
+- `fossel stats`: read-only summary of live, superseded and pinned memories.
+- `fossel compact [--dry-run] [--purge-superseded]`: dedupe and SQLite/FTS5 compaction.
+- `fossel explain "<query>"`: show the FTS tier, BM25/RRF scores and latency for a query.
+- `fossel hook <event>`: entry point for client hooks; always exits 0.
+- `fossel inspect`: interactive terminal inspector.
+
+## Environment
+
+- `FOSSEL_DB_PATH`: database file (default `~/.fossel/memory.db`).
+- `FOSSEL_WORKSPACE`: project root for repo detection when the client starts the server elsewhere.
+- `FOSSEL_TOOLS`: `all` exposes every tool; default is the five core tools.
+- `FOSSEL_EMBEDDINGS`: `1` turns on local hybrid (keyword + vector) search.
+- `FOSSEL_EMBEDDER_CMD`: external embedder command (stdin text, stdout JSON vector).
+- `FOSSEL_HOOK_STATE_DIR`: per-session hook state (default `~/.fossel/hook-state`).
+
+## Architecture
+
+- Storage: one SQLite file in WAL mode; append-only named migrations in `src/db/migrate.ts`.
+- Repo identity: canonical `owner/repo` from the git remote, with aliases so folder names and old keys collapse to one key.
+- Retrieval: three-tier FTS5 (AND, then OR, then stemmed prefix), optional vector search, entity matches, combined with weighted Reciprocal Rank Fusion; pinned first, recent backfill.
+- Git-aware: memories record blob SHAs of files they mention; `get_context` flags memories whose files changed.
+- Supersession: outdated facts are tombstoned (`valid_to`), never silently deleted.
+- Export/import: versioned JSON envelope without embeddings; import is additive and idempotent.
+
+## Docs
+
+- [Documentation](https://fossel.app/docs/): quickstart and client setup
+- [MCP tools reference](https://fossel.app/docs/mcp-tools/): generated from the running server
+- [CLI reference](https://fossel.app/docs/cli/)
+- [How Fossel works](https://fossel.app/docs/how-fossel-works/)
+- [Architecture](https://github.com/7vignesh/fossel/blob/main/ARCHITECTURE.md)
+- [README](https://github.com/7vignesh/fossel/blob/main/README.md)

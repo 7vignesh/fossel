@@ -26,7 +26,7 @@ New here? Good places to begin:
 
 - **[`good first issue`](https://github.com/7vignesh/fossel/labels/good%20first%20issue)** — small, well-scoped tasks with clear acceptance criteria. The best entry point.
 - **[`help wanted`](https://github.com/7vignesh/fossel/labels/help%20wanted)** — meatier work for when you know the codebase.
-- **[Read `docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** to understand how retrieval fits together before diving in. The module header comments in `src/lib/` carry the per-file detail.
+- **[Read `ARCHITECTURE.md`](ARCHITECTURE.md)** to understand how retrieval fits together before diving in. The module header comments in `src/lib/` carry the per-file detail.
 
 Issues are also tagged by subsystem so you can find work in an area you care about:
 
@@ -53,14 +53,14 @@ to avoid duplicates.
   Describe the problem you are solving, not just the solution, and explain how it
   fits Fossel's local-first, no-network constraint.
 - **Security concern?** Do not open a public issue for anything exploitable.
-  Email the maintainer or use GitHub's private vulnerability reporting instead.
+  See [SECURITY.md](SECURITY.md) for how to report it privately.
 
 Issues labeled [`good first issue`](https://github.com/7vignesh/fossel/labels/good%20first%20issue)
 are a good place to start.
 
 ## Development setup
 
-Fossel targets **Node 20+** (CI runs on Node 20; the Docker image pins Node 22).
+Fossel targets **Node 20+** (CI runs on Node 20 and 22; the Docker image pins Node 22).
 
 ```bash
 git clone https://github.com/7vignesh/fossel.git
@@ -161,6 +161,8 @@ If a change grows, consider splitting it.
 - `src/tools/` — thin MCP tool registrations (keep logic in `lib`).
 - `bench/` — the retrieval benchmark and its committed eval set.
 - `tests/` — `node:test` unit tests.
+- `site/` — docs pages, generated snapshots (`npm run docs:snapshot`), and
+  static files such as `llms.txt` that `npm run build:site` copies into `public/`.
 
 ## Releases (maintainers)
 

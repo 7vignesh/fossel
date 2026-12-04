@@ -281,6 +281,8 @@
     .npx-strip .dollar { color: var(--text-faint); }
     .npx-strip .copy { color: var(--text-muted); cursor: pointer; padding: 2px 6px; border-radius: var(--radius-sm); transition: color var(--transition), background var(--transition); }
     .npx-strip .copy:hover { color: var(--text); background: var(--surface-2); }
+    .install-links { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+    .install-links .btn { font-size: var(--text-xs); padding: var(--space-1) var(--space-3); }
 
     /* ─────────── hero terminal ─────────── */
     .term {
@@ -771,6 +773,14 @@
       <span class="copy" onclick="copyText(this, 'npx -y fossel init')">copy</span>
     </div>
 
+    <div class="install-links">
+      <a href="cursor://anysphere.cursor-deeplink/mcp/install?name=fossel&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImZvc3NlbCJdLCJlbnYiOnsiRk9TU0VMX1dPUktTUEFDRSI6IiR7d29ya3NwYWNlRm9sZGVyfSJ9fQ%3D%3D" class="btn btn-ghost">Add to Cursor</a>
+      <a href="vscode:mcp/install?%7B%22name%22%3A%22fossel%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22fossel%22%5D%7D" class="btn btn-ghost">Add to VS Code</a>
+      <a href="https://claude.ai/new?q=Read%20https%3A%2F%2Ffossel.app%2Fllms.txt%20and%20explain%20what%20Fossel%20is%2C%20how%20it%20stores%20memory%20locally%2C%20and%20how%20to%20set%20it%20up%20for%20my%20coding%20agent." target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Ask Claude</a>
+      <a href="https://chatgpt.com/?q=Read%20https%3A%2F%2Ffossel.app%2Fllms.txt%20and%20explain%20what%20Fossel%20is%2C%20how%20it%20stores%20memory%20locally%2C%20and%20how%20to%20set%20it%20up%20for%20my%20coding%20agent." target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Ask ChatGPT</a>
+      <a href="/llms.txt" class="btn btn-ghost">llms.txt</a>
+    </div>
+
     <div class="term">
       <div class="term-bar">
         <span class="term-dot"></span>
@@ -1178,7 +1188,7 @@ remember: <span class="accent">JWT lives in localStorage; 401 → /login</span><
       <a href="https://github.com/7vignesh/fossel/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
       <a href="https://github.com/7vignesh/fossel/issues" target="_blank" rel="noopener noreferrer">Issues</a>
     </div>
-    <span>MIT · © Fossel</span>
+    <span>MIT · © 2026 Vignesh Gopikrishnan</span>
   </div>
 </footer>
 

@@ -20,7 +20,9 @@ consequence of that.
 | Domain logic | `src/lib/*` | Retrieval, embeddings, entities, fusion, repo-key resolution, git-aware refs. |
 | MCP tools | `src/tools/*` | Thin registrations: resolve the repo, call a `lib` function, return text. |
 | CLI | `src/cli.ts` | `fossel init` and friends, built on the same `lib` functions. |
+| Agent integration | `src/lib/agent-guidance.ts`, `agent-rules.ts`, `hook*.ts`, `tool-surface.ts` | Server instructions, the `AGENTS.md` block, client hooks, the default tool surface. |
 | Benchmark | `bench/` | A reproducible retrieval quality harness (`repo-memory` + `longmemeval`). |
+| Docs site | `site/`, `scripts/build-site.mjs`, `scripts/docs-snapshot.mjs` | Static docs and `llms.txt`; tool tables and examples are recorded from the running server. |
 
 The one rule to hold onto: **tools stay thin; the logic lives in `lib/`.**
 A tool resolves which repo it is in (`repo.ts`), calls one or two `lib`
@@ -111,6 +113,40 @@ picked from a sweep (`npx tsx bench/drift.ts --sweep`), where 0.0165-0.03 is a
 plateau and 0.04 upward starts demoting correct unchanged memories. It applies
 only to `get_context` in a git workspace, only to the top 16 fused candidates,
 and not to `search_memory`.
+
+## The write path
+
+`remember` (`src/lib/remember.ts`) is the everyday write. One call takes one
+note or a batch of up to 50, and each note runs in its own transaction:
+
+1. Reject notes that contain a high-confidence secret (`secrets.ts`); the
+   response names the kind of secret, never the value.
+2. Resolve the repo key, ground relative dates ("last week" becomes a date),
+   and infer type and tags with heuristics (`inference.ts`).
+3. Merge into a near-duplicate if one exists, otherwise insert. Either way the
+   embedding, git file references and entities are re-derived from the text.
+4. Return related-but-different memories so the client's model can decide
+   whether to supersede one; `supersedes_id` does it in the same call.
+
+Superseding never deletes: it sets `valid_to` and records a `supersedes` edge,
+and every live read filters on `valid_to IS NULL`.
+
+## Agent integration
+
+Fossel does not decide when to recall or save; the client's model does. Three
+layers tell it how, and each works without the others:
+
+- **MCP server instructions** (`SERVER_INSTRUCTIONS`), injected by clients
+  that support them, carry the recall and save policy.
+- **`AGENTS.md`**: `fossel init` writes a short marked block that repeats the
+  essentials for clients that read rule files but not server instructions.
+- **Hooks** (`fossel init --hooks`): `fossel hook <event>` loads context at
+  session start and on the first real prompt, and nudges once at `Stop` when
+  files changed but nothing was saved. Every hook exits 0 on any failure, and
+  Claude Code's `stop_hook_active` flag ends the nudge before it can loop.
+
+By default the server registers five tools (`tool-surface.ts`) so agents pick
+reliably; `FOSSEL_TOOLS=all` registers the maintenance tools too.
 
 ## The migration model
 
