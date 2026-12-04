@@ -4,6 +4,7 @@ import { getDb } from "../db/client.js";
 import { fetchRepoContext, formatContext } from "../lib/context.js";
 import { findStaleFileRefs, findUnverifiedFileRefs } from "../lib/file-refs.js";
 import { resolveRepoArg } from "../lib/repo.js";
+import { fetchSourceAgents } from "../lib/source-agent.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
 const getContextInputSchema = {
@@ -57,6 +58,10 @@ export function registerGetContextTool(server: McpServer): void {
           format,
           staleRefs,
           unverifiedRefs,
+          sourceAgents: fetchSourceAgents(
+            db,
+            rows.map((row) => row.row_id),
+          ),
         });
 
         return {

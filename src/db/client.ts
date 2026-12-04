@@ -31,6 +31,9 @@ export interface MemoryRecordWithMetadata extends MemoryRecord {
   note_normalized: string;
 }
 
+/** How long a connection waits for a competing writer before SQLITE_BUSY. */
+export const BUSY_TIMEOUT_MS = 10_000;
+
 let dbInstance: Database.Database | null = null;
 
 export function initDb(dbPath: string): Database.Database {
@@ -42,6 +45,9 @@ export function initDb(dbPath: string): Database.Database {
   const db = new Database(dbPath);
 
   db.pragma("journal_mode = WAL");
+  // Several agents in separate terminals share one database. Wait for a
+  // competing writer instead of failing with SQLITE_BUSY.
+  db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
   db.pragma("foreign_keys = ON");
   runMigrations(db);
 

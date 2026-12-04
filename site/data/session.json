@@ -96,7 +96,7 @@
         "query": "auth"
       },
       "isError": false,
-      "output": "Repository context for acme/storefront (query: \"auth\")\nTotal: 6\n\n- (6 | decision) [match] The auth middleware in src/auth.ts verifies the JWT before any route handler runs [tags: auth, jwt]\n- (2 | bug_fix) [match] Fixed the websocket reconnect race by awaiting the auth handshake [tags: websocket, auth, awaiting, fixed, handshake]\n- (5 | general) Use Postgres advisory locks for migrations\n- (4 | convention) Migrated the cron scheduler to a queue last week (last week = 2026-06-08) [tags: last, week, 2026-06-08, cron, migrated]\n- (3 | convention) JWT no longer lives in localStorage; it moved to httpOnly cookies and 401 still redirects to /login [tags: jwt, login, /login, cookies, httponly]\n- (1 | convention) JWT lives in localStorage; 401 redirects to /login. [tags: jwt, login, /login, localstorage]"
+      "output": "Repository context for acme/storefront (query: \"auth\")\nTotal: 6\nLoaded 6 memories (6 claude-code) · newest 1m ago\n\n- (6 | decision) [match] The auth middleware in src/auth.ts verifies the JWT before any route handler runs [tags: auth, jwt] [claude-code · 1m ago]\n- (2 | bug_fix) [match] Fixed the websocket reconnect race by awaiting the auth handshake [tags: websocket, auth, awaiting, fixed, handshake] [claude-code · 6m ago]\n- (5 | general) Use Postgres advisory locks for migrations [claude-code · 2m ago]\n- (4 | convention) Migrated the cron scheduler to a queue last week (last week = 2026-06-08) [tags: last, week, 2026-06-08, cron, migrated] [claude-code · 3m ago]\n- (3 | convention) JWT no longer lives in localStorage; it moved to httpOnly cookies and 401 still redirects to /login [tags: jwt, login, /login, cookies, httponly] [claude-code · 4m ago]\n- (1 | convention) JWT lives in localStorage; 401 redirects to /login. [tags: jwt, login, /login, localstorage] [claude-code · 5m ago]"
     },
     {
       "id": "get-context-markdown",
@@ -108,7 +108,7 @@
         "limit": 3
       },
       "isError": false,
-      "output": "# Fossel context: acme/storefront\n\nQuery: `auth`\n\n## Bug Fixes\n- (2) Fixed the websocket reconnect race by awaiting the auth handshake _(websocket, auth, awaiting, fixed, handshake)_\n\n## Decisions\n- (6) The auth middleware in src/auth.ts verifies the JWT before any route handler runs _(auth, jwt)_\n\n## General\n- (5) Use Postgres advisory locks for migrations"
+      "output": "# Fossel context: acme/storefront\n\nQuery: `auth`\n\nLoaded 3 memories (3 claude-code) · newest 2m ago\n\n## Bug Fixes\n- (2) Fixed the websocket reconnect race by awaiting the auth handshake _(websocket, auth, awaiting, fixed, handshake)_ [claude-code · 7m ago]\n\n## Decisions\n- (6) The auth middleware in src/auth.ts verifies the JWT before any route handler runs _(auth, jwt)_ [claude-code · 2m ago]\n\n## General\n- (5) Use Postgres advisory locks for migrations [claude-code · 3m ago]"
     },
     {
       "id": "get-context-tags",
@@ -122,7 +122,7 @@
         "tagMatch": "and"
       },
       "isError": false,
-      "output": "Repository context for acme/storefront (query: \"websocket\")\nTotal: 1\n\n- (2 | bug_fix) [match] Fixed the websocket reconnect race by awaiting the auth handshake [tags: websocket, auth, awaiting, fixed, handshake]"
+      "output": "Repository context for acme/storefront (query: \"websocket\")\nTotal: 1\nLoaded 1 memory (1 claude-code) · newest 8m ago\n\n- (2 | bug_fix) [match] Fixed the websocket reconnect race by awaiting the auth handshake [tags: websocket, auth, awaiting, fixed, handshake] [claude-code · 8m ago]"
     },
     {
       "id": "search-memory",
@@ -313,7 +313,7 @@
         "query": "auth middleware"
       },
       "isError": false,
-      "output": "Repository context for acme/storefront (query: \"auth middleware\")\nTotal: 5\n\n- (6 | decision) [match] The auth middleware in src/auth.ts verifies the JWT before any route handler runs [tags: auth, jwt] ⚠ may be stale: src/auth.ts changed since this was written\n- (2 | bug_fix) [match] Fixed the websocket reconnect race by awaiting the auth handshake before resubscribing [tags: websocket, auth, awaiting, fixed, handshake]\n- (8 | convention) Run the linter before every commit in this repository.\n- (5 | general) Use Postgres advisory locks for migrations\n- (3 | convention) JWT no longer lives in localStorage; it moved to httpOnly cookies and 401 still redirects to /login [tags: jwt, login, /login, cookies, httponly]"
+      "output": "Repository context for acme/storefront (query: \"auth middleware\")\nTotal: 5\nLoaded 5 memories (5 claude-code) · newest 3m ago\n\n- (6 | decision) [match] The auth middleware in src/auth.ts verifies the JWT before any route handler runs [tags: auth, jwt] [claude-code · 22m ago] ⚠ may be stale: src/auth.ts changed since this was written\n- (2 | bug_fix) [match] Fixed the websocket reconnect race by awaiting the auth handshake before resubscribing [tags: websocket, auth, awaiting, fixed, handshake] [claude-code · 12m ago]\n- (8 | convention) Run the linter before every commit in this repository. [claude-code · 3m ago]\n- (5 | general) Use Postgres advisory locks for migrations [claude-code · 23m ago]\n- (3 | convention) JWT no longer lives in localStorage; it moved to httpOnly cookies and 401 still redirects to /login [tags: jwt, login, /login, cookies, httponly] [claude-code · 25m ago]"
     },
     {
       "id": "get-context-drift-dirty",
@@ -325,7 +325,7 @@
         "limit": 4
       },
       "isError": false,
-      "output": "# Fossel context: acme/storefront\n\nQuery: `auth middleware`\n\n## Conventions\n- (8) Run the linter before every commit in this repository.\n\n## Bug Fixes\n- (2) Fixed the websocket reconnect race by awaiting the auth handshake before resubscribing _(websocket, auth, awaiting, fixed, handshake)_\n\n## Decisions\n- (6) The auth middleware in src/auth.ts verifies the JWT before any route handler runs _(auth, jwt)_ ⚠ may be stale: src/auth.ts has uncommitted changes since this was written\n\n## General\n- (9) Notes about src/ghost.ts, a file that was never committed ⓘ unverified: src/ghost.ts (untracked)"
+      "output": "# Fossel context: acme/storefront\n\nQuery: `auth middleware`\n\nLoaded 4 memories (4 claude-code) · newest 1m ago\n\n## Conventions\n- (8) Run the linter before every commit in this repository. [claude-code · 5m ago]\n\n## Bug Fixes\n- (2) Fixed the websocket reconnect race by awaiting the auth handshake before resubscribing _(websocket, auth, awaiting, fixed, handshake)_ [claude-code · 14m ago]\n\n## Decisions\n- (6) The auth middleware in src/auth.ts verifies the JWT before any route handler runs _(auth, jwt)_ [claude-code · 24m ago] ⚠ may be stale: src/auth.ts has uncommitted changes since this was written\n\n## General\n- (9) Notes about src/ghost.ts, a file that was never committed [claude-code · 1m ago] ⓘ unverified: src/ghost.ts (untracked)"
     },
     {
       "id": "remember-other-repo",
@@ -354,7 +354,7 @@
         "repo": "acme/docs-demo"
       },
       "isError": false,
-      "output": "{\n  \"format\": \"fossel-export\",\n  \"version\": 3,\n  \"exported_at\": \"2026-06-15T12:34:00.000Z\",\n  \"memories\": [\n    {\n      \"id\": \"uvhjz2-p1TnsFIgs_XWTu\",\n      \"repo\": \"acme/docs-demo\",\n      \"type\": \"convention\",\n      \"note\": \"Docs build runs before the site deploys\",\n      \"tags\": [\n        \"build\",\n        \"docs\",\n        \"before\",\n        \"deploys\",\n        \"runs\"\n      ],\n      \"created_at\": 1781526720,\n      \"updated_at\": 1781526720,\n      \"pinned\": 0,\n      \"metadata_json\": \"{\\\"changelog\\\":[{\\\"at\\\":1781526720,\\\"action\\\":\\\"created\\\"}],\\\"inferred\\\":{\\\"type\\\":\\\"convention\\\",\\\"tags\\\":[\\\"build\\\",\\\"docs\\\",\\\"before\\\",\\\"deploys\\\",\\\"runs\\\"],\\\"type_overridden\\\":false}}\",\n      \"valid_from\": 0,\n      \"valid_to\": null,\n      \"access_count\": 0,\n      \"last_accessed_at\": 0\n    }\n  ],\n  \"aliases\": [\n    {\n      \"alias\": \"acme/docs-demo\",\n      \"canonical\": \"acme/docs-demo\",\n      \"created_at\": 1781526720\n    },\n    {\n      \"alias\": \"acme/storefront\",\n      \"canonical\": \"acme/storefront\",\n      \"created_at\": 1781524800\n    },\n    {\n      \"alias\": \"storefront\",\n      \"canonical\": \"acme/storefront\",\n      \"created_at\": 1781524800\n    }\n  ],\n  \"edges\": []\n}"
+      "output": "{\n  \"format\": \"fossel-export\",\n  \"version\": 3,\n  \"exported_at\": \"2026-06-15T12:34:00.000Z\",\n  \"memories\": [\n    {\n      \"id\": \"uvhjz2-p1TnsFIgs_XWTu\",\n      \"repo\": \"acme/docs-demo\",\n      \"type\": \"convention\",\n      \"note\": \"Docs build runs before the site deploys\",\n      \"tags\": [\n        \"build\",\n        \"docs\",\n        \"before\",\n        \"deploys\",\n        \"runs\"\n      ],\n      \"created_at\": 1781526720,\n      \"updated_at\": 1781526720,\n      \"pinned\": 0,\n      \"metadata_json\": \"{\\\"changelog\\\":[{\\\"at\\\":1781526720,\\\"action\\\":\\\"created\\\"}],\\\"inferred\\\":{\\\"type\\\":\\\"convention\\\",\\\"tags\\\":[\\\"build\\\",\\\"docs\\\",\\\"before\\\",\\\"deploys\\\",\\\"runs\\\"],\\\"type_overridden\\\":false}}\",\n      \"valid_from\": 0,\n      \"valid_to\": null,\n      \"access_count\": 0,\n      \"last_accessed_at\": 0,\n      \"source_agent\": \"claude-code\"\n    }\n  ],\n  \"aliases\": [\n    {\n      \"alias\": \"acme/docs-demo\",\n      \"canonical\": \"acme/docs-demo\",\n      \"created_at\": 1781526720\n    },\n    {\n      \"alias\": \"acme/storefront\",\n      \"canonical\": \"acme/storefront\",\n      \"created_at\": 1781524800\n    },\n    {\n      \"alias\": \"storefront\",\n      \"canonical\": \"acme/storefront\",\n      \"created_at\": 1781524800\n    }\n  ],\n  \"edges\": []\n}"
     },
     {
       "id": "export-memories-file",

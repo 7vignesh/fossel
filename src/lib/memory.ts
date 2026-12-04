@@ -194,7 +194,8 @@ export function supersedeMemory(
     }
   });
 
-  supersedeTx(memory.row_id);
+  // IMMEDIATE: see rememberNote. recordEdge reads before it writes.
+  supersedeTx.immediate(memory.row_id);
 
   return {
     status: "superseded",

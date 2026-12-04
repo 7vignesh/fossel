@@ -55,8 +55,8 @@ function ensureSampleMemoryIfEmpty(repo: string): boolean {
   const now = Math.floor(Date.now() / 1000);
   db.prepare(
     `
-      INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 0, '{}', ?)
+      INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, source_agent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, '{}', ?, 'cli')
     `,
   ).run(
     nanoid(),

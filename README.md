@@ -597,6 +597,8 @@ Anything other than `y` or `yes` after `delete` cancels, and so does the input e
 
 `FOSSEL_WORKSPACE` pins Fossel to your project root. Without it, the server falls back to `process.cwd()`, which is occasionally wrong — Cursor and Claude Desktop sometimes spawn MCP servers from your home directory, which would silently route memories to the wrong repo. Cursor expands `${workspaceFolder}` automatically; Claude Desktop needs an absolute path.
 
+Several agents can share one database at once (one per terminal pane or git worktree). SQLite runs in WAL mode with a 10-second busy timeout, and every linked `git worktree` resolves to the main checkout's repo key, so parallel worktrees share one memory pool. Each memory records the harness that wrote it (`source_agent`, from the MCP client name or `FOSSEL_AGENT`), and `get_context` shows it as `[claude-code · 8m ago]`.
+
 ---
 
 ## Windsurf MCP config
