@@ -484,7 +484,9 @@
       margin-top: var(--space-12);
       align-items: start;
     }
-    @media (max-width: 900px) { .split { grid-template-columns: 1fr; gap: var(--space-8); } }
+    /* minmax(0, 1fr): a bare 1fr track cannot shrink below its widest <pre>
+       line, which pushed the page past the viewport on phones. */
+    @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); } }
 
     .install-list { display: flex; flex-direction: column; gap: var(--space-5); }
     .install-item { display: flex; gap: var(--space-4); align-items: flex-start; }
@@ -604,7 +606,7 @@
       gap: var(--space-6);
       align-items: start;
     }
-    @media (max-width: 760px) { .tool-detail { grid-template-columns: 1fr; } }
+    @media (max-width: 760px) { .tool-detail { grid-template-columns: minmax(0, 1fr); } }
     .tool-detail-head {
       display: flex; align-items: center; gap: var(--space-3);
       margin-bottom: var(--space-3);
@@ -1021,21 +1023,21 @@
           <span class="install-pill">1</span>
           <div>
             <h4>Initialize via npx</h4>
-            <p>No global install needed. Detects your canonical repo key, prints copy-paste MCP config, and inserts a starter memory if the DB is empty.</p>
+            <p>No global install needed. <code>npx -y fossel init --global</code> detects your canonical repo key, writes the <code>AGENTS.md</code> block, and inserts a starter memory if the DB is empty.</p>
           </div>
         </div>
         <div class="install-item">
           <span class="install-pill">2</span>
           <div>
-            <h4>Paste the MCP config</h4>
-            <p>Drop the JSON into Cursor's <code>~/.cursor/mcp.json</code> or Claude Desktop settings. Restart the client once.</p>
+            <h4>MCP wired automatically</h4>
+            <p>The same command registers Fossel in every harness it finds: Claude Code, Codex CLI, Pi and Cursor. Existing entries are left alone. Restart the client once. Other clients: paste the JSON from the cursor mcp tab.</p>
           </div>
         </div>
         <div class="install-item">
           <span class="install-pill">3</span>
           <div>
             <h4>Talk to your repo</h4>
-            <p>Ask "what does Fossel remember about auth here?" or say "remember: API base is /api/v2." No type or tags required.</p>
+            <p>Ask "what does Fossel remember about auth here?" or say "remember: API base is /api/v2." No type or tags required. Each memory shows which agent saved it, like <code>[claude-code · 8m ago]</code>.</p>
           </div>
         </div>
         <div class="install-item">
@@ -1059,12 +1061,13 @@
           </div>
 
           <div class="panel active" data-panel="install">
-<pre><span class="kw">$</span> npx -y fossel init
+<pre><span class="kw">$</span> npx -y fossel init --global
 <span class="cmt"># Canonical repo key: 7vignesh/fossel</span>
 <span class="cmt">#   source: git-remote</span>
 <span class="cmt">#   git remote: https://github.com/7vignesh/fossel.git</span>
 <span class="cmt">#</span>
-<span class="cmt"># MCP config printed below — paste into your client.</span>
+<span class="cmt"># Registered the Fossel MCP server in Claude Code,</span>
+<span class="cmt">#   Codex CLI, Pi, Cursor.</span>
 <span class="cmt"># DB path: ~/.fossel/memory.db</span></pre>
           </div>
 

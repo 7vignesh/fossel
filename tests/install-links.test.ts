@@ -115,3 +115,35 @@ test("governance files exist and the copyright holder is consistent", () => {
     }
   }
 });
+
+test("llms.txt documents MCP auto-wiring with the paths init actually writes", async () => {
+  const { MCP_CLIENTS, mcpConfigPath } = await import("../src/lib/mcp-config.js");
+  const home = "/HOME";
+  const cwd = "/PROJ";
+  for (const client of MCP_CLIENTS) {
+    for (const global of [true, false]) {
+      const path = mcpConfigPath(client, { cwd, home, global, env: {} }).replace(/\\/g, "/");
+      const shown = global ? path.replace(home, "~") : path.replace(`${cwd}/`, "");
+      assert.ok(LLMS.includes(`\`${shown}\``), `llms.txt is missing ${client} ${global ? "global" : "project"} path ${shown}`);
+    }
+  }
+  assert.match(LLMS, /`npx -y fossel init --global`/);
+  assert.match(LLMS, /--no-mcp/);
+});
+
+test("llms.txt shows the provenance tag and receipt formats get_context emits", async () => {
+  const { formatContext } = await import("../src/lib/context.js");
+  const now = 10_000;
+  const row = (id: number, agent: string, ago: number) => ({
+    row_id: id, id: `m${id}`, repo: "a/b", type: "convention" as const, note: "n", tags: "[]",
+    created_at: now - ago, updated_at: now - ago, pinned: 0, source: "recent" as const, agent,
+  });
+  const rows = [row(1, "claude-code", 480), row(2, "claude-code", 600), row(3, "claude-code", 900), row(4, "codex", 700), row(5, "codex", 800)];
+  const text = formatContext(rows, { repo: "a/b", now, sourceAgents: new Map(rows.map((r) => [r.row_id, r.agent])) });
+  const tag = /\[claude-code · 8m ago\]/.exec(text)?.[0];
+  const receipt = /^Loaded 5 memories \(3 claude-code, 2 codex\) · newest 8m ago$/m.exec(text)?.[0];
+  assert.ok(tag && receipt, text);
+  assert.ok(LLMS.includes(`\`${tag}\``), "llms.txt tag example drifted from formatContext");
+  assert.ok(LLMS.includes(`\`${receipt}\``), "llms.txt receipt example drifted from formatContext");
+  assert.match(LLMS, /`FOSSEL_AGENT`/);
+});

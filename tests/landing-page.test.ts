@@ -27,3 +27,13 @@ test("README examples use the neutral placeholder repo", () => {
   const readme = readFileSync(join(import.meta.dirname, "..", "README.md"), "utf8");
   assert.doesNotMatch(readme, /RocketChat/);
 });
+
+test("the install and tools grids collapse to minmax(0, 1fr) so wide code cannot overflow on phones", () => {
+  // A bare `1fr` track is minmax(auto, 1fr): it cannot shrink below its widest
+  // unbreakable line. The <pre> blocks in these two grids pushed the page to
+  // 498px wide at a 390px viewport.
+  for (const selector of [".split", ".tool-detail"]) {
+    const re = new RegExp(`@media \\(max-width: \\d+px\\) \\{ \\${selector} \\{ grid-template-columns: minmax\\(0, 1fr\\);`);
+    assert.match(html, re, `${selector} must collapse to minmax(0, 1fr)`);
+  }
+});
