@@ -5,6 +5,7 @@
  *
  * Writes `public/`:
  *   - index.html            the landing page, copied byte for byte
+ *   - llms.txt and other files in site/static/, copied byte for byte
  *   - docs/index.html       the docs overview (slug "index")
  *   - docs/<slug>/index.html every other docs page
  *   - docs/docs.css         landing-page theme CSS + site/docs.css
@@ -240,7 +241,7 @@ ${renderPager(prev, next)}
       <a href="https://github.com/7vignesh/fossel/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
       <a href="https://github.com/7vignesh/fossel/issues" target="_blank" rel="noopener noreferrer">Issues</a>
     </div>
-    <span>MIT · © Fossel</span>
+    <span>MIT · © 2026 Vignesh Gopikrishnan</span>
   </div>
 </footer>
 <script src="/docs/docs.js"></script>
@@ -266,6 +267,7 @@ export function buildSite(options = {}) {
   const pagesDir = options.pagesDir ?? join(ROOT, "site", "pages");
   const docsCss = options.docsCss ?? join(ROOT, "site", "docs.css");
   const docsJs = options.docsJs ?? join(ROOT, "site", "docs.js");
+  const staticDir = options.staticDir ?? join(ROOT, "site", "static");
   const dataDir = options.dataDir ?? join(ROOT, "site", "data");
   const benchFile = options.benchFile ?? join(ROOT, "bench", "results", "neural-compare.json");
   const groups = options.groups ?? GROUPS;
@@ -293,6 +295,9 @@ export function buildSite(options = {}) {
     "utf8",
   );
   copyFileSync(docsJs, join(outDir, "docs", "docs.js"));
+  if (existsSync(staticDir)) {
+    for (const name of readdirSync(staticDir)) copyFileSync(join(staticDir, name), join(outDir, name));
+  }
 
   flat.forEach((page, i) => {
     const body = renderFragment(readFileSync(join(pagesDir, `${page.slug}.html`), "utf8"), page.slug, getData);

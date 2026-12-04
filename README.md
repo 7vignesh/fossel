@@ -2,7 +2,24 @@
 
 **Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Works with **Cursor**, **Claude Desktop**, and any **stdio MCP** client. **No accounts, no cloud.**
 
-Docs: [fossel.app/docs](https://fossel.app/docs/)
+Docs: [fossel.app/docs](https://fossel.app/docs/) · For agents: [fossel.app/llms.txt](https://fossel.app/llms.txt)
+
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=fossel&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImZvc3NlbCJdLCJlbnYiOnsiRk9TU0VMX1dPUktTUEFDRSI6IiR7d29ya3NwYWNlRm9sZGVyfSJ9fQ%3D%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Fossel-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522fossel%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522fossel%2522%255D%257D)
+
+[Ask Claude about Fossel](https://claude.ai/new?q=Read%20https%3A%2F%2Ffossel.app%2Fllms.txt%20and%20explain%20what%20Fossel%20is%2C%20how%20it%20stores%20memory%20locally%2C%20and%20how%20to%20set%20it%20up%20for%20my%20coding%20agent.) · [Ask ChatGPT about Fossel](https://chatgpt.com/?q=Read%20https%3A%2F%2Ffossel.app%2Fllms.txt%20and%20explain%20what%20Fossel%20is%2C%20how%20it%20stores%20memory%20locally%2C%20and%20how%20to%20set%20it%20up%20for%20my%20coding%20agent.)
+
+---
+
+## One-prompt setup
+
+Paste this into Claude Code, Codex CLI, Cursor, Pi or any coding agent, from the repo you want Fossel in:
+
+```text
+Set up Fossel (local-first MCP memory) for this repo. Read https://fossel.app/llms.txt, then run `npx -y fossel init` in the repo root, restart this session so the fossel MCP server loads, and call get_context to confirm it works.
+```
+
+The badges above install the same server entry (`npx -y fossel`) in one click. They go through https redirects because GitHub strips app links; the underlying deep links are `cursor://anysphere.cursor-deeplink/mcp/install` and `vscode:mcp/install` (see `scripts/install-links.mjs`).
 
 ---
 
@@ -82,7 +99,7 @@ Reproduce: `npm run bench:neural`
 | **Proactive maintenance** | `consolidate_memory` surfaces stale, redundant, and contradicted entries. |
 | **Evolving schema** | Startup migrations keep upgrades safe for existing databases. |
 
-For how retrieval actually works under the hood — three-tier FTS, local embeddings, and weighted rank fusion — see the [architecture notes](docs/ARCHITECTURE.md).
+For how retrieval actually works under the hood — three-tier FTS, local embeddings, and weighted rank fusion — see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 

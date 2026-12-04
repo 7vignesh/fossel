@@ -24,5 +24,6 @@ Closes #
 - [ ] The change is focused on one concern (no unrelated refactors/reformatting)
 - [ ] For schema changes: added a new migration in `src/db/migrate.ts` (never edited a shipped one)
 - [ ] For retrieval/search changes: ran `npm run bench` and included the before/after numbers below
+- [ ] For tool description, CLI output or docs page changes: ran `npm run docs:snapshot` and committed `site/data/`
 
 <!-- Paste bench numbers here if applicable -->
