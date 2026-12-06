@@ -2,7 +2,19 @@
 
 **Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Works with **Claude Code**, **Codex CLI**, **Pi**, **Cursor**, **Claude Desktop**, and any **stdio MCP** client. **No accounts, no cloud.**
 
+[![npm](https://img.shields.io/npm/v/fossel?color=cb3837&logo=npm)](https://www.npmjs.com/package/fossel) [![downloads](https://img.shields.io/npm/dm/fossel?color=blue)](https://www.npmjs.com/package/fossel) [![CI](https://img.shields.io/github/actions/workflow/status/7vignesh/fossel/ci.yml?branch=main&label=CI)](https://github.com/7vignesh/fossel/actions/workflows/ci.yml) [![license: MIT](https://img.shields.io/github/license/7vignesh/fossel)](LICENSE) [![MCP clients](https://img.shields.io/badge/MCP_clients-Claude_Code%2C_Codex%2C_Pi%2C_Cursor-informational)](https://fossel.app/docs/)
+
 Docs: [fossel.app/docs](https://fossel.app/docs/) · For agents: [fossel.app/llms.txt](https://fossel.app/llms.txt)
+
+**Measured, not claimed** (committed benchmarks in [`bench/`](bench/), reproducible offline):
+
+| What | Result | Command |
+|---|---|---|
+| Retrieval, 45 memories, 33 queries | hit@5 **93.9%**, hit@1 81.8%, MRR 0.864 (FTS5 default) | `npm run bench` |
+| Query latency, 1,000 memories | **0.76 ms** p50, 2.98 ms p95 (`searchFts()`) | `npm run bench:neural` |
+| Index build, 1,000 memories | **88 ms** (no model, no download) | `npm run bench:neural` |
+
+The weak spot is paraphrase and synonym queries; see [Benchmarks](#benchmarks). Latency is wall-clock on one machine (i5-1135G7, Node 22) and varies run to run: the committed run plus two re-runs on current main gave 0.59 to 1.91 ms p50 and 67 to 137 ms index build.
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=fossel&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImZvc3NlbCJdLCJlbnYiOnsiRk9TU0VMX1dPUktTUEFDRSI6IiR7d29ya3NwYWNlRm9sZGVyfSJ9fQ%3D%3D)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Fossel-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522fossel%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522fossel%2522%255D%257D)
@@ -807,7 +819,7 @@ cleaned up via trigger when a memory is deleted.
 ### Plugging in a stronger embedder (optional)
 
 The built-in hashed embedder catches lexical and n-gram overlap but not pure
-synonyms — the benchmark puts that ceiling at 33% on synonym queries. For higher
+synonyms — the benchmark's built-in vector leg scores 0% on synonym queries. For higher
 quality semantic recall, point `FOSSEL_EMBEDDER_CMD` at a command that reads text
 on **stdin** and prints vectors on **stdout**:
 
@@ -953,9 +965,9 @@ Search surface (pure ranked search contribution), limit 10:
 
 | Mode | hit@1 | hit@3 | hit@5 | hit@10 | recall@5 | MRR | nDCG@10 |
 |------|-------|-------|-------|--------|----------|-----|---------|
-| `fts` | 72.7% | 87.9% | **90.9%** | 90.9% | **85.6%** | 0.794 | 0.792 |
+| `fts` | **81.8%** | **93.9%** | **93.9%** | **93.9%** | **91.7%** | **0.864** | **0.869** |
 | `vector` | 51.5% | 69.7% | 72.7% | 84.9% | 70.2% | 0.632 | 0.668 |
-| `hybrid` | **78.8%** | 87.9% | 87.9% | 90.9% | 82.6% | **0.832** | **0.809** |
+| `hybrid` | 78.8% | 90.9% | **93.9%** | **93.9%** | **91.7%** | 0.844 | 0.845 |
 
 hit@5 by query category:
 
@@ -967,27 +979,26 @@ hit@5 by query category:
 | ticket | 100% | 100% | 100% |
 | superseded | 100% | 100% | 100% |
 | multi | 100% | 66.7% | 100% |
-| paraphrase | 90.0% | 50.0% | 80.0% |
-| synonym | 33.3% | 0% | 33.3% |
+| paraphrase | 90.0% | 50.0% | 90.0% |
+| synonym | 66.7% | 0% | 66.7% |
 
 What these numbers say, including the parts that aren't flattering:
 
 - **Keyword search carries most of the weight.** BM25 plus a three-tier match
-  strategy — AND, then OR, then stemmed-prefix — reaches 90.9% hit@5 on its own.
-  The stemmed-prefix tier alone was worth +9.1 points of hit@5: FTS5 has no
+  strategy — AND, then OR, then stemmed-prefix — reaches 93.9% hit@5 on its own.
+  When the stemmed-prefix tier was added it was worth +9.1 points of hit@5: FTS5 has no
   stemming, so queries were failing purely on inflection ("alerts" not matching
   "alert channel").
-- **Hybrid buys the top slot, and costs a little breadth.** It wins hit@1 by 6.1
-  points and has clearly the best MRR and nDCG@10, which is what matters when the
-  result is injected into a prompt and the first entry gets read most carefully.
-  It is 3 points *behind* FTS-only at hit@5 and recall@5, because the built-in
-  hashed embedder is still the weaker signal and fusing it in displaces some good
-  keyword hits. That trade is deliberate and measured, not accidental.
-- **Synonym queries are still the weak spot.** Connecting "why is this still one
-  deployable unit?" to a note about *microservices* needs real semantic
-  understanding, which feature-hashed embeddings do not have. 33% is the honest
-  ceiling of the zero-dependency approach; a stronger embedder via
-  `FOSSEL_EMBEDDER_CMD` is the way past it.
+- **The built-in hybrid does not beat FTS-only.** Both reach 93.9% hit@5 and
+  91.7% recall@5. FTS-only is ahead at the top: hit@1 81.8% vs 78.8%, MRR 0.864
+  vs 0.844. The built-in hashed embedder is the weaker signal, so fusing it in
+  gives no gain on this set. Its value is optional: it is the vector leg that a
+  stronger embedder plugs into (see below).
+- **Paraphrase and synonym queries are the weak spot.** The one paraphrase miss
+  ("why is this still one deployable unit?" for a note about *microservices*) and
+  the one synonym miss need real semantic understanding, which feature-hashed
+  embeddings do not have. Synonym is 66.7% on only 3 queries, so one query moves
+  it 33 points. A stronger embedder via `FOSSEL_EMBEDDER_CMD` is the way past it.
 
 Three ideas were implemented, measured, and **removed** because the numbers did
 not support them: a cosine score floor on the vector leg, adaptive fusion weights

@@ -283,6 +283,10 @@
     .npx-strip .copy:hover { color: var(--text); background: var(--surface-2); }
     .install-links { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
     .install-links .btn { font-size: var(--text-xs); padding: var(--space-1) var(--space-3); }
+    .trust-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-4); }
+    .trust-badges img { display: block; height: 20px; }
+    .stats-note { margin-top: var(--space-4); font-size: var(--text-xs); color: var(--text-muted); }
+    .stats-note a { color: var(--accent); text-decoration: none; }
 
     /* ─────────── hero terminal ─────────── */
     .term {
@@ -783,6 +787,15 @@
       <a href="/llms.txt" class="btn btn-ghost">llms.txt</a>
     </div>
 
+    <div class="trust-badges" aria-label="Project status">
+      <a href="https://www.npmjs.com/package/fossel" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/npm/v/fossel?color=cb3837&amp;logo=npm" alt="npm version" height="20" /></a>
+      <a href="https://www.npmjs.com/package/fossel" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/npm/dm/fossel?color=blue" alt="npm downloads per month" height="20" /></a>
+      <a href="https://github.com/7vignesh/fossel/actions/workflows/ci.yml" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/actions/workflow/status/7vignesh/fossel/ci.yml?branch=main&amp;label=CI" alt="CI status" height="20" /></a>
+      <a href="https://github.com/7vignesh/fossel/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/7vignesh/fossel" alt="MIT license" height="20" /></a>
+      <a href="/docs/" ><img src="https://img.shields.io/badge/MCP_clients-Claude_Code%2C_Codex%2C_Pi%2C_Cursor-informational" alt="Supported MCP clients: Claude Code, Codex CLI, Pi, Cursor" height="20" /></a>
+    </div>
+
+
     <div class="term">
       <div class="term-bar">
         <span class="term-dot"></span>
@@ -882,8 +895,12 @@
 
     <div class="stats fade-in">
       <div>
-        <div class="stat-num"><em>&lt;100ms</em></div>
-        <div class="stat-lbl">get_context · 1k memories</div>
+        <div class="stat-num"><em>0.76ms</em></div>
+        <div class="stat-lbl">p50 search · 1k memories</div>
+      </div>
+      <div>
+        <div class="stat-num"><em>93.9%</em></div>
+        <div class="stat-lbl">hit@5 · 33 queries</div>
       </div>
       <div>
         <div class="stat-num"><em>0</em></div>
@@ -898,6 +915,7 @@
         <div class="stat-lbl">core MCP tools · 17 in all</div>
       </div>
     </div>
+    <p class="stats-note">Measured on an i5-1135G7, Node 22: 0.76 ms p50 search over 1,000 memories, 93.9% hit@5 on 33 queries. Latency varies by run, and paraphrase and synonym queries are the weak spot. <a href="https://github.com/7vignesh/fossel/tree/main/bench">Method and results</a></p>
   </div>
 </section>
 
