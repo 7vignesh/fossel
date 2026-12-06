@@ -750,6 +750,17 @@ npm run ci           # typecheck + tests + build + smoke
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.
 
+## Security
+
+Fossel stores everything in one local SQLite file (`0600` inside a `0700`
+`~/.fossel` on POSIX) and makes no network calls at runtime. Recalled memories
+are wrapped in `<memory_context trust="untrusted_data">` so the host model
+treats them as notes, not instructions, and `remember` rejects obvious
+injection and secret payloads. `FOSSEL_EMBEDDER_CMD` is the only setting that
+runs a command, and only from your own environment. See
+[SECURITY.md](SECURITY.md) for the full model, how to report a vulnerability,
+and how to verify npm provenance (`npm audit signatures`).
+
 ## Hybrid semantic search (optional)
 
 By default Fossel retrieves memories with FTS5 keyword search. Keyword search

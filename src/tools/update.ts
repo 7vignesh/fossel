@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { normalizeText } from "../lib/dedupe.js";
+import { unsafeNoteMessage } from "../lib/injection.js";
 import { recordEntities } from "../lib/entities.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
@@ -81,6 +82,14 @@ export function registerUpdateMemoryTool(server: McpServer): void {
                 text: "Provide at least one field to update: content or memory_type.",
               },
             ],
+          };
+        }
+
+        const rejection = content ? unsafeNoteMessage(content) : null;
+        if (rejection) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: `Rejected update: ${rejection}` }],
           };
         }
 

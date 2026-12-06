@@ -3,9 +3,11 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES } from "../db/client.js";
 import { normalizeText } from "../lib/dedupe.js";
+import { unsafeNoteMessage } from "../lib/injection.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { recordEntities } from "../lib/entities.js";
 import { resolveRepoArg } from "../lib/repo.js";
+import { scrubSecrets } from "../lib/secrets.js";
 import { detectSourceAgent } from "../lib/source-agent.js";
 import { groundTemporalReferences } from "../lib/temporal.js";
 import { indexMemoryEmbedding } from "../lib/vector-index.js";
@@ -34,10 +36,17 @@ export function registerStoreContextTool(server: McpServer): void {
     },
     async ({ repo, type, note: rawNote, tags }) => {
       try {
+        const rejection = unsafeNoteMessage(rawNote);
+        if (rejection) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: `Rejected memory: ${rejection}` }],
+          };
+        }
         const db = getDb();
         const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
         // Ground relative dates so the memory stays meaningful over time.
-        const note = groundTemporalReferences(rawNote);
+        const note = groundTemporalReferences(scrubSecrets(rawNote).text);
         const now = Math.floor(Date.now() / 1000);
         const id = nanoid();
         const normalizedTags = Array.from(
