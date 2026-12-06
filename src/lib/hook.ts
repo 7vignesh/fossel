@@ -12,6 +12,7 @@ import {
 } from "./hook-state.js";
 import { resolveRepo } from "./repo.js";
 import { fetchSourceAgents } from "./source-agent.js";
+import { MEMORY_CONTEXT_CLOSE } from "./untrusted.js";
 import { takeUpdateNotice, type UpdateNoticeOptions } from "./update-notice.js";
 import { getWorkspaceRoot } from "./workspace.js";
 
@@ -76,7 +77,11 @@ function capHookText(text: string): string {
   if (text.length <= HOOK_TEXT_LIMIT) {
     return text;
   }
-  return `${text.slice(0, HOOK_TEXT_LIMIT - 40)}\n\n[Fossel context truncated]`;
+  // Keep the untrusted-data block closed when the cut lands inside it.
+  const tail = text.includes(MEMORY_CONTEXT_CLOSE)
+    ? `\n\n[Fossel context truncated]\n${MEMORY_CONTEXT_CLOSE}`
+    : "\n\n[Fossel context truncated]";
+  return `${text.slice(0, HOOK_TEXT_LIMIT - tail.length)}${tail}`;
 }
 
 const ACKNOWLEDGEMENTS = new Set([
