@@ -43,6 +43,11 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - `fossel explain "<query>"`: show the FTS tier, BM25/RRF scores and latency for a query.
 - `fossel hook <event>`: entry point for client hooks; always exits 0.
 - `fossel inspect`: interactive terminal inspector.
+- `fossel update`: update the way Fossel was installed (`npm install -g fossel@latest`, or `npx -y fossel@latest --version` for npx installs), then restart the agent.
+
+## Updates
+
+`npx -y fossel` in MCP configs picks up new releases when the client restarts. After an upgrade, the first `get_context` result (or SessionStart hook, or terminal command) ends with one line: `Fossel was updated to <new> (from <old>)`, a short highlight, and, when the release changed rule or hook templates, a hint to run `npx -y fossel init --global`. Tell the user about it. It is shown once per upgrade, from data inside the package; Fossel never checks for updates over the network. `FOSSEL_NO_UPDATE_NOTICE=1` turns it off.
 
 ## Environment
 
@@ -53,6 +58,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - `FOSSEL_EMBEDDINGS`: `1` turns on local hybrid (keyword + vector) search.
 - `FOSSEL_EMBEDDER_CMD`: external embedder command (stdin text, stdout JSON vector).
 - `FOSSEL_HOOK_STATE_DIR`: per-session hook state (default `~/.fossel/hook-state`).
+- `FOSSEL_NO_UPDATE_NOTICE`: `1` hides the once-per-upgrade notice.
 
 ## Architecture
 

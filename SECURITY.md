@@ -19,7 +19,7 @@ released, the advisory is published with credit unless you ask otherwise.
 ## Scope
 
 Fossel is a local stdio MCP server. It opens no network ports, makes no network
-calls at runtime, and stores everything in one SQLite file
+calls at runtime (`fossel update` runs npm only when you invoke it), and stores everything in one SQLite file
 (`~/.fossel/memory.db` by default). Areas where a report is most useful:
 
 - A note or import file that makes Fossel run a command, read or write a file

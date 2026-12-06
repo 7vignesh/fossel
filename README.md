@@ -562,6 +562,22 @@ Cursor's `beforeSubmitPrompt` cannot inject context, so Fossel captures the prom
 
 Per-session state lives in `~/.fossel/hook-state`; set `FOSSEL_HOOK_STATE_DIR` to relocate it.
 
+### `fossel update`
+
+Updates Fossel the way it was installed. A global npm install runs `npm install -g fossel@latest`; an npx install (the `npx -y fossel` that `fossel init` writes into MCP configs) runs `npx -y fossel@latest --version` to refresh npx's cache. Any other install (a project dependency, a source checkout) is left alone and the commands are printed instead. Restart your agent afterwards so it starts the new version.
+
+This is the only command that reaches the network, and only because you ran it: npm downloads the package. Fossel never checks for updates on its own.
+
+### Update notice
+
+After an upgrade, Fossel says so once. The first `get_context` call (or the first `SessionStart` hook, or the first `fossel` command you run in a terminal) ends with one line:
+
+```text
+Fossel was updated to 2.3.0 (from 2.2.0). New: … Run `npx -y fossel init --global` to refresh agent rules, hooks and MCP configs. Notes: https://github.com/7vignesh/fossel/blob/main/CHANGELOG.md
+```
+
+The highlight comes from a short list shipped inside the package, so nothing is fetched. The `init --global` hint appears only when the release changed what `init` writes. The new version is recorded in `~/.fossel/version.json` (next to `FOSSEL_DB_PATH` when that is set) before the line is shown, so other terminal panes and clients do not repeat it. A fresh install shows nothing. Set `FOSSEL_NO_UPDATE_NOTICE=1` to turn it off.
+
 ### `fossel inspect`
 
 A small interactive inspector for the terminal. It uses only Node's `readline` and plain ANSI colour, and starts on the current repo (or on all repos when this repo has no memories yet).

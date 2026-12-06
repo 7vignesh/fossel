@@ -4,6 +4,20 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Update notice, once per upgrade and fully offline.** After Fossel is
+  upgraded, the first `get_context` result, `SessionStart` hook or terminal
+  command ends with `Fossel was updated to X (from Y)`, a highlight from a
+  list shipped in the package (`src/lib/release-notes.ts`), and a hint to run
+  `npx -y fossel init --global` when the release changed the rule or hook
+  templates. The version is recorded in `~/.fossel/version.json` before the
+  line is shown, so other panes and clients stay quiet. Fresh installs see
+  nothing. `FOSSEL_NO_UPDATE_NOTICE=1` turns it off. No update check is made.
+- **`fossel update`.** Runs `npm install -g fossel@latest` for a global
+  install or `npx -y fossel@latest --version` for an npx install; other
+  installs get printed instructions and are not changed.
+
 ## [2.3.0] - 2026-12-05 - Hands-free across harnesses
 
 Breaking for agents that rely on maintenance tools: the server now registers
