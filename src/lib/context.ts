@@ -11,6 +11,7 @@ import { extractEntities, findEntityMatches } from "./entities.js";
 import { findEdgeNeighbors } from "./edges.js";
 import { findStaleFileRefs, type StaleFileRef } from "./file-refs.js";
 import { formatAge } from "./source-agent.js";
+import { wrapUntrusted } from "./untrusted.js";
 import { searchFts, type FtsRow } from "./fts.js";
 import {
   DEFAULT_DRIFT_WEIGHT,
@@ -444,11 +445,13 @@ export function formatContext(
     return `No memories found for ${repo}${query ? ` matching "${query}"` : ""}.`;
   }
 
-  if (format === "markdown") {
-    return formatMarkdown(rows, repo, query, staleRefs, unverifiedRefs, provenance);
-  }
+  const body =
+    format === "markdown"
+      ? formatMarkdown(rows, repo, query, staleRefs, unverifiedRefs, provenance)
+      : formatText(rows, repo, query, staleRefs, unverifiedRefs, provenance);
 
-  return formatText(rows, repo, query, staleRefs, unverifiedRefs, provenance);
+  // Notes are attacker-influenced input to the reading model: frame them.
+  return wrapUntrusted(body);
 }
 
 /**

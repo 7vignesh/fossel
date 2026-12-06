@@ -5,6 +5,7 @@ import { fetchRepoContext, makeTagFilter } from "../lib/context.js";
 import { embeddingsEnabled } from "../lib/embeddings.js";
 import { searchFts } from "../lib/fts.js";
 import { resolveRepoArg } from "../lib/repo.js";
+import { wrapUntrusted } from "../lib/untrusted.js";
 import { vectorSearch } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
@@ -126,7 +127,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: `${header}\n\n${formatted}`,
+              text: `${header}\n\n${wrapUntrusted(formatted)}`,
             },
           ],
         };
