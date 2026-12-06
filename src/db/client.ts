@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { runMigrations } from "./migrate.js";
 
 export const MEMORY_TYPES = [
@@ -36,12 +36,41 @@ export const BUSY_TIMEOUT_MS = 10_000;
 
 let dbInstance: Database.Database | null = null;
 
+/**
+ * Restrict the database directory to its owner (0700) and the database plus its
+ * WAL/SHM sidecars to 0600. Memory text is private to the user and may hold
+ * code details. POSIX only: Windows ACLs ignore mode bits. Best effort, since a
+ * read-only mount or foreign owner must not stop the server from starting.
+ */
+export function restrictDbPermissions(dbPath: string, includeDir: boolean): void {
+  if (process.platform === "win32" || dbPath === ":memory:") {
+    return;
+  }
+  try {
+    if (includeDir) {
+      chmodSync(dirname(dbPath), 0o700);
+    }
+    for (const suffix of ["", "-wal", "-shm"]) {
+      if (existsSync(dbPath + suffix)) {
+        chmodSync(dbPath + suffix, 0o600);
+      }
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
 export function initDb(dbPath: string): Database.Database {
   if (dbInstance) {
     return dbInstance;
   }
 
-  mkdirSync(dirname(dbPath), { recursive: true });
+  const dir = dirname(dbPath);
+  // Tighten a directory this call creates, and Fossel's own ~/.fossel (which
+  // older versions created 0755). Any other existing parent (a project folder
+  // via FOSSEL_DB_PATH) is the user's to manage.
+  const ownDir = !existsSync(dir) || basename(dir) === ".fossel";
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new Database(dbPath);
 
   db.pragma("journal_mode = WAL");
@@ -50,6 +79,7 @@ export function initDb(dbPath: string): Database.Database {
   db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
   db.pragma("foreign_keys = ON");
   runMigrations(db);
+  restrictDbPermissions(dbPath, ownDir);
 
   dbInstance = db;
   return db;

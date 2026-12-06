@@ -4,6 +4,23 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **Recalled memories are framed as untrusted data.** `get_context`,
+  `search_memory`, `get_repo_context`, the startup resource and hook output
+  wrap notes in `<memory_context trust="untrusted_data">` under a header telling
+  the model to treat them as passive notes, never instructions. A note cannot
+  close the block early.
+- **Write guard for injection and exfiltration payloads.** `remember`,
+  `store_context` and `update_memory` reject instruction-override phrases,
+  chat-template control tokens and commands that send `.env` or `~/.ssh` files
+  to a remote host, without echoing the note. `store_context` now also redacts
+  context-only credentials, as `remember` already did.
+- **Private storage on POSIX.** `~/.fossel` is `0700`; `memory.db` and its
+  `-wal`/`-shm` files are `0600`.
+- `FOSSEL_EMBEDDER_CMD` is read from one function, from the process
+  environment only, and a test fails if anything else reads or sets it.
+
 ## [2.3.1] - 2026-12-05 - Update notice and `fossel update`
 
 ### Added

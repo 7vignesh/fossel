@@ -10,6 +10,7 @@ import {
 import { recordEntities } from "./entities.js";
 import { recordRelatedEdges } from "./edges.js";
 import { recordFileRefs } from "./file-refs.js";
+import { findInjectionPattern, injectionMessage } from "./injection.js";
 import { inferMemoryFromNote } from "./inference.js";
 import {
   findMemoryByAnyId,
@@ -50,7 +51,7 @@ export interface RememberSaved {
 
 export interface RememberRejected {
   status: "rejected";
-  reason: "secret" | "supersede_not_found";
+  reason: "secret" | "injection" | "supersede_not_found";
   /** Safe to show: never contains the rejected note or matched secret. */
   message: string;
 }
@@ -150,6 +151,15 @@ export function rememberNote(
       status: "rejected",
       reason: "secret",
       message: `note appears to contain ${secret.label}; not saved.`,
+    };
+  }
+
+  const injection = findInjectionPattern(input.note);
+  if (injection) {
+    return {
+      status: "rejected",
+      reason: "injection",
+      message: injectionMessage(injection),
     };
   }
 

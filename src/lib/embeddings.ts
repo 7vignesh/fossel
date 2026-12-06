@@ -85,14 +85,24 @@ export function embeddingsEnabled(): boolean {
  * Fossel itself dependency-free.
  */
 export function externalEmbedderConfigured(): boolean {
-  return Boolean(process.env.FOSSEL_EMBEDDER_CMD?.trim());
+  return Boolean(embedderCommand());
+}
+
+/**
+ * The one place FOSSEL_EMBEDDER_CMD is read. It runs through a shell, so it is
+ * an execution boundary: it comes only from the user's own process environment
+ * (their MCP client config or shell), never from a tool argument, an imported
+ * file or anything in the workspace. tests/embedder-boundary.test.ts pins this.
+ */
+export function embedderCommand(): string | undefined {
+  return process.env.FOSSEL_EMBEDDER_CMD?.trim() || undefined;
 }
 
 /** The active embedding dimension and version, accounting for an external
  * embedder. Used by the index layer so stored vectors are tagged and filtered
  * consistently with whichever embedder produced them. */
 export function activeEmbeddingMeta(): { dim: number; version: number } {
-  const cmd = process.env.FOSSEL_EMBEDDER_CMD?.trim();
+  const cmd = embedderCommand();
   if (cmd) {
     return {
       dim: externalEmbeddingDim(cmd),
@@ -155,7 +165,7 @@ function normalizeParsedVector(parsed: unknown): Float32Array | null {
 
 /** Run the configured embedder once, with `input` on stdin. */
 function runEmbedderProcess(input: string): string | null {
-  const cmd = process.env.FOSSEL_EMBEDDER_CMD?.trim();
+  const cmd = embedderCommand();
   if (!cmd) {
     return null;
   }
