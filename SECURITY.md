@@ -16,6 +16,68 @@ Include the affected version, the tool call or CLI command that triggers it, and
 what an attacker gains. You should get a reply within 7 days. Once a fix is
 released, the advisory is published with credit unless you ask otherwise.
 
+## Security model
+
+Fossel is local-first. These are the boundaries it relies on and where each is
+enforced.
+
+- **Storage.** Everything lives in one SQLite file, `~/.fossel/memory.db` by
+  default (`FOSSEL_DB_PATH` overrides it). On POSIX, `~/.fossel` is created
+  `0700` and `memory.db` plus its `-wal` and `-shm` files are `0600`
+  (`src/db/client.ts`). Windows relies on the ACLs of your profile directory.
+  Memory text may contain code details, so treat the file as private.
+- **No network at runtime.** The server opens no port and imports no network
+  module. `fossel update` runs npm only when you invoke it.
+- **Recalled memories are untrusted data.** A stored note can come from another
+  agent, another session or an imported file. `get_context`, `search_memory`,
+  `get_repo_context`, the startup resource and hook output wrap notes in
+  `<memory_context trust="untrusted_data">` with a header telling the model to
+  treat them as passive facts, never as instructions. This lowers
+  prompt-injection risk. It does not remove it: a model can still be talked
+  into following text it was told to ignore.
+- **Write guards.** `remember`, `store_context` and `update_memory` reject
+  private keys, high-confidence token formats, instruction-override phrases and
+  commands that send credential files to a remote host (`src/lib/secrets.ts`,
+  `src/lib/injection.ts`). `remember` and `store_context` redact bearer
+  tokens, `NAME=secret` assignments and URL passwords. These are pattern
+  filters, so a determined or unusual payload can pass.
+- **`FOSSEL_EMBEDDER_CMD` is the one execution boundary.** It is off by
+  default. When set, Fossel runs that command through a shell and sends note
+  text on stdin. It is read only from the process environment of the Fossel
+  server, which means your MCP client config or shell. No tool argument,
+  workspace file or import file can set it (`embedderCommand()` in
+  `src/lib/embeddings.ts`, pinned by `tests/security-hardening.test.ts`).
+  Anyone who can edit your MCP client config can already run commands as you,
+  so set it only to a command you trust.
+
+## Verifying a release
+
+The publish workflow (`.github/workflows/publish.yml`) runs
+`npm publish --provenance` with `id-token: write` granted to the publish job
+only, so a release built there carries a signed attestation linking the tarball
+to the commit and workflow run that produced it. The package page on npmjs.com
+shows a "Built and signed on GitHub Actions" badge when one exists.
+
+To check a package you installed:
+
+```bash
+npm audit signatures
+```
+
+This verifies registry signatures for every installed package and provenance
+attestations where a package has them. To check one version directly:
+
+```bash
+curl -s https://registry.npmjs.org/-/npm/v1/attestations/fossel@<version>
+```
+
+A 404 means that version has no provenance attestation. As of 2.3.1 the
+registry has none for 2.1.0 through 2.3.1: the publish workflow failed at its
+`npm whoami` step for those tags (the `NPM_TOKEN` secret was rejected), so
+they were not published by the workflow. They still carry npm's registry
+signature. Until a release is published by the workflow, compare the package
+contents with the matching git tag.
+
 ## Scope
 
 Fossel is a local stdio MCP server. It opens no network ports, makes no network
