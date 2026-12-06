@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { writeInvocationHint } from "./lib/agent-rules.js";
-import { installMcpConfigs } from "./lib/mcp-config.js";
+import { inspectUserMcpConfigs, installMcpConfigs } from "./lib/mcp-config.js";
 import { runUpdate } from "./lib/self-update.js";
 import { takeUpdateNotice } from "./lib/update-notice.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
@@ -334,37 +334,20 @@ function gatherDoctorReport(): DoctorReport {
     lines.push("No exact-duplicate memory clusters.");
   }
 
-  // MCP config: presence check (read-only).
-  const mcpConfigCandidates = [
-    join(homedir(), ".cursor", "mcp.json"),
-    join(
-      homedir(),
-      "AppData",
-      "Roaming",
-      "Claude",
-      "claude_desktop_config.json",
-    ),
-    join(
-      homedir(),
-      "Library",
-      "Application Support",
-      "Claude",
-      "claude_desktop_config.json",
-    ),
-  ];
-  const found = mcpConfigCandidates.filter((path) => {
-    try {
-      return statSync(path).isFile();
-    } catch {
-      return false;
-    }
-  });
-  if (found.length === 0) {
+  // MCP config: presence check (read-only) across the same user-level files
+  // `init --global` writes, plus Claude Desktop.
+  const mcpConfigs = inspectUserMcpConfigs();
+  if (mcpConfigs.length === 0) {
     lines.push(
-      "⚠ Could not find Cursor or Claude Desktop MCP config. Run `npx fossel init` and paste the snippet.",
+      "⚠ Could not find a user-level MCP config for Claude Code, Codex CLI, Pi, Cursor or Claude Desktop. Run `npx -y fossel init --global`.",
     );
   } else {
-    lines.push(`Detected MCP config(s): ${found.join(", ")}`);
+    lines.push("Detected MCP config(s):");
+    for (const config of mcpConfigs) {
+      lines.push(
+        `  ${config.label}: ${config.path} (${config.registered ? "fossel registered" : "no fossel entry"})`,
+      );
+    }
   }
 
   const totalRow = db

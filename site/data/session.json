@@ -439,21 +439,21 @@
       "title": "A health check.",
       "command": "fossel doctor",
       "exitCode": 0,
-      "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\nNo sibling repo keys.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s): /home/dev/.cursor/mcp.json\nTotal memories across all repos: 1\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nStatus: OK"
+      "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\nNo sibling repo keys.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s):\n  Cursor: /home/dev/.cursor/mcp.json (no fossel entry)\nTotal memories across all repos: 1\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nStatus: OK"
     },
     {
       "id": "cli-doctor-problem",
       "title": "doctor exits 1 when it finds a problem.",
       "command": "fossel doctor",
       "exitCode": 1,
-      "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\n⚠ Sibling repo keys detected: storefront (1). Run `npx fossel init` to merge.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s): /home/dev/.cursor/mcp.json\nTotal memories across all repos: 2\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nStatus: needs attention (see ⚠ lines above)"
+      "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\n⚠ Sibling repo keys detected: storefront (1). Run `npx fossel init` to merge.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s):\n  Cursor: /home/dev/.cursor/mcp.json (no fossel entry)\nTotal memories across all repos: 2\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nStatus: needs attention (see ⚠ lines above)"
     },
     {
       "id": "cli-doctor-fix",
       "title": "doctor --fix applies the safe repairs.",
       "command": "fossel doctor --fix",
       "exitCode": 0,
-      "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\n⚠ Sibling repo keys detected: storefront (1). Run `npx fossel init` to merge.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s): /home/dev/.cursor/mcp.json\nTotal memories across all repos: 2\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nApplied fixes:\n  merged repo memory rows:  1\n  rewrote stale mentions:   0\n  removed exact duplicates: 0\n\nRe-run `fossel doctor` to verify."
+      "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\n⚠ Sibling repo keys detected: storefront (1). Run `npx fossel init` to merge.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s):\n  Cursor: /home/dev/.cursor/mcp.json (no fossel entry)\nTotal memories across all repos: 2\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nApplied fixes:\n  merged repo memory rows:  1\n  rewrote stale mentions:   0\n  removed exact duplicates: 0\n\nRe-run `fossel doctor` to verify."
     },
     {
       "id": "cli-unknown",

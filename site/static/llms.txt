@@ -37,7 +37,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 
 - `fossel` (no arguments): start the stdio MCP server.
 - `fossel init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro]`: onboarding, repo-key alias merge, exact-duplicate cleanup, `AGENTS.md` block, and MCP registration with detected harnesses (`--no-mcp` skips it). `--global` targets user-level configs instead of project ones. `--hooks` installs hook configs, filtered by the client flags.
-- `fossel doctor [--fix]`: health check for repo-key sprawl, duplicates and stale alias mentions; `--fix` repairs.
+- `fossel doctor [--fix]`: health check for repo-key sprawl, duplicates and stale alias mentions; `--fix` repairs. Also lists which user-level MCP configs (Claude Code, Codex CLI, Pi, Cursor, Claude Desktop) exist and whether each has a `fossel` entry.
 - `fossel stats`: read-only summary of live, superseded and pinned memories.
 - `fossel compact [--dry-run] [--purge-superseded]`: dedupe and SQLite/FTS5 compaction.
 - `fossel explain "<query>"`: show the FTS tier, BM25/RRF scores and latency for a query.
@@ -53,10 +53,10 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 
 - `FOSSEL_DB_PATH`: database file (default `~/.fossel/memory.db`).
 - `FOSSEL_WORKSPACE`: project root for repo detection when the client starts the server elsewhere.
-- `FOSSEL_TOOLS`: `all` exposes every tool; default is the five core tools.
+- `FOSSEL_TOOLS`: `all` exposes all 17 tools; default is the five core tools.
 - `FOSSEL_AGENT`: name recorded as a memory's `source_agent`. By default it comes from the MCP client name (`claude-code`, `codex`, `cursor`, `pi`).
-- `FOSSEL_EMBEDDINGS`: `1` turns on local hybrid (keyword + vector) search.
-- `FOSSEL_EMBEDDER_CMD`: external embedder command (stdin text, stdout JSON vector).
+- `FOSSEL_EMBEDDINGS`: `1` adds the built-in local vector search (no model, no network) to keyword search.
+- `FOSSEL_EMBEDDER_CMD`: optional external embedder command (stdin text, stdout JSON vector); only used when `FOSSEL_EMBEDDINGS` is on.
 - `FOSSEL_HOOK_STATE_DIR`: per-session hook state (default `~/.fossel/hook-state`).
 - `FOSSEL_NO_UPDATE_NOTICE`: `1` hides the once-per-upgrade notice.
 

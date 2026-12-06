@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  inspectUserMcpConfigs,
+  MCP_CLIENTS,
+  renderCodexTable,
+} from "../src/lib/mcp-config.js";
+import { ALL_TOOL_NAMES, CORE_TOOL_NAMES } from "../src/lib/tool-surface.js";
+
+const ROOT = join(import.meta.dirname, "..");
+const read = (...parts: string[]): string =>
+  readFileSync(join(ROOT, ...parts), "utf8").replace(/\r\n/g, "\n");
+
+const pkg = JSON.parse(read("package.json")) as { engines?: { node?: string } };
+const landing = read("index.html");
+const readme = read("README.md");
+const docsHome = read("site", "pages", "index.html");
+const docsCli = read("site", "pages", "cli.html");
+const docsTools = read("site", "pages", "mcp-tools.html");
+const llms = read("site", "static", "llms.txt");
+
+const CLIENT_NAMES = ["Claude Code", "Codex CLI", "Pi", "Cursor"] as const;
+
+// --- Node version -----------------------------------------------------------
+
+test("package.json declares the Node minimum the docs state", () => {
+  assert.equal(pkg.engines?.node, ">=20");
+});
+
+test("no page states a Node minimum other than 20", () => {
+  const files: Array<[string, string]> = [
+    ["index.html", landing],
+    ["README.md", readme],
+    ["docs/index", docsHome],
+    ["llms.txt", llms],
+    ["CONTRIBUTING.md", read("CONTRIBUTING.md")],
+  ];
+  for (const [name, text] of files) {
+    for (const m of text.matchAll(/Node(?:\.js)?\s+(\d+)(\+|\s+or\s+newer)/g)) {
+      assert.equal(m[1], "20", `${name} says "${m[0]}"`);
+    }
+  }
+  assert.match(landing, /Node\.js 20\+/);
+  assert.match(docsHome, /Node\.js 20 or newer/);
+  assert.match(readme, /Node\.js 20 or newer/);
+});
+
+// --- tool counts ------------------------------------------------------------
+
+test("tool counts in the source are what the copy says (5 core, 17 total)", () => {
+  assert.equal(CORE_TOOL_NAMES.length, 5);
+  assert.equal(ALL_TOOL_NAMES.length, 17);
+});
+
+test("landing page renders one pill per tool and labels exactly the core ones", () => {
+  const pills = [
+    ...landing.matchAll(
+      /data-tool="([a-z_]+)"[^>]*>.*?<span class="tool-status[^"]*">([a-z]+)<\/span>/g,
+    ),
+  ].map((m) => ({ name: m[1], status: m[2] }));
+  assert.deepEqual(pills.map((p) => p.name).sort(), [...ALL_TOOL_NAMES].sort());
+  assert.deepEqual(
+    pills.filter((p) => p.status === "core").map((p) => p.name).sort(),
+    [...CORE_TOOL_NAMES].sort(),
+  );
+  assert.ok(pills.every((p) => p.status === "core" || p.status === "all"));
+});
+
+test("every page explains 5 core by default and 17 with FOSSEL_TOOLS=all", () => {
+  assert.match(landing, /<em>5<\/em><\/div>\s*<div class="stat-lbl">core MCP tools · 17 in all/);
+  assert.doesNotMatch(landing, /<em>12<\/em>/);
+  assert.match(landing, /five core tools by default/);
+  assert.match(landing, /FOSSEL_TOOLS=all/);
+  assert.match(readme, /five core tools[^\n]*FOSSEL_TOOLS=all[^\n]*all 17/);
+  assert.match(docsTools, /five core tools by default[^\n]*all 17 with <code>FOSSEL_TOOLS=all/);
+  assert.match(docsCli, /FOSSEL_TOOLS[^\n]*all 17 tools/);
+  assert.match(llms, /five tools; set `FOSSEL_TOOLS=all` for all 17/);
+  for (const name of CORE_TOOL_NAMES) {
+    assert.ok(readme.includes(`\`${name}\``), `README is missing ${name}`);
+  }
+});
+
+// --- embeddings copy --------------------------------------------------------
+
+test("copy separates built-in FOSSEL_EMBEDDINGS from optional FOSSEL_EMBEDDER_CMD", () => {
+  assert.doesNotMatch(landing, /Opt in with <code>FOSSEL_EMBEDDINGS=1<\/code>\.<\/p>/);
+  assert.match(landing, /FOSSEL_EMBEDDINGS=1<\/code> fuses in built-in local vectors: no model, no network/);
+  assert.match(landing, /point <code>FOSSEL_EMBEDDER_CMD<\/code> at your own embedding command/);
+  assert.match(docsHome, /FOSSEL_EMBEDDINGS<\/code><\/td><td>[^\n]*built-in local vector search[^\n]*No model, no network/);
+  assert.match(docsHome, /FOSSEL_EMBEDDER_CMD<\/code><\/td><td>[^\n]*Optional[^\n]*only used when <code>FOSSEL_EMBEDDINGS<\/code> is on/);
+  assert.match(docsCli, /only used when <code>FOSSEL_EMBEDDINGS<\/code> is on/);
+  assert.match(llms, /FOSSEL_EMBEDDINGS`: `1` adds the built-in local vector search/);
+  assert.match(llms, /FOSSEL_EMBEDDER_CMD`: optional external embedder/);
+  assert.match(readme, /`FOSSEL_EMBEDDINGS=1` adds the built-in\s+local vector search/);
+});
+
+// --- doctor client scope ----------------------------------------------------
+
+test("doctor reports every user-level config init --global writes, plus Claude Desktop", () => {
+  const home = mkdtempSync(join(tmpdir(), "fossel-doctor-home-"));
+  try {
+    const write = (rel: string[], text: string) => {
+      const path = join(home, ...rel);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, text, "utf8");
+    };
+    write([".claude.json"], JSON.stringify({ mcpServers: { fossel: { command: "npx" } } }));
+    write([".codex", "config.toml"], `${renderCodexTable()}\n`);
+    write([".pi", "agent", "mcp.json"], JSON.stringify({ mcpServers: { other: {} } }));
+    write([".cursor", "mcp.json"], "{ not json");
+    write(["AppData", "Roaming", "Claude", "claude_desktop_config.json"], JSON.stringify({ mcpServers: { fossel: {} } }));
+
+    const found = inspectUserMcpConfigs(home, {});
+    assert.deepEqual(
+      found.map((c) => [c.label, c.registered]),
+      [
+        ["Claude Code", true],
+        ["Codex CLI", true],
+        ["Pi", false],
+        ["Cursor", false],
+        ["Claude Desktop", true],
+      ],
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("doctor honours CODEX_HOME like init --global", () => {
+  const home = mkdtempSync(join(tmpdir(), "fossel-doctor-home-"));
+  const codex = join(home, "elsewhere");
+  try {
+    mkdirSync(codex, { recursive: true });
+    writeFileSync(join(codex, "config.toml"), renderCodexTable(), "utf8");
+    const found = inspectUserMcpConfigs(home, { CODEX_HOME: codex });
+    assert.deepEqual(found.map((c) => [c.label, c.path, c.registered]), [
+      ["Codex CLI", join(codex, "config.toml"), true],
+    ]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("`fossel doctor` prints each detected client and its registration state", () => {
+  const home = mkdtempSync(join(tmpdir(), "fossel-doctor-cli-"));
+  try {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    writeFileSync(join(home, ".cursor", "mcp.json"), "{}\n", "utf8");
+    mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+    writeFileSync(
+      join(home, ".pi", "agent", "mcp.json"),
+      JSON.stringify({ mcpServers: { fossel: {} } }),
+      "utf8",
+    );
+    const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
+    const env = { ...process.env, HOME: home, USERPROFILE: home, FOSSEL_DB_PATH: join(home, "m.db") };
+    delete env.CODEX_HOME;
+    const r = spawnSync(process.execPath, [tsxCli, join(ROOT, "src", "cli.ts"), "doctor"], {
+      cwd: home,
+      env,
+      encoding: "utf8",
+    });
+    assert.match(r.stdout, /Detected MCP config\(s\):/);
+    assert.match(r.stdout, /Cursor: .*mcp\.json \(no fossel entry\)/);
+    assert.match(r.stdout, /Pi: .*mcp\.json \(fossel registered\)/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("every page names the same clients for init --global and doctor", () => {
+  assert.deepEqual([...MCP_CLIENTS].sort(), ["claude", "codex", "cursor", "pi"]);
+  for (const [name, text] of [
+    ["docs/cli", docsCli],
+    ["docs/index", docsHome],
+    ["README", readme],
+    ["index.html", landing],
+  ] as const) {
+    for (const client of CLIENT_NAMES) {
+      assert.ok(text.includes(client), `${name} does not name ${client}`);
+    }
+  }
+  // doctor copy states its scope instead of the old Cursor/Claude Desktop-only claim.
+  assert.doesNotMatch(docsCli, /Cursor and Claude Desktop config files only/);
+  assert.doesNotMatch(docsHome, /Cursor and Claude Desktop config files only/);
+  assert.match(docsCli, /Gemini CLI, OpenCode and Windsurf are not checked/);
+  assert.match(readme, /Project-level configs and other clients are not checked/);
+});

@@ -1,6 +1,6 @@
 # Fossel
 
-**Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Works with **Cursor**, **Claude Desktop**, and any **stdio MCP** client. **No accounts, no cloud.**
+**Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Works with **Claude Code**, **Codex CLI**, **Pi**, **Cursor**, **Claude Desktop**, and any **stdio MCP** client. **No accounts, no cloud.**
 
 Docs: [fossel.app/docs](https://fossel.app/docs/) · For agents: [fossel.app/llms.txt](https://fossel.app/llms.txt)
 
@@ -24,6 +24,8 @@ The badges above install the same server entry (`npx -y fossel`) in one click. T
 ---
 
 ## Quick start (~2 minutes)
+
+Requires **Node.js 20 or newer** (`engines.node` in `package.json`).
 
 1. **Onboard** (prints copy-paste MCP config + creates a sample memory):
 
@@ -148,7 +150,7 @@ Measured on an Intel Core i5-1135G7 (8 logical cores, 15.8 GB RAM), Windows 10.0
 - **The hybrid path is not cheap.** `fetchRepoContext()` with hashed vectors took 10.863 ms p50. It does more than ranking (pinned and recent lookups, entity matching, an access-count write), and its vector leg scans every stored vector on each query.
 - **Database size.** 1136.0 KB, 2552.0 KB and 1812.0 KB, all small. These are not like-for-like: the Fossel files carry the full Fossel schema, and the sqlite-vec file holds only a documents table and the vector table.
 
-For a coding agent that mostly looks up symbols, error codes and file names, the default FTS5 path needs no model, no network and no startup cost, and it was the more accurate of the two on those queries. When a question is worded differently from the stored note, dense embeddings do better. Fossel can use them through `FOSSEL_EMBEDDER_CMD` (see [Hybrid semantic search](#hybrid-semantic-search-optional)).
+For a coding agent that mostly looks up symbols, error codes and file names, the default FTS5 path needs no model, no network and no startup cost, and it was the more accurate of the two on those queries. When a question is worded differently from the stored note, dense embeddings do better. Fossel can use them through the optional `FOSSEL_EMBEDDER_CMD` (see [Hybrid semantic search](#hybrid-semantic-search-optional)).
 
 ### Limits of this benchmark
 
@@ -500,7 +502,7 @@ Reports on:
 - sibling keys that look like the same repo (offers a fix)
 - exact-duplicate memory clusters (suggests `fossel doctor --fix` or `dedupe_repo`)
 - memory notes that still mention deprecated repo keys
-- detected MCP config files
+- user-level MCP configs it finds, and whether each has a `fossel` entry: Claude Code (`~/.claude.json`), Codex CLI (`~/.codex/config.toml` or `$CODEX_HOME`), Pi (`~/.pi/agent/mcp.json`), Cursor (`~/.cursor/mcp.json`) and Claude Desktop. These are the files `init --global` writes, plus Claude Desktop. Project-level configs and other clients are not checked.
 
 Pass `--fix` to apply safe automated cleanup in one go: merge sibling repo keys, rewrite stale alias mentions, and remove exact-text duplicates. Without `--fix` it's read-only and exits non-zero on issues so it can run in CI.
 
@@ -740,8 +742,11 @@ npm run ci           # typecheck + tests + build + smoke
 ## Notes
 
 - **Local-first:** data stays on your machine.
-- **Search:** FTS5 keyword search by default. Optional **hybrid semantic search**
-  via `FOSSEL_EMBEDDINGS=1` (see below).
+- **Search:** FTS5 keyword search by default. `FOSSEL_EMBEDDINGS=1` adds the built-in
+  local vector search (no model, no network). `FOSSEL_EMBEDDER_CMD` optionally swaps
+  in your own embedding command (see below).
+- **Tools:** five core tools by default; `FOSSEL_TOOLS=all` exposes all 17.
+- **Node.js:** 20 or newer.
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.
 
@@ -920,7 +925,7 @@ docker build --no-cache --target builder -t fossel:ci .
 
 ### Assumptions
 
-- Node 22.x (pinned in Dockerfile as `node:22.12.0-bookworm-slim`)
+- Node 20 or newer (CI runs 20 and 22; pinned in Dockerfile as `node:22.12.0-bookworm-slim`)
 - No network access required at runtime or during tests
 - No environment variables required for validation (test DB is ephemeral via `FOSSEL_DB_PATH`)
 - `better-sqlite3` requires native compilation (build tools present in builder stage)
