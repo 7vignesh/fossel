@@ -50,7 +50,7 @@ fossel init</code-block>
   <tbody>
     <tr><td><code>fossel</code></td><td>Start the MCP server on stdio.</td></tr>
     <tr><td><code>fossel init [--no-dedupe]</code></td><td>Onboarding: resolve the repo, print the MCP config, merge legacy repo keys, auto-merge exact duplicates unless <code>--no-dedupe</code> is given.</td></tr>
-    <tr><td><code>fossel doctor [--fix]</code></td><td>Report sibling repo keys, duplicate clusters and stale mentions. Without <code>--fix</code> it changes nothing and exits non-zero when it finds a problem, so it can run in CI. With <code>--fix</code> it applies the safe cleanups. It looks for Cursor and Claude Desktop config files only.</td></tr>
+    <tr><td><code>fossel doctor [--fix]</code></td><td>Report sibling repo keys, duplicate clusters and stale mentions. Without <code>--fix</code> it changes nothing and exits non-zero when it finds a problem, so it can run in CI. With <code>--fix</code> it applies the safe cleanups. It also lists the user-level MCP configs it finds for Claude Code, Codex CLI, Pi, Cursor and Claude Desktop.</td></tr>
     <tr><td><code>fossel stats</code></td><td>Read-only summary for the current repo: live, superseded and pinned counts, memory types, stale and code-drift counts, top tags, database size.</td></tr>
   </tbody>
 </table>
@@ -61,7 +61,7 @@ fossel init</code-block>
   <tbody>
     <tr><td><code>FOSSEL_DB_PATH</code></td><td>Database file. Default <code>~/.fossel/memory.db</code>.</td></tr>
     <tr><td><code>FOSSEL_WORKSPACE</code></td><td>Project root used for repo detection. Falls back to the server's working directory. Set it when a client launches the server from the wrong folder.</td></tr>
-    <tr><td><code>FOSSEL_EMBEDDINGS</code></td><td>Set to <code>1</code>, <code>true</code>, <code>on</code> or <code>yes</code> to enable hybrid keyword and vector search.</td></tr>
-    <tr><td><code>FOSSEL_EMBEDDER_CMD</code></td><td>Command that embeds text, to use a stronger model than the built-in one. Optional.</td></tr>
+    <tr><td><code>FOSSEL_EMBEDDINGS</code></td><td>Set to <code>1</code>, <code>true</code>, <code>on</code> or <code>yes</code> to add the built-in local vector search to keyword search. No model, no network.</td></tr>
+    <tr><td><code>FOSSEL_EMBEDDER_CMD</code></td><td>Command that embeds text, to use a stronger model than the built-in one. Optional, and only used when <code>FOSSEL_EMBEDDINGS</code> is on. Fossel runs it through a shell, so set it only to a command you trust.</td></tr>
   </tbody>
 </table>

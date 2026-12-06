@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fossel — Local-first MCP memory for your repos</title>
-  <meta name="description" content="Fossel is a local-first MCP memory server with hybrid keyword + semantic search. Say 'remember this' and your editor's AI just knows. SQLite, FTS5, no cloud, no accounts." />
+  <meta name="description" content="Fossel is a local-first MCP memory server with keyword search and optional local vector search. Say 'remember this' and your editor's AI just knows. SQLite, FTS5, no cloud, no accounts." />
   <meta name="keywords" content="MCP, Model Context Protocol, Cursor, Claude Desktop, SQLite, FTS5, semantic search, embeddings, memory, local-first, open source, fossel" />
   <meta property="og:title" content="Fossel — Local-first MCP memory for your repos" />
   <meta property="og:description" content="Stop re-explaining your repos to AI. Say 'remember this' and Fossel resolves the repo, infers the type and tags, and merges duplicates. 100% local." />
@@ -831,7 +831,7 @@
         <h3>Memory that just works</h3>
         <ul class="compare-list">
           <li><i data-lucide="check" width="14" height="14"></i> Say <code>remember this</code>. Fossel infers type, tags, and repo.</li>
-          <li><i data-lucide="check" width="14" height="14"></i> Finds by meaning, identifiers, and file paths — entity-aware hybrid search.</li>
+          <li><i data-lucide="check" width="14" height="14"></i> Finds identifiers, file paths and keywords, with entity-aware matching and optional local vector search.</li>
           <li><i data-lucide="check" width="14" height="14"></i> Flags contradictions and git-stale code references automatically.</li>
           <li><i data-lucide="check" width="14" height="14"></i> Same memory across Cursor, Claude Desktop, any MCP client.</li>
           <li><i data-lucide="check" width="14" height="14"></i> SQLite + FTS5 on your laptop. Zero cloud, zero accounts.</li>
@@ -894,8 +894,8 @@
         <div class="stat-lbl">tests · CI gated</div>
       </div>
       <div>
-        <div class="stat-num"><em>12</em></div>
-        <div class="stat-lbl">MCP tools</div>
+        <div class="stat-num"><em>5</em></div>
+        <div class="stat-lbl">core MCP tools · 17 in all</div>
       </div>
     </div>
   </div>
@@ -983,8 +983,8 @@
       </div>
       <div class="feat fade-in">
         <span class="feat-tag"><i data-lucide="search" width="11" height="11"></i> hybrid search</span>
-        <h3>Finds by meaning</h3>
-        <p>Ask "how does auth work?" and it surfaces the note about <code>JWT in localStorage</code> — even with no shared keywords. Semantic + keyword + entity results, fused. Opt in with <code>FOSSEL_EMBEDDINGS=1</code>.</p>
+        <h3>Finds more than keywords</h3>
+        <p>Ask "how does auth work?" and a real embedder surfaces the note about <code>JWT in localStorage</code>, even with no shared keywords. Keyword and entity matching are always on. <code>FOSSEL_EMBEDDINGS=1</code> fuses in built-in local vectors: no model, no network, but they match shared words and word parts, not synonyms. For meaning-level matches, point <code>FOSSEL_EMBEDDER_CMD</code> at your own embedding command.</p>
       </div>
       <div class="feat fade-in">
         <span class="feat-tag"><i data-lucide="git-compare" width="11" height="11"></i> conflict review</span>
@@ -1014,7 +1014,7 @@
 
     <div class="head-row">
       <h2 class="display">Up in 30 seconds.<br>Works everywhere.</h2>
-      <p>Node.js 18+ is the only requirement. Data lives in <code>~/.fossel/memory.db</code> (override with <code>FOSSEL_DB_PATH</code>). Set <code>FOSSEL_WORKSPACE</code> in your MCP config to pin Fossel to the right project root.</p>
+      <p>Node.js 20+ is the only requirement. Data lives in <code>~/.fossel/memory.db</code> (override with <code>FOSSEL_DB_PATH</code>). Set <code>FOSSEL_WORKSPACE</code> in your MCP config to pin Fossel to the right project root.</p>
     </div>
 
     <div class="split">
@@ -1044,7 +1044,7 @@
           <span class="install-pill">4</span>
           <div>
             <h4>Stay tidy</h4>
-            <p>Run <code>npx fossel doctor</code> any time to spot duplicate clusters, repo-key sprawl, or stale alias mentions. Add <code>--fix</code> to auto-clean.</p>
+            <p>Run <code>npx fossel doctor</code> any time to spot duplicate clusters, repo-key sprawl, stale alias mentions, or a missing MCP registration. Add <code>--fix</code> to auto-clean.</p>
           </div>
         </div>
       </div>
@@ -1123,34 +1123,34 @@ and 401 redirects to /login</pre>
 
     <div class="head-row">
       <h2 class="display">Two tools daily.<br>The rest on tap.</h2>
-      <p><code>remember</code> and <code>get_context</code> are all you need. <code>doctor</code> keeps things clean. Advanced tools are documented in the README.</p>
+      <p><code>remember</code> and <code>get_context</code> are all you need. The server loads five core tools by default. Set <code>FOSSEL_TOOLS=all</code> to add the other twelve. <code>fossel doctor</code> is a command, not a tool.</p>
     </div>
 
     <div class="tool-grid" role="tablist" aria-label="Fossel MCP tools">
       <button class="tool fade-in" data-tool="remember" role="tab" aria-pressed="true"><span class="tool-dot"></span><span class="tool-name">remember</span><span class="tool-status new">core</span></button>
       <button class="tool fade-in" data-tool="get_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">get_context</span><span class="tool-status new">core</span></button>
-      <button class="tool fade-in" data-tool="consolidate_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">consolidate_memory</span><span class="tool-status new">new</span></button>
-      <button class="tool fade-in" data-tool="supersede_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">supersede_memory</span><span class="tool-status new">new</span></button>
-      <button class="tool fade-in" data-tool="export_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">export_memories</span><span class="tool-status new">new</span></button>
-      <button class="tool fade-in" data-tool="import_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">import_memories</span><span class="tool-status new">new</span></button>
-      <button class="tool fade-in" data-tool="dedupe_repo" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">dedupe_repo</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="search_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">search_memory</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="pin_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">pin_memory</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="unpin_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">unpin_memory</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="update_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">update_memory</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="delete_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">delete_memory</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="get_repo_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">get_repo_context</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="store_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">store_context</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="summarize_repo_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">summarize_repo_context</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="list_repos" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">list_repos</span><span class="tool-status">ready</span></button>
-      <button class="tool fade-in" data-tool="resolve_repo" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">resolve_repo</span><span class="tool-status">ready</span></button>
+      <button class="tool fade-in" data-tool="search_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">search_memory</span><span class="tool-status new">core</span></button>
+      <button class="tool fade-in" data-tool="supersede_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">supersede_memory</span><span class="tool-status new">core</span></button>
+      <button class="tool fade-in" data-tool="delete_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">delete_memory</span><span class="tool-status new">core</span></button>
+      <button class="tool fade-in" data-tool="consolidate_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">consolidate_memory</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="export_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">export_memories</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="import_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">import_memories</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="dedupe_repo" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">dedupe_repo</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="pin_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">pin_memory</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="unpin_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">unpin_memory</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="update_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">update_memory</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="get_repo_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">get_repo_context</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="store_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">store_context</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="summarize_repo_context" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">summarize_repo_context</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="list_repos" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">list_repos</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="resolve_repo" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">resolve_repo</span><span class="tool-status">all</span></button>
     </div>
 
     <div class="tool-detail" role="tabpanel" aria-live="polite" id="tool-detail">
       <div>
         <div class="tool-detail-head">
           <span class="tool-detail-name" data-detail="name">remember</span>
-          <span class="tool-detail-tag" data-detail="tag">new</span>
+          <span class="tool-detail-tag" data-detail="tag">core</span>
         </div>
         <p data-detail="desc">Save a memory using only a natural-language note. Fossel infers the memory type, generates 2–5 tags, resolves the repo, and merges near-duplicates instead of storing them twice.</p>
       </div>
@@ -1255,81 +1255,81 @@ const TOOL_INFO = {
   },
   get_context: {
     tag: 'core',
-    desc: 'Unified retrieval. Returns pinned memories first, then the most relevant matches (hybrid keyword + semantic + entity search), then recent context. Flags git-stale memories. Tracks access frequency for smarter future ranking.',
+    desc: 'Unified retrieval. Returns pinned memories first, then the most relevant matches (keyword and entity search, plus vectors when FOSSEL_EMBEDDINGS=1), then recent context. Flags git-stale memories. Tracks access frequency for smarter future ranking.',
     example: 'get_context({ query: <span class="accent">"auth"</span>, format: <span class="accent">"markdown"</span> })'
   },
   consolidate_memory: {
-    tag: 'new',
+    tag: 'all',
     desc: 'Analyze a repo for maintenance candidates: stale (never accessed, old), redundant (≥70% similar), and contradicted (negation language). Returns a prompt-ready report. Read-only — never auto-edits or auto-deletes.',
     example: 'consolidate_memory({ stale_days: <span class="accent">90</span> })\n<span class="cmt"># → 🕸️ 3 stale · 🔁 2 redundant · ⚠️ 1 contradicted</span>'
   },
   supersede_memory: {
-    tag: 'new',
+    tag: 'core',
     desc: 'Tombstone an outdated memory so it stops surfacing but the row and its history survive. Optionally point at the memory that replaces it. Use instead of delete when a fact was true but is no longer.',
     example: 'supersede_memory({ id: <span class="accent">2</span>,\n  superseded_by: <span class="accent">5</span>,\n  reason: <span class="accent">"Moved JWT to httpOnly cookies"</span> })'
   },
   export_memories: {
-    tag: 'new',
+    tag: 'all',
     desc: 'Export all memories as a portable JSON envelope. Includes superseded memories and repo aliases. Embeddings are excluded — they are re-derived on import so the file stays small and model-agnostic.',
     example: 'export_memories({ repo: <span class="accent">"owner/repo"</span> })\n<span class="cmt"># → { format: "fossel", version: 1, memories: [...] }</span>'
   },
   import_memories: {
-    tag: 'new',
+    tag: 'all',
     desc: 'Import memories from a JSON envelope. Additive and idempotent: uses INSERT OR IGNORE on the source id, so re-importing the same file is a no-op. Never clobbers existing rows.',
     example: 'import_memories({ data: <span class="accent">envelopeJson</span> })\n<span class="cmt"># → Imported 12 memories, 2 aliases</span>'
   },
   dedupe_repo: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Scan a repo for near-duplicate memories. Dry-run by default; pass apply=true to merge with a changelog entry written to metadata_json.',
     example: 'dedupe_repo({ apply: <span class="accent">true</span>, threshold: <span class="accent">0.85</span> })'
   },
   search_memory: {
-    tag: 'ready',
-    desc: 'Full-text search across notes with optional repo filter, fused with semantic vector search and entity matching when enabled. Falls back to recent + pinned context if there are no matches.',
+    tag: 'core',
+    desc: 'Full-text search across notes with optional repo filter, fused with vector search when FOSSEL_EMBEDDINGS=1 and with entity matching. Falls back to recent + pinned context if there are no matches.',
     example: 'search_memory({ query: <span class="accent">"/api/auth jwt"</span> })'
   },
   pin_memory: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Pin a memory so it always appears first in get_context and get_repo_context. Accepts numeric row id or legacy string id.',
     example: 'pin_memory({ id: <span class="accent">12</span> })'
   },
   unpin_memory: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Reverse a pin. Same id format as pin_memory; the row stays in the database, it just stops floating to the top.',
     example: 'unpin_memory({ id: <span class="accent">12</span> })'
   },
   update_memory: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Edit an existing memory by id. Pass content, memory_type, or both. Re-indexes entities and embeddings automatically.',
     example: 'update_memory({ id: <span class="accent">12</span>,\n  content: <span class="accent">"Use pnpm @ workspace root only"</span> })'
   },
   delete_memory: {
-    tag: 'ready',
+    tag: 'core',
     desc: 'Remove a memory permanently. Use only when a fact was entered by mistake. For outdated facts, prefer supersede_memory — the history survives.',
     example: 'delete_memory({ id: <span class="accent">12</span> })'
   },
   get_repo_context: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Get recent memories for a repository grouped by memory type. The repo argument is resolved to a canonical key automatically; omit it to use the current workspace.',
     example: 'get_repo_context({ repo: <span class="accent">"owner/repo"</span>, limit: <span class="accent">10</span> })'
   },
   store_context: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Store repository-specific context with an explicit type — the typed counterpart to remember. The repo is resolved automatically; pass it only when targeting a different repo than the current workspace.',
     example: 'store_context({ type: <span class="accent">"bug_fix"</span>,\n  note: <span class="accent">"Awaited the auth handshake to fix the reconnect race"</span> })'
   },
   summarize_repo_context: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Generate a structured markdown summary of all memories for a repository, grouped by memory type.',
     example: 'summarize_repo_context({ repo: <span class="accent">"owner/repo"</span> })'
   },
   list_repos: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'List every repository that has stored memories, with per-repo counts (live, superseded, pinned) and the last-updated time. Useful for discovering which projects Fossel has memory for.',
     example: 'list_repos()\n<span class="cmt"># → 3 repo(s) with memories</span>'
   },
   resolve_repo: {
-    tag: 'ready',
+    tag: 'all',
     desc: 'Return the canonical repo key for a working directory along with any aliases and the detected git remote. Useful for showing which repo Fossel is targeting before other tool calls.',
     example: 'resolve_repo({ cwd: <span class="accent">"/path/to/repo"</span> })\n<span class="cmt"># → { canonical: "owner/repo", source: "git-remote" }</span>'
   }
@@ -1350,7 +1350,7 @@ const TOOL_INFO = {
     descEl.textContent = info.desc;
     exampleEl.innerHTML = info.example;
     tagEl.textContent = info.tag;
-    tagEl.classList.toggle('muted', info.tag !== 'new');
+    tagEl.classList.toggle('muted', info.tag !== 'core');
 
     buttons.forEach((btn) => {
       btn.setAttribute('aria-pressed', btn.dataset.tool === name ? 'true' : 'false');

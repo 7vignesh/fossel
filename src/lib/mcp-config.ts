@@ -208,6 +208,56 @@ function mergeToml(path: string, platform: NodeJS.Platform): MergeOutcome {
   return "added";
 }
 
+export interface McpConfigStatus {
+  /** "Claude Code", "Cursor", ..., or "Claude Desktop". */
+  label: string;
+  path: string;
+  /** True when the file already has a `fossel` server entry. */
+  registered: boolean;
+}
+
+/**
+ * User-level MCP config files that exist, for `fossel doctor`. Read-only.
+ * Covers every harness `init --global` writes, plus Claude Desktop, which
+ * `init` only prints a snippet for.
+ */
+export function inspectUserMcpConfigs(
+  home: string = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): McpConfigStatus[] {
+  const candidates: Array<{ label: string; path: string; toml: boolean }> = [
+    ...MCP_CLIENTS.map((client) => ({
+      label: CLIENT_LABELS[client],
+      path: mcpConfigPath(client, { cwd: home, home, global: true, env }),
+      toml: client === "codex",
+    })),
+    ...[
+      join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json"),
+      join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"),
+    ].map((path) => ({ label: "Claude Desktop", path, toml: false })),
+  ];
+
+  const found: McpConfigStatus[] = [];
+  for (const { label, path, toml } of candidates) {
+    if (!existsSync(path)) continue;
+    let registered = false;
+    try {
+      const text = readFileSync(path, "utf8");
+      if (toml) {
+        registered = tomlHasFosselServer(text);
+      } else {
+        const parsed: unknown = JSON.parse(text);
+        registered =
+          isObject(parsed) && isObject(parsed.mcpServers) && Object.hasOwn(parsed.mcpServers, "fossel");
+      }
+    } catch {
+      /* unreadable or malformed: report it as not registered */
+    }
+    found.push({ label, path, registered });
+  }
+  return found;
+}
+
 export function installMcpConfigs(options: McpInstallOptions): McpInstallResult {
   const env = options.env ?? process.env;
   const home = options.homeDir ?? homedir();
