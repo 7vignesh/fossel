@@ -52,9 +52,9 @@ enforced.
 
 ## Verifying a release
 
-The publish workflow (`.github/workflows/publish.yml`) runs
-`npm publish --provenance` with `id-token: write` granted to the publish job
-only, so a release built there carries a signed attestation linking the tarball
+The publish workflow (`.github/workflows/publish.yml`) runs on pushed `v*`
+tags only and runs `npm publish --provenance` with `id-token: write` granted
+to the publish job only, so a release built there carries a signed attestation linking the tarball
 to the commit and workflow run that produced it. The package page on npmjs.com
 shows a "Built and signed on GitHub Actions" badge when one exists.
 
@@ -71,12 +71,17 @@ attestations where a package has them. To check one version directly:
 curl -s https://registry.npmjs.org/-/npm/v1/attestations/fossel@<version>
 ```
 
-A 404 means that version has no provenance attestation. As of 2.3.1 the
-registry has none for 2.1.0 through 2.3.1: the publish workflow failed at its
-`npm whoami` step for those tags (the `NPM_TOKEN` secret was rejected), so
-they were not published by the workflow. They still carry npm's registry
-signature. Until a release is published by the workflow, compare the package
-contents with the matching git tag.
+A 404 means that version has no provenance attestation.
+
+- **2.3.2 and later** are published by GitHub Actions through npm Trusted
+  Publishing (OIDC). The repository holds no npm token. npm exchanges the
+  job's short-lived GitHub identity for a publish credential, and each release
+  carries a Sigstore provenance attestation naming this repository, the
+  workflow and the commit.
+- **2.1.0 through 2.3.1** have no attestation. The publish workflow failed at
+  its `npm whoami` step for those tags (the old `NPM_TOKEN` secret was
+  rejected), so they were not published by the workflow. They still carry
+  npm's registry signature. Compare their contents with the matching git tag.
 
 ## Scope
 
