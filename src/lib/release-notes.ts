@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "2.3.2": {
+    highlight:
+      "recalled memories are framed as untrusted data, writes reject injection payloads, and ~/.fossel is private (0700/0600)",
+    refreshConfigs: false,
+  },
   "2.3.1": {
     highlight: "fossel update, and this once-per-upgrade notice",
     refreshConfigs: false,

@@ -4,6 +4,8 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-07 - Security hardening and trusted publishing
+
 ### Security
 
 - **Recalled memories are framed as untrusted data.** `get_context`,
@@ -19,7 +21,29 @@ All notable changes to Fossel are recorded in this file.
 - **Private storage on POSIX.** `~/.fossel` is `0700`; `memory.db` and its
   `-wal`/`-shm` files are `0600`.
 - `FOSSEL_EMBEDDER_CMD` is read from one function, from the process
-  environment only, and a test fails if anything else reads or sets it.
+  environment only, and a test fails if anything else reads or sets it. No
+  tool argument, workspace file or import file can set it.
+- **`SECURITY.md`** documents the trust model, private reporting and how to
+  verify releases (#177).
+- **Tokenless publishing with provenance.** Releases from 2.3.2 are published by
+  GitHub Actions through npm Trusted Publishing (OIDC) with Sigstore provenance
+  attestations; the repository holds no npm token (#180). Versions 2.1.0 to
+  2.3.1 have no attestation.
+
+### Changed
+
+- **Docs and site now agree with the code** (#178). Node 20 or newer
+  (`engines.node` is `>=20`). Five core tools by default and 17 with
+  `FOSSEL_TOOLS=all`. Built-in `FOSSEL_EMBEDDINGS=1` is described apart from
+  the optional `FOSSEL_EMBEDDER_CMD`. `fossel doctor` now checks the user-level
+  configs `init --global` writes (Claude Code, Codex CLI, Pi, Cursor) plus
+  Claude Desktop, and reports whether each has a `fossel` entry.
+- **Verified benchmark numbers** (#179). On 45 memories and 33 queries the
+  default FTS5 search scores 93.9% hit@5 and 81.8% hit@1. On 1,000 memories it
+  measured 0.76 ms p50 search and 88 ms index build (wall-clock on one
+  machine; it varies run to run). The README table that showed 90.9% hit@5 was
+  stale and is corrected. The landing page shows these figures and 588 tests,
+  and tests fail if either drifts from the repository.
 
 ## [2.3.1] - 2026-12-05 - Update notice and `fossel update`
 
