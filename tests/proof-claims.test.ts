@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -53,4 +53,27 @@ test("README and landing show trust badges", () => {
 test("the server never fetches the badges: they are static links on pages only", () => {
   const src = read("src", "index.ts") + read("src", "cli.ts");
   assert.doesNotMatch(src, /shields\.io/);
+});
+
+test("landing page test count equals the number of tests in the suite", () => {
+  // Every test is a top-level `test(` call (no loop-generated or nested tests),
+  // so counting them equals the `# tests` total of `npm test`. Skipped tests are
+  // included: they are registered, and run on the platforms that support them.
+  const dir = join(ROOT, "tests");
+  let total = 0;
+  for (const name of readdirSync(dir).filter((n) => n.endsWith(".test.ts"))) {
+    total += (readFileSync(join(dir, name), "utf8").match(/^test\(/gm) ?? []).length;
+  }
+  const stat = landing.match(/<em>(\d+)<\/em><\/div>\s*<div class="stat-lbl">tests · CI gated/);
+  assert.ok(stat, "landing page has no tests stat");
+  assert.equal(Number(stat[1]), total, `index.html says ${stat[1]} tests, the suite has ${total}`);
+});
+
+test("the test counter sees every test (no describe/it/nested or generated tests)", () => {
+  const dir = join(ROOT, "tests");
+  for (const name of readdirSync(dir).filter((n) => n.endsWith(".test.ts"))) {
+    const text = readFileSync(join(dir, name), "utf8");
+    assert.doesNotMatch(text, /^[ \t]*(describe|it|suite)\(/m, `${name} uses describe/it`);
+    assert.doesNotMatch(text, /^[ \t]+test\(/m, `${name} has an indented test( call`);
+  }
 });

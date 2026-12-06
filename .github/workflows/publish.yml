@@ -5,15 +5,22 @@ on:
     tags:
       - "v*"
 
-# Read-only by default. The publish job adds id-token: write for provenance.
+# Tokenless publishing via npm Trusted Publishing (OIDC). There is no npm token
+# in this repository: npm exchanges the job's GitHub OIDC identity for a
+# short-lived publish credential. The trusted publisher on npmjs.com is bound to
+# this repository and this workflow file name (publish.yml), so renaming the
+# file breaks publishing. Triggers are limited to pushed version tags; never add
+# pull_request_target or issue_comment here.
+#
+# Read-only by default. The publish job adds id-token: write.
 permissions:
   contents: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # Provenance signs the tarball via OIDC, which needs a short-lived id-token.
-    # Only this job gets it; the workflow default stays contents: read.
+    # OIDC needs a short-lived id-token. Only this job gets it; the workflow
+    # default stays contents: read.
     permissions:
       contents: read
       id-token: write
@@ -25,9 +32,22 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
-          node-version: 20
+          # Node 24 bundles an npm new enough for Trusted Publishing; the
+          # "Require npm >= 11.5.1" step below fails the run if that changes.
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
-          cache: npm
+          # No dependency cache in a job that holds publish rights.
+          package-manager-cache: false
+
+      - name: Require npm >= 11.5.1
+        shell: bash
+        run: |
+          v=$(npm --version)
+          echo "npm $v"
+          if [ "$(printf '%s\n' 11.5.1 "$v" | sort -V | head -n1)" != "11.5.1" ]; then
+            echo "npm $v is too old for Trusted Publishing (need >= 11.5.1)" >&2
+            exit 1
+          fi
 
       - name: Install dependencies
         run: npm ci
@@ -45,12 +65,5 @@ jobs:
       - name: Run CI checks
         run: npm run ci
 
-      - name: Verify npm authentication
-        run: npm whoami
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
       - name: Publish package
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
