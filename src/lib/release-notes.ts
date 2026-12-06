@@ -13,6 +13,10 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "2.3.1": {
+    highlight: "fossel update, and this once-per-upgrade notice",
+    refreshConfigs: false,
+  },
   "2.3.0": {
     highlight:
       "init registers the MCP server in Claude Code, Codex CLI, Pi and Cursor; get_context tags memories with the agent that saved them; remember redacts secrets",
