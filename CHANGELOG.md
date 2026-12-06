@@ -4,6 +4,8 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-05 - Update notice and `fossel update`
+
 ### Added
 
 - **Update notice, once per upgrade and fully offline.** After Fossel is
