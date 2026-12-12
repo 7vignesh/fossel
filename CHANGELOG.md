@@ -4,6 +4,17 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Malformed hook input is ignored before the database opens (#184).**
+  `fossel hook` mapped invalid JSON, whitespace-only stdin, `null`, arrays and
+  scalar JSON to an empty payload and ran the event against the current
+  directory, so a broken client payload could inject recalled memories,
+  consume the update notice, write session state and record access. It now
+  exits 0 with no output before touching any of them, and creates no database.
+  A valid object, including `{}`, and zero-byte stdin (no payload sent) behave
+  as before.
+
 ## [2.3.2] - 2026-12-07 - Security hardening and trusted publishing
 
 ### Security

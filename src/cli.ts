@@ -652,9 +652,10 @@ async function runHookCommand(eventArg: string): Promise<void> {
   try {
     const raw = await readStdin();
     const payload = parseHookPayload(raw);
-    // Claude sets stop_hook_active when a Stop hook already forced a turn.
-    // Exit before opening the DB or touching state so the nudge cannot loop.
-    if (isStopHookActive(payload)) {
+    // Malformed input is not a hook event, and Claude sets stop_hook_active when
+    // a Stop hook already forced a turn. Either way, exit before opening the DB
+    // or touching state, notices or memories.
+    if (!payload || isStopHookActive(payload)) {
       return;
     }
     initDb(resolveDbPath());

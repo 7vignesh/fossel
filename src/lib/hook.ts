@@ -127,15 +127,19 @@ function stringField(
     : undefined;
 }
 
-/** Parse stdin without ever throwing; malformed hook input means no output. */
-export function parseHookPayload(raw: string): Record<string, unknown> {
-  if (!raw.trim()) {
+/**
+ * Parse stdin without ever throwing. Null means the input is not a hook payload
+ * (invalid JSON, whitespace, or a non-object value). Zero bytes means the client
+ * sent no payload at all, which keeps the empty-object fallback.
+ */
+export function parseHookPayload(raw: string): Record<string, unknown> | null {
+  if (raw.length === 0) {
     return {};
   }
   try {
-    return asRecord(JSON.parse(raw)) ?? {};
+    return asRecord(JSON.parse(raw));
   } catch {
-    return {};
+    return null;
   }
 }
 

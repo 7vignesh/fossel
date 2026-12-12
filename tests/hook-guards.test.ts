@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { installHookConfigs } from "../src/lib/hook-config.js";
-import { runHook } from "../src/lib/hook.js";
+import { parseHookPayload, runHook } from "../src/lib/hook.js";
 import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
 
 let dir: string;
@@ -118,4 +118,96 @@ test("fossel hook exits 0 with no output on garbage stdin, unknown DB path, and 
     assert.equal(r.status, 0, `${event}: ${r.stderr}`);
     assert.equal(r.stdout, "", event);
   }
+});
+
+const MALFORMED_STDIN = ["not json", " \n\t ", "null", "[]", '[{"session_id":"s"}]', "42", '"zephyr"', "true"];
+
+test("parseHookPayload rejects non-object input but keeps the zero-byte fallback", () => {
+  for (const input of [...MALFORMED_STDIN, "{", "\uFEFF{}"]) {
+    assert.equal(parseHookPayload(input), null, JSON.stringify(input));
+  }
+  assert.deepEqual(parseHookPayload(""), {});
+  assert.deepEqual(parseHookPayload("{}"), {});
+  assert.deepEqual(parseHookPayload(' {"session_id":"s1"}\n'), { session_id: "s1" });
+});
+
+/** Run the real CLI with the database, hook state, version state and homes isolated. */
+function isolatedHookCli(dbPath: string) {
+  const home = join(dir, "home");
+  const base: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of ["FOSSEL_WORKSPACE", "CLAUDE_PROJECT_DIR", "USER_PROMPT"]) delete base[key];
+  return (event: string, input: string, env: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, [tsxCli, join(process.cwd(), "src", "cli.ts"), "hook", event], {
+      cwd: repo,
+      input,
+      env: {
+        ...base,
+        HOME: home,
+        USERPROFILE: home,
+        CODEX_HOME: join(home, ".codex"),
+        FOSSEL_DB_PATH: dbPath,
+        FOSSEL_HOOK_STATE_DIR: stateDir,
+        FOSSEL_NO_UPDATE_NOTICE: "",
+        ...env,
+      },
+      encoding: "utf8",
+    });
+}
+
+test("fossel hook ignores malformed stdin before recall, access tracking, notices or state writes", { timeout: 180_000 }, () => {
+  const id = insertMemory(t.db, "app", "Quokka deploys use the zephyr lattice runbook");
+  const versionPath = join(t.dir, "version.json");
+  const staleVersion = JSON.stringify({ last_seen_version: "0.0.1", updated_at: 1 });
+  writeFileSync(versionPath, staleVersion);
+  const accessCount = () =>
+    (t.db.prepare("SELECT access_count AS n FROM memories WHERE rowid = ?").get(id) as { n: number }).n;
+  const cli = isolatedHookCli(t.path);
+  const prompt = { USER_PROMPT: "How do quokka deploys use the zephyr lattice runbook?" };
+
+  for (const input of MALFORMED_STDIN) {
+    for (const [event, env] of [["claude:SessionStart", {}], ["kiro:UserPromptSubmit", prompt]] as const) {
+      const label = `${event} ${JSON.stringify(input)}`;
+      const r = cli(event, input, env);
+      assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+      assert.equal(r.stdout, "", label);
+      assert.equal(accessCount(), 0, `${label} recorded access`);
+      assert.equal(existsSync(stateDir), false, `${label} wrote hook state`);
+      assert.equal(readFileSync(versionPath, "utf8"), staleVersion, `${label} consumed the update notice`);
+    }
+  }
+
+  const named = cli("claude:SessionStart", JSON.stringify({ session_id: "named-1", cwd: repo }));
+  assert.equal(named.status, 0, named.stderr);
+  assert.match(named.stdout, /zephyr lattice runbook/, "a valid payload for the same workspace recalls the note");
+  assert.match(named.stdout, /Fossel was updated/);
+  assert.equal(accessCount(), 1);
+  assert.ok(existsSync(stateDir), "a valid named session records state");
+
+  const envOnly = cli("kiro:UserPromptSubmit", "", prompt);
+  assert.equal(envOnly.status, 0, envOnly.stderr);
+  assert.match(envOnly.stdout, /zephyr lattice runbook/, "zero-byte stdin keeps the empty-object fallback");
+  assert.equal(accessCount(), 2);
+});
+
+test("malformed hook stdin never creates the database; a valid empty object still does", { timeout: 120_000 }, () => {
+  const freshDir = join(dir, "fresh");
+  const freshDb = join(freshDir, "memory.db");
+  const cli = isolatedHookCli(freshDb);
+  const events = ["claude:SessionStart", "cursor:sessionStart", "kiro:UserPromptSubmit", "claude:Stop", "cursor:postToolUse"];
+
+  const cases: Array<[string, string]> = MALFORMED_STDIN.map((input, i) => [events[i % events.length], input]);
+  cases.push(["claude:Stop", JSON.stringify({ stop_hook_active: true })]);
+  for (const [event, input] of cases) {
+    const label = `${event} ${JSON.stringify(input)}`;
+    const r = cli(event, input, { USER_PROMPT: "zephyr lattice runbook" });
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    assert.equal(r.stdout, "", label);
+    assert.equal(existsSync(freshDir), false, `${label} created the database directory`);
+    assert.equal(existsSync(stateDir), false, `${label} wrote hook state`);
+  }
+
+  const valid = cli("claude:SessionStart", "{}");
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(valid.stdout, "");
+  assert.ok(existsSync(freshDb), "an empty object is a valid payload and runs the event");
 });
