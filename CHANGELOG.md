@@ -31,9 +31,11 @@ All notable changes to Fossel are recorded in this file.
   session (a clean tree) did not. A Claude Code or Kiro `SessionStart` now
   records the HEAD commit and a SHA-256 fingerprint of the status and of every
   changed file's contents; no paths, contents or diffs are stored. `Stop`
-  reminds when the fingerprint changed with HEAD unchanged, or when the latest
-  HEAD reflog entry records a commit during the session and the committed tree
-  changed. Status is checked again after bounded file hashing; a changing or
+  reminds when the fingerprint changed while HEAD's committed tree stayed the
+  same (an empty commit or message-only amend does not hide later edits), or
+  when commits made in this worktree after the session's last checkout, reset,
+  merge or rebase changed the committed tree, read from at most 51 HEAD reflog
+  entries. Status is checked again after bounded file hashing; a changing or
   incomplete observation is discarded. Branch switches, checkouts onto
   existing commits, states without a baseline (prompt-created, Cursor or from
   an older version), unreadable Git and oversized trees stay quiet. The reminder

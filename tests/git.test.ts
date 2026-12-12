@@ -9,6 +9,7 @@ import {
   changedFiles,
   fileBlobSha,
   headSha,
+  gitChangeSince,
   gitSnapshot,
   MAX_GIT_SNAPSHOT_BYTES,
   isGitRepo,
@@ -277,6 +278,153 @@ test("gitSnapshot stops between operations when its observation budget expires",
   try {
     assert.equal(gitSnapshot(dir), null);
     assert.equal(calls.length, 0, "expired budget cannot disable the timeout and launch an unbounded command");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+// Session-window fixtures: history before SessionStart is dated BEFORE, actions
+// during the session DURING. Git stamps reflog entries with the committer date.
+const SINCE = 1_700_000_000;
+const BEFORE = "@1600000000 +0000";
+const DURING = "@1700000030 +0000";
+
+interface SessionRepo {
+  git: (date: string, ...args: string[]) => string;
+  write: (path: string, content: string) => void;
+  change: () => string;
+  cwd: string;
+}
+
+/** main and other differ in file.txt before the session; the baseline is taken on main. */
+function sessionRepo(name: string, beforeBaseline?: (repo: Omit<SessionRepo, "change">) => void): SessionRepo {
+  const cwd = join(dir, name);
+  mkdirSync(cwd);
+  const git = (date: string, ...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
+    return r.stdout;
+  };
+  const write = (path: string, content: string) => writeFileSync(join(cwd, path), content);
+  git(BEFORE, "init", "-q", "-b", "main");
+  write("file.txt", "start\n");
+  git(BEFORE, "add", "file.txt");
+  git(BEFORE, "commit", "-qm", "initial");
+  git(BEFORE, "checkout", "-qb", "other");
+  write("file.txt", "existing work on other\n");
+  git(BEFORE, "commit", "-qam", "existing work on other");
+  git(BEFORE, "checkout", "-q", "main");
+  beforeBaseline?.({ git, write, cwd });
+  const baseline = gitSnapshot(cwd);
+  assert.ok(baseline, `${name}: baseline`);
+  return { git, write, cwd, change: () => gitChangeSince(cwd, baseline, SINCE) };
+}
+
+type Scenario = [label: string, during: (repo: SessionRepo) => void, expected: string, before?: (repo: Omit<SessionRepo, "change">) => void];
+
+function runScenarios(scenarios: Scenario[]) {
+  for (const [i, [label, during, expected, before]] of scenarios.entries()) {
+    const repo = sessionRepo(`scenario-${i}`, before);
+    during(repo);
+    assert.equal(repo.change(), expected, label);
+  }
+}
+
+const switchToOther = (r: SessionRepo) => r.git(DURING, "checkout", "-q", "other");
+const emptyCommit = (r: SessionRepo) => r.git(DURING, "commit", "-q", "--allow-empty", "-m", "no file changes");
+
+test("gitChangeSince does not report content that a checkout brought in", { skip: !GIT_AVAILABLE }, () => {
+  runScenarios([
+    ["branch switch alone", switchToOther, "unknown"],
+    ["branch switch, then an empty commit", (r) => { switchToOther(r); emptyCommit(r); }, "unknown"],
+    ["branch switch, then a message-only amend", (r) => { switchToOther(r); r.git(DURING, "commit", "-q", "--amend", "-m", "reworded"); }, "unknown"],
+    ["branch switch, then restoring the session-start content uncommitted", (r) => { switchToOther(r); r.write("file.txt", "start\n"); }, "unknown"],
+    ["branch switch, then committing the session-start content", (r) => { switchToOther(r); r.write("file.txt", "start\n"); r.git(DURING, "commit", "-qam", "restore"); }, "unchanged"],
+  ]);
+});
+
+test("gitChangeSince compares the working tree when HEAD moved without changing its tree", { skip: !GIT_AVAILABLE }, () => {
+  const dirty = (r: Omit<SessionRepo, "change">) => r.write("file.txt", "edited before the session\n");
+  runScenarios([
+    ["empty commit alone", emptyCommit, "unchanged"],
+    ["message-only amend alone", (r) => r.git(DURING, "commit", "-q", "--amend", "-m", "reworded"), "unchanged"],
+    ["empty commit, then a tracked edit", (r) => { emptyCommit(r); r.write("file.txt", "edited\n"); }, "changed"],
+    ["empty commit, then a newly staged file", (r) => { emptyCommit(r); r.write("staged.txt", "new\n"); r.git(DURING, "add", "staged.txt"); }, "changed"],
+    ["empty commit, then an untracked file", (r) => { emptyCommit(r); r.write("untracked.txt", "new\n"); }, "changed"],
+    ["pre-existing edit, then an empty commit", emptyCommit, "unchanged", dirty],
+    ["pre-existing edit, an empty commit, then a further edit", (r) => { emptyCommit(r); r.write("file.txt", "edited again\n"); }, "changed", dirty],
+  ]);
+});
+
+test("gitChangeSince reports commits that changed files during the session", { skip: !GIT_AVAILABLE }, () => {
+  const commitEdit = (r: SessionRepo, content: string) => { r.write("file.txt", content); r.git(DURING, "commit", "-qam", content); };
+  runScenarios([
+    ["a file-changing commit", (r) => commitEdit(r, "committed\n"), "changed"],
+    ["a file-changing commit, then an empty commit", (r) => { commitEdit(r, "committed\n"); emptyCommit(r); }, "changed"],
+    ["two file-changing commits", (r) => { commitEdit(r, "first\n"); commitEdit(r, "second\n"); }, "changed"],
+    ["a file-changing amend", (r) => { r.write("file.txt", "amended\n"); r.git(DURING, "commit", "-q", "--amend", "-am", "amended"); }, "changed"],
+    ["branch switch, then a file-changing commit", (r) => { switchToOther(r); commitEdit(r, "work on other\n"); }, "changed"],
+    ["new branch, then a file-changing commit", (r) => { r.git(DURING, "checkout", "-qb", "feature"); commitEdit(r, "feature work\n"); }, "changed"],
+  ]);
+});
+
+test("gitChangeSince is unknown when the HEAD reflog cannot account for the session", { skip: !GIT_AVAILABLE }, (t) => {
+  const commitEdit = (r: SessionRepo) => { r.write("file.txt", "committed\n"); r.git(DURING, "commit", "-qam", "work"); };
+
+  const missing = sessionRepo("missing-reflog");
+  commitEdit(missing);
+  rmSync(join(missing.cwd, ".git", "logs", "HEAD"));
+  assert.equal(missing.change(), "unknown", "missing HEAD reflog");
+
+  const truncateToNewest = (repo: SessionRepo) => {
+    const log = join(repo.cwd, ".git", "logs", "HEAD");
+    writeFileSync(log, `${fs.readFileSync(log, "utf8").trimEnd().split("\n").at(-1)}\n`);
+  };
+  const expired = sessionRepo("expired-boundary");
+  commitEdit(expired);
+  truncateToNewest(expired);
+  assert.equal(expired.change(), "changed", "gc expired the pre-session entries, but the commit's parent is the baseline");
+
+  const unreachable = sessionRepo("unreachable-boundary");
+  commitEdit(unreachable);
+  unreachable.write("file.txt", "amended\n");
+  unreachable.git(DURING, "commit", "-q", "--amend", "-am", "amended");
+  truncateToNewest(unreachable);
+  assert.equal(unreachable.change(), "unknown", "an amend alone cannot show where the session started");
+
+  const bounded = sessionRepo("long-session");
+  commitEdit(bounded);
+  const head = bounded.git(DURING, "rev-parse", "HEAD").trim();
+  const tree = bounded.git(DURING, "rev-parse", "HEAD^{tree}").trim();
+  const parent = bounded.git(DURING, "rev-parse", "HEAD^").trim();
+  const original = childProcess.spawnSync;
+  let reflogArgs: string[] = [];
+  let reflogOutput = "";
+  t.mock.method(childProcess, "spawnSync", (...args: Parameters<typeof spawnSync>) => {
+    const command = args[1] as string[];
+    if (!command.includes("show") || !command.includes("reflog")) return Reflect.apply(original, childProcess, args);
+    reflogArgs = command;
+    return { status: 0, stdout: reflogOutput, stderr: "", error: undefined } as SpawnSyncReturns<string>;
+  });
+  syncBuiltinESMExports();
+  try {
+    reflogOutput = `${head}\0${tree}\0${parent}\0HEAD@{${SINCE + 1}}\0commit: work\n`.repeat(500);
+    assert.equal(bounded.change(), "unknown", "more session entries than the read limit");
+    const limit = reflogArgs.find((arg) => /^-n\d+$/.test(arg));
+    assert.ok(limit && Number(limit.slice(2)) <= 100, `reflog read is bounded: ${reflogArgs.join(" ")}`);
+    for (reflogOutput of [
+      `${head}\0${tree}\0${parent}\0not-a-selector\0commit: work\n`,
+      `${head}\0short\0${parent}\0HEAD@{${SINCE + 1}}\0commit: work\n`,
+      `${head}\0${tree}\0not-a-parent\0HEAD@{${SINCE + 1}}\0commit: work\n`,
+      "",
+    ]) {
+      assert.equal(bounded.change(), "unknown", JSON.stringify(reflogOutput));
+    }
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();

@@ -717,3 +717,29 @@ test("Stop requires a real committed-tree change and a readable local reflog for
   rmSync(join(repo, ".git", "logs", "HEAD"));
   assert.equal(stop("missing-reflog"), null, "without the reflog the changed HEAD could be a checkout");
 });
+
+test("Stop after an empty commit reminds once for genuine edits, never for checkout history", () => {
+  git("checkout", "-qb", "other");
+  edit("a.ts", "export const a = 'existing work on other';\n");
+  git("commit", "-qam", "existing work on other");
+  git("checkout", "-q", "-");
+
+  start("switch-then-empty-commit");
+  gitIn(repo, IN_SESSION, "checkout", "-q", "other");
+  gitIn(repo, IN_SESSION, "commit", "-q", "--allow-empty", "-m", "no file changes");
+  assert.equal(stop("switch-then-empty-commit"), null, "content from the other branch is not this session's work");
+  gitIn(repo, IN_SESSION, "checkout", "-q", "-");
+
+  start("empty-commit-then-edit");
+  gitIn(repo, IN_SESSION, "commit", "-q", "--allow-empty", "-m", "no file changes");
+  edit("a.ts", "export const a = 'edited after an empty commit';\n");
+  assert.equal(stop("empty-commit-then-edit", repo, { stop_hook_active: true }), null, "an active Stop stays quiet");
+  assert.ok(reminded(stop("empty-commit-then-edit")), "the uncommitted edit is seen although HEAD moved");
+  assert.equal(stop("empty-commit-then-edit"), null, "at most one reminder");
+
+  start("empty-commit-edit-then-save");
+  gitIn(repo, IN_SESSION, "commit", "-q", "--allow-empty", "-m", "another empty commit");
+  edit("a.ts", "export const a = 'edited, then saved';\n");
+  insertMemory(t.db, "app", "Saved during the session", { updatedAt: START + 40 });
+  assert.equal(stop("empty-commit-edit-then-save"), null, "memory activity suppresses the reminder");
+});

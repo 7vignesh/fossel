@@ -310,7 +310,86 @@ export function gitSnapshot(cwd: string, deadline = performance.now() + GIT_TIME
   }
 }
 
-/** HEAD moves need a local commit reflog entry, not just a recent commit on another branch. */
+type Observe = (args: string[]) => GitResult;
+
+/** HEAD reflog entries read when HEAD moved: enough for a long session, never the whole history. */
+const MAX_SESSION_REFLOG_ENTRIES = 50;
+const COMMIT_ACTION = /^commit(?: \((?:initial|amend)\))?: /;
+const EMPTY_TREE: Record<number, string> = {
+  40: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  64: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+};
+
+/** Tree ids of the SessionStart and current HEADs; an unborn start is the empty tree. */
+function treeIds(observe: Observe, startHead: string | null, currentHead: string): { start: string; current: string } | null {
+  const revisions = startHead ? [`${startHead}^{tree}`, `${currentHead}^{tree}`] : [`${currentHead}^{tree}`];
+  const result = observe(["rev-parse", ...revisions]);
+  const ids = result.ok ? result.stdout.split("\n").filter(Boolean) : [];
+  if (ids.length !== revisions.length || !ids.every((id) => OBJECT_ID.test(id))) {
+    return null;
+  }
+  const start = startHead ? ids[0] : EMPTY_TREE[currentHead.length];
+  return start ? { start, current: ids[ids.length - 1] } : null;
+}
+
+/**
+ * HEAD's tree differs from SessionStart's. Walk the HEAD reflog back to the
+ * SessionStart revision: only commits made in this worktree after the last
+ * checkout, reset, merge or rebase are this session's committed work; content
+ * that such a move brought in is not, and cannot be told apart from later
+ * uncommitted edits either, so that case is "unknown".
+ */
+function committedChange(observe: Observe, startHead: string | null, currentHead: string, currentTree: string, since: number): GitChange {
+  // reflog show falls back to the branch log when this worktree's HEAD log is missing.
+  if (!observe(["reflog", "exists", "HEAD"]).ok) return "unknown";
+  const reflog = observe([
+    "reflog", "show", `-n${MAX_SESSION_REFLOG_ENTRIES + 1}`, "--date=unix", "--format=%H%x00%T%x00%P%x00%gD%x00%gs", "HEAD",
+  ]);
+  if (!reflog.ok) return "unknown";
+  const entries: Array<{ oid: string; tree: string; parent: string | null; at: number; action: string }> = [];
+  for (const line of reflog.stdout.split("\n")) {
+    if (!line) continue;
+    const [oid, tree, parents, selector, action, ...rest] = line.split("\0");
+    const at = /^HEAD@\{(\d+)\}$/.exec(selector ?? "")?.[1];
+    const parentIds = parents ? parents.split(" ") : [];
+    if (!OBJECT_ID.test(oid) || !OBJECT_ID.test(tree ?? "") || !parentIds.every((id) => OBJECT_ID.test(id)) ||
+        !at || action === undefined || rest.length > 0) {
+      return "unknown";
+    }
+    entries.push({ oid, tree, parent: parentIds[0] ?? null, at: Number(at), action });
+  }
+  if (entries.length === 0 || entries.length > MAX_SESSION_REFLOG_ENTRIES + 1 ||
+      entries[0].oid !== currentHead || entries[0].tree !== currentTree) {
+    return "unknown";
+  }
+  // Newest first: the first entry older than SessionStart is HEAD as the baseline saw it.
+  const boundary = entries.findIndex((entry) => entry.at < since);
+  if (boundary === -1) {
+    // No pre-session entry survives (a new repository, or gc expired it), so
+    // the oldest session entry must itself start from the baseline: a first
+    // commit of an unborn repository, or a commit whose parent is the baseline.
+    const oldest = entries[entries.length - 1];
+    const startsAtBaseline = oldest.action.startsWith("commit (initial): ")
+      ? startHead === null
+      : oldest.action.startsWith("commit: ") && oldest.parent === startHead;
+    if (entries.length > MAX_SESSION_REFLOG_ENTRIES || !startsAtBaseline) {
+      return "unknown";
+    }
+  } else if (entries[boundary].oid !== startHead) {
+    return "unknown";
+  }
+  const session = boundary === -1 ? entries : entries.slice(0, boundary);
+  // A non-commit entry that moved HEAD (old and new differ) brought in content from elsewhere.
+  const lastMove = session.findIndex((entry, i) => !COMMIT_ACTION.test(entry.action) && entries[i + 1]?.oid !== entry.oid);
+  if (lastMove === -1) return "changed";
+  return session[lastMove].tree === currentTree ? "unknown" : "changed";
+}
+
+/**
+ * Compare the working tree containing `cwd` with `baseline`, taken at unix
+ * time `since`. "unknown" means Git could not be read or the evidence is
+ * ambiguous; callers stay silent on it.
+ */
 export function gitChangeSince(
   cwd: string,
   baseline: GitSnapshot,
@@ -322,22 +401,16 @@ export function gitChangeSince(
   if (!current) {
     return "unknown";
   }
+  const worktreeChange = current.worktree === baseline.worktree ? "unchanged" : "changed";
   if (current.head === baseline.head) {
-    return current.worktree === baseline.worktree ? "unchanged" : "changed";
+    return worktreeChange;
   }
   if (!current.head) return "unknown";
-  const observe = (args: string[]) => git(cwd, args, deadline - performance.now(), 256 * 1024);
-  // reflog show falls back to the branch log when this worktree's HEAD log is missing.
-  if (!observe(["reflog", "exists", "HEAD"]).ok) return "unknown";
-  const reflog = observe(["reflog", "show", "-1", "--date=unix", "--format=%H%x00%gD%x00%gs", "HEAD"]);
-  const [oid, selector, action] = reflog.stdout.trimEnd().split("\0");
-  const timestamp = /^HEAD@\{(\d+)\}$/.exec(selector ?? "")?.[1];
-  if (!reflog.ok || oid !== current.head || !timestamp || Number(timestamp) < since ||
-      !/^commit(?: \((?:initial|amend)\))?: /.test(action ?? "")) {
-    return "unknown";
-  }
-  const revisions = baseline.head ? [baseline.head, current.head] : ["--root", current.head];
-  const difference = observe(["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "--ignore-submodules=all", "-r", "-z", ...revisions]);
-  if (!difference.ok || (difference.stdout && !difference.stdout.endsWith("\0"))) return "unknown";
-  return difference.stdout ? "changed" : "unchanged";
+  const observe: Observe = (args) => git(cwd, args, deadline - performance.now(), 256 * 1024);
+  const trees = treeIds(observe, baseline.head, current.head);
+  if (!trees) return "unknown";
+  // An empty commit or message-only amend keeps the tree, so the status
+  // records still describe the same content and the fingerprints compare.
+  if (trees.start === trees.current) return worktreeChange;
+  return committedChange(observe, baseline.head, current.head, trees.current, since);
 }
