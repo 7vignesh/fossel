@@ -141,8 +141,9 @@ layers tell it how, and each works without the others:
 - **`AGENTS.md`**: `fossel init` writes a short marked block that repeats the
   essentials for clients that read rule files but not server instructions.
 - **Hooks** (`fossel init --hooks`): `fossel hook <event>` loads context at
-  session start and on the first real prompt, and nudges once at `Stop` when
-  files changed but nothing was saved. Every hook exits 0 on any failure, and
+  session start and on the first real prompt, and reminds once at `Stop` when
+  Git shows repository changes since the session's `SessionStart` baseline and
+  no memory activity was observed. Every hook exits 0 on any failure, and
   Claude Code's `stop_hook_active` flag ends the nudge before it can loop.
 
 By default the server registers five tools (`tool-surface.ts`) so agents pick
