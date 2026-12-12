@@ -22,6 +22,34 @@ export interface HookSessionState {
   pendingPromptAt?: number;
 }
 
+/**
+ * How long a captured Cursor prompt may wait for its postToolUse. The first tool
+ * call of a turn normally follows within seconds, but it can be a long build or
+ * test run; past this, the prompt belongs to work that has moved on.
+ */
+export const PENDING_PROMPT_TTL_SECONDS = 30 * 60;
+
+/** The queued prompt, or undefined when it is missing, malformed, from the future or expired. */
+export function freshPendingPrompt(
+  state: HookSessionState,
+  now: number,
+): string | undefined {
+  const { pendingPrompt, pendingPromptAt } = state;
+  if (typeof pendingPrompt !== "string" || typeof pendingPromptAt !== "number") {
+    return undefined;
+  }
+  const age = now - pendingPromptAt;
+  return age >= 0 && age <= PENDING_PROMPT_TTL_SECONDS ? pendingPrompt : undefined;
+}
+
+/** Drop the queued prompt. Returns true when there was anything to drop. */
+export function clearPendingPrompt(state: HookSessionState): boolean {
+  const had = "pendingPrompt" in state || "pendingPromptAt" in state;
+  delete state.pendingPrompt;
+  delete state.pendingPromptAt;
+  return had;
+}
+
 export function defaultHookStateDir(): string {
   const override = process.env.FOSSEL_HOOK_STATE_DIR?.trim();
   if (override) {

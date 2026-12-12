@@ -5,7 +5,9 @@ import { fetchRepoContext, formatContext, type ContextRow } from "./context.js";
 import { findStaleFileRefs, findUnverifiedFileRefs } from "./file-refs.js";
 import { changedFiles } from "./git.js";
 import {
+  clearPendingPrompt,
   createHookState,
+  freshPendingPrompt,
   loadHookState,
   saveHookState,
   type HookSessionState,
@@ -457,10 +459,17 @@ export function runHook(options: RunHookOptions): string | null {
       if (client !== "cursor") {
         return null;
       }
-      const prompt = payloadPrompt(payload, env);
+      // One recall per session: once it has run, no later prompt is stored and
+      // any leftover from an older state is dropped.
+      const prompt = state.promptRecallDone ? "" : payloadPrompt(payload, env);
       if (isSubstantivePrompt(prompt)) {
         state.pendingPrompt = prompt;
         state.pendingPromptAt = now;
+        saveHookState(state, options.stateDir);
+      } else if (
+        (state.promptRecallDone || !freshPendingPrompt(state, now)) &&
+        clearPendingPrompt(state)
+      ) {
         saveHookState(state, options.stateDir);
       }
       return null;
@@ -506,21 +515,20 @@ export function runHook(options: RunHookOptions): string | null {
     if (kind === "post_tool_use") {
       // Cursor injects the first-prompt recall here because beforeSubmitPrompt
       // cannot add context. Other clients do not use this event for recall.
-      if (client !== "cursor" || state.promptRecallDone) {
+      if (client !== "cursor") {
         return null;
       }
-      const prompt = state.pendingPrompt;
+      const prompt = state.promptRecallDone
+        ? undefined
+        : freshPendingPrompt(state, now);
       if (!prompt || !isSubstantivePrompt(prompt)) {
-        if (state.pendingPrompt) {
-          state.pendingPrompt = undefined;
-          state.pendingPromptAt = undefined;
+        if (clearPendingPrompt(state)) {
           saveHookState(state, options.stateDir);
         }
         return null;
       }
       state.promptRecallDone = true;
-      state.pendingPrompt = undefined;
-      state.pendingPromptAt = undefined;
+      clearPendingPrompt(state);
       const repo = resolveRepo(cwd, db).canonical;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,

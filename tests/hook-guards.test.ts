@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { installHookConfigs } from "../src/lib/hook-config.js";
 import { parseHookPayload, runHook } from "../src/lib/hook.js";
+import { PENDING_PROMPT_TTL_SECONDS } from "../src/lib/hook-state.js";
 import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
 
 let dir: string;
@@ -37,7 +38,15 @@ afterEach(() => {
 });
 
 const hook = (eventArg: string, payload: Record<string, unknown>, now = 1_000) =>
-  runHook({ eventArg, payload: { cwd: repo, ...payload }, db: t.db, stateDir, now, env: {} });
+  runHook({
+    eventArg,
+    payload: { cwd: repo, ...payload },
+    db: t.db,
+    stateDir,
+    now,
+    env: {},
+    updateNotice: { statePath: join(dir, "version.json") },
+  });
 
 test("Claude Stop nudges once per session when files changed and nothing was saved", () => {
   hook("claude:SessionStart", { session_id: "s1" });
@@ -210,4 +219,195 @@ test("malformed hook stdin never creates the database; a valid empty object stil
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stdout, "");
   assert.ok(existsSync(freshDb), "an empty object is a valid payload and runs the event");
+});
+
+const NOTE = "Quokka deploys use the zephyr lattice runbook";
+const recallPrompt = (marker: string) => `How do quokka deploys use the zephyr lattice runbook? ${marker}`;
+const cursor = (event: string, conversation: string, payload: Record<string, unknown> = {}, now = 1_000) =>
+  hook(`cursor:${event}`, { conversation_id: conversation, ...payload }, now);
+const injected = (output: string | null) => (JSON.parse(output ?? "{}") as { additional_context?: string }).additional_context ?? "";
+
+function sessionFile(sessionId: string): { path: string; raw: string; state: Record<string, unknown> } {
+  for (const name of existsSync(stateDir) ? readdirSync(stateDir) : []) {
+    const path = join(stateDir, name);
+    const raw = readFileSync(path, "utf8");
+    try {
+      const state = JSON.parse(raw) as Record<string, unknown>;
+      if (state.sessionId === sessionId) return { path, raw, state };
+    } catch {
+      // Another session's deliberately corrupted file.
+    }
+  }
+  throw new Error(`no state file for ${sessionId}`);
+}
+
+const allStateText = () =>
+  existsSync(stateDir) ? readdirSync(stateDir).map((name) => readFileSync(join(stateDir, name), "utf8")).join("\n") : "";
+
+test("Cursor recall consumes the first substantive prompt once and leaves no prompt text on disk", () => {
+  cursor("sessionStart", "c1");
+  insertMemory(t.db, "app", NOTE);
+  const prompt = recallPrompt("PROMPT-MARKER-A1");
+  assert.equal(cursor("beforeSubmitPrompt", "c1", { prompt }, 1_010), null);
+  assert.equal(sessionFile("c1").state.pendingPrompt, prompt);
+  assert.equal(sessionFile("c1").state.pendingPromptAt, 1_010);
+
+  assert.match(injected(cursor("postToolUse", "c1", {}, 1_020)), /zephyr lattice runbook/);
+  const consumed = sessionFile("c1");
+  assert.equal(consumed.state.promptRecallDone, true);
+  assert.equal("pendingPrompt" in consumed.state, false);
+  assert.equal("pendingPromptAt" in consumed.state, false);
+  assert.doesNotMatch(consumed.raw, /PROMPT-MARKER-A1/);
+
+  assert.equal(cursor("postToolUse", "c1", {}, 1_030), null, "no duplicate injection");
+  assert.equal(cursor("stop", "c1", {}, 1_040), null, "Cursor Stop stays silent");
+  assert.equal(sessionFile("c1").raw, consumed.raw, "neither event rewrites the state");
+});
+
+test("Cursor never stores a prompt submitted after first recall completed", () => {
+  insertMemory(t.db, "app", NOTE);
+  cursor("beforeSubmitPrompt", "c2", { prompt: recallPrompt("PROMPT-MARKER-D1") }, 1_000);
+  assert.ok(cursor("postToolUse", "c2", {}, 1_010));
+  const done = sessionFile("c2").raw;
+
+  assert.equal(cursor("beforeSubmitPrompt", "c2", { prompt: recallPrompt("PROMPT-MARKER-D2") }, 1_020), null);
+  assert.equal(sessionFile("c2").raw, done, "the later prompt is not written");
+  assert.equal(cursor("postToolUse", "c2", {}, 1_030), null);
+  assert.doesNotMatch(allStateText(), /PROMPT-MARKER-D2/);
+});
+
+test("Cursor zero-match recall still clears the pending prompt", () => {
+  cursor("sessionStart", "c3");
+  cursor("beforeSubmitPrompt", "c3", { prompt: "Explain the unmatched gizmo pipeline PROMPT-MARKER-E1" }, 1_010);
+  assert.equal(cursor("postToolUse", "c3", {}, 1_020), null);
+  const { raw, state } = sessionFile("c3");
+  assert.equal(state.promptRecallDone, true);
+  assert.doesNotMatch(raw, /PROMPT-MARKER-E1|pendingPrompt/);
+});
+
+test("Cursor discards an expired pending prompt and captures a fresh one after it", () => {
+  insertMemory(t.db, "app", NOTE);
+  const expired = 1_000 + PENDING_PROMPT_TTL_SECONDS + 1;
+
+  cursor("beforeSubmitPrompt", "c4", { prompt: recallPrompt("PROMPT-MARKER-F1") }, 1_000);
+  assert.equal(cursor("postToolUse", "c4", {}, expired), null, "an expired prompt is not injected");
+  const stale = sessionFile("c4");
+  assert.equal(stale.state.promptRecallDone, false, "expiry does not use up the session's recall");
+  assert.doesNotMatch(stale.raw, /PROMPT-MARKER-F1|pendingPrompt/);
+
+  cursor("beforeSubmitPrompt", "c4", { prompt: recallPrompt("PROMPT-MARKER-G1") }, expired + 10);
+  assert.match(injected(cursor("postToolUse", "c4", {}, expired + 20)), /zephyr lattice runbook/);
+  assert.doesNotMatch(sessionFile("c4").raw, /PROMPT-MARKER-G1/);
+
+  cursor("beforeSubmitPrompt", "c5", { prompt: recallPrompt("PROMPT-MARKER-F2") }, 1_000);
+  assert.equal(cursor("beforeSubmitPrompt", "c5", { prompt: "ok" }, expired), null);
+  assert.doesNotMatch(sessionFile("c5").raw, /PROMPT-MARKER-F2/, "the next capture event also removes it");
+
+  cursor("beforeSubmitPrompt", "c6", { prompt: recallPrompt("PROMPT-MARKER-F3") }, 1_000);
+  assert.ok(cursor("postToolUse", "c6", {}, 1_000 + PENDING_PROMPT_TTL_SECONDS), "still valid at the limit");
+});
+
+test("Cursor ignores missing, malformed or future pending timestamps and recovers on fresh input", () => {
+  insertMemory(t.db, "app", NOTE);
+  const variants: Array<Record<string, unknown>> = [
+    { pendingPromptAt: undefined },
+    { pendingPromptAt: "1000" },
+    { pendingPromptAt: null },
+    { pendingPromptAt: 1_000 + 10 * PENDING_PROMPT_TTL_SECONDS },
+    { pendingPrompt: 42 },
+    { pendingPrompt: ["PROMPT-MARKER-H"] },
+  ];
+  for (const [i, patch] of variants.entries()) {
+    const id = `h${i}`;
+    cursor("beforeSubmitPrompt", id, { prompt: recallPrompt(`PROMPT-MARKER-H${i}`) }, 1_000);
+    const { path, state } = sessionFile(id);
+    writeFileSync(path, JSON.stringify({ ...state, ...patch }));
+
+    assert.equal(cursor("postToolUse", id, {}, 1_010), null, `variant ${i}`);
+    const after = sessionFile(id);
+    assert.doesNotMatch(after.raw, /PROMPT-MARKER-H|pendingPrompt/, `variant ${i} left pending data`);
+    assert.equal(after.state.promptRecallDone, false, `variant ${i}`);
+
+    cursor("beforeSubmitPrompt", id, { prompt: recallPrompt("fresh") }, 1_020);
+    assert.ok(cursor("postToolUse", id, {}, 1_030), `variant ${i}: fresh input still recalls`);
+  }
+});
+
+test("Cursor removes leftover prompt text from an already completed session state", () => {
+  const cases: Array<[string, string, Record<string, unknown>]> = [
+    ["l1", "postToolUse", {}],
+    ["l2", "beforeSubmitPrompt", { prompt: "ok" }],
+    ["l3", "beforeSubmitPrompt", { prompt: recallPrompt("PROMPT-MARKER-I-NEW") }],
+  ];
+  for (const [id, event, payload] of cases) {
+    cursor("sessionStart", id);
+    const { path, state } = sessionFile(id);
+    const legacy = { ...state, promptRecallDone: true, pendingPrompt: "Old task PROMPT-MARKER-I-OLD", pendingPromptAt: 1_000 };
+    writeFileSync(path, JSON.stringify(legacy));
+
+    assert.equal(cursor(event, id, payload, 1_010), null, `${id} ${event}`);
+    const after = sessionFile(id);
+    assert.doesNotMatch(after.raw, /PROMPT-MARKER-I|pendingPrompt/, `${id} ${event}`);
+    assert.equal(after.state.promptRecallDone, true);
+  }
+});
+
+test("Cursor keeps two conversations' pending prompts separate", () => {
+  cursor("sessionStart", "ca");
+  cursor("sessionStart", "cb");
+  insertMemory(t.db, "app", NOTE);
+  cursor("beforeSubmitPrompt", "ca", { prompt: recallPrompt("PROMPT-MARKER-JA") }, 1_010);
+  cursor("beforeSubmitPrompt", "cb", { prompt: recallPrompt("PROMPT-MARKER-JB") }, 1_010);
+
+  assert.match(injected(cursor("postToolUse", "ca", {}, 1_020)), /zephyr lattice runbook/);
+  assert.doesNotMatch(sessionFile("ca").raw, /PROMPT-MARKER-J/);
+  assert.equal(sessionFile("cb").state.pendingPrompt, recallPrompt("PROMPT-MARKER-JB"));
+  assert.equal(sessionFile("cb").state.promptRecallDone, false);
+
+  assert.match(injected(cursor("postToolUse", "cb", {}, 1_030)), /zephyr lattice runbook/);
+  assert.doesNotMatch(allStateText(), /PROMPT-MARKER-J/);
+});
+
+test("Cursor acknowledgements neither queue a prompt nor disturb a queued one", () => {
+  insertMemory(t.db, "app", NOTE);
+  assert.equal(cursor("beforeSubmitPrompt", "k1", { prompt: "ok" }, 1_000), null);
+  assert.equal(existsSync(stateDir), false, "an acknowledgement alone writes no state");
+
+  cursor("beforeSubmitPrompt", "k1", { prompt: recallPrompt("PROMPT-MARKER-K1") }, 1_010);
+  const queued = sessionFile("k1").raw;
+  for (const ack of ["thanks", "/help", "..."]) {
+    assert.equal(cursor("beforeSubmitPrompt", "k1", { prompt: ack }, 1_020), null);
+  }
+  assert.equal(sessionFile("k1").raw, queued, "acknowledgements keep the queued prompt without rewriting it");
+  assert.match(injected(cursor("postToolUse", "k1", {}, 1_030)), /zephyr lattice runbook/);
+});
+
+test("Cursor fails open on a corrupted session file and recovers on fresh input", () => {
+  insertMemory(t.db, "app", NOTE);
+  cursor("beforeSubmitPrompt", "m1", { prompt: recallPrompt("PROMPT-MARKER-M1") }, 1_000);
+  const { path } = sessionFile("m1");
+  for (const garbage of ["{not json", "[]", JSON.stringify({ version: 1, sessionId: "m1" })]) {
+    writeFileSync(path, garbage);
+    assert.equal(cursor("postToolUse", "m1", {}, 1_010), null, garbage);
+    assert.equal(readFileSync(path, "utf8"), garbage, "not rewritten without new input");
+  }
+  cursor("beforeSubmitPrompt", "m1", { prompt: recallPrompt("PROMPT-MARKER-M2") }, 1_020);
+  assert.match(injected(cursor("postToolUse", "m1", {}, 1_030)), /zephyr lattice runbook/);
+  assert.doesNotMatch(readFileSync(path, "utf8"), /PROMPT-MARKER-M/);
+});
+
+test("fossel hook: the Cursor CLI sequence leaves no later prompt on disk", { timeout: 120_000 }, () => {
+  const cli = isolatedHookCli(t.path);
+  const send = (event: string, payload: Record<string, unknown> = {}) => {
+    const r = cli(`cursor:${event}`, JSON.stringify({ conversation_id: "cli-1", cwd: repo, ...payload }));
+    assert.equal(r.status, 0, `${event}: ${r.stderr}`);
+    return r.stdout;
+  };
+  assert.equal(send("sessionStart"), "");
+  insertMemory(t.db, "app", NOTE);
+  assert.equal(send("beforeSubmitPrompt", { prompt: recallPrompt("PROMPT-MARKER-CLI1") }), "");
+  assert.match(injected(send("postToolUse")), /zephyr lattice runbook/);
+  assert.equal(send("beforeSubmitPrompt", { prompt: recallPrompt("PROMPT-MARKER-CLI2") }), "");
+  assert.equal(send("postToolUse"), "");
+  assert.doesNotMatch(allStateText(), /PROMPT-MARKER-CLI/);
 });

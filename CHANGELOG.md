@@ -14,6 +14,14 @@ All notable changes to Fossel are recorded in this file.
   exits 0 with no output before touching any of them, and creates no database.
   A valid object, including `{}`, and zero-byte stdin (no payload sent) behave
   as before.
+- **Cursor no longer keeps prompt text in the session file after recall
+  (#185).** `beforeSubmitPrompt` stored every later substantive prompt even
+  after the session's one recall had run, and `postToolUse` then returned
+  early, leaving that text on disk. A later prompt is now never stored, and
+  leftovers in older states are removed on the next Cursor event. A captured
+  prompt now expires after 30 minutes (`PENDING_PROMPT_TTL_SECONDS`) without
+  being injected; an expired, missing or malformed timestamp is ignored and a
+  fresh prompt is captured normally.
 
 ## [2.3.2] - 2026-12-07 - Security hardening and trusted publishing
 
