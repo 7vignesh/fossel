@@ -572,7 +572,7 @@ Latency: 8692 us
 
 The entry point used by client hooks. It reads one JSON payload on stdin, writes the client-specific response, and fails open (exit 0, no output) on any error. `SessionStart` loads a small context; the first substantive prompt performs query-relevant recall; `Stop` can nudge once when the working tree changed but no memory was saved. It supports Claude Code and Kiro (`SessionStart`, `UserPromptSubmit`, `Stop`) and Cursor (`sessionStart`, `beforeSubmitPrompt`, `postToolUse`).
 
-Cursor's `beforeSubmitPrompt` cannot inject context, so Fossel captures the prompt there and injects on the next `postToolUse`. The captured prompt stays in the session file only until that injection, at most 30 minutes, and is never stored once the session's recall has run. Claude Code's `Stop` payload with `stop_hook_active: true` exits immediately, and the per-session flag prevents a second nudge.
+Cursor's `beforeSubmitPrompt` cannot inject context, so Fossel captures the prompt there and injects on the next `postToolUse`. The captured prompt is eligible for recall for up to 30 minutes. Fossel clears it from the session file once it is used, or when a later Cursor hook event finds it expired; if no further event occurs (for example, Cursor is closed), the expired prompt text can remain in the local session file. Once the session's recall has run, later prompts are not queued. Claude Code's `Stop` payload with `stop_hook_active: true` exits immediately, and the per-session flag prevents a second nudge.
 
 Per-session state lives in `~/.fossel/hook-state`; set `FOSSEL_HOOK_STATE_DIR` to relocate it.
 

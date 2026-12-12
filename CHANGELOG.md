@@ -19,8 +19,11 @@ All notable changes to Fossel are recorded in this file.
   after the session's one recall had run, and `postToolUse` then returned
   early, leaving that text on disk. A later prompt is now never stored, and
   leftovers in older states are removed on the next Cursor event. A captured
-  prompt now expires after 30 minutes (`PENDING_PROMPT_TTL_SECONDS`) without
-  being injected; an expired, missing or malformed timestamp is ignored and a
+  prompt is now eligible for recall for up to 30 minutes
+  (`PENDING_PROMPT_TTL_SECONDS`) and is never injected after that. Cleanup is
+  event-driven: the next Cursor hook event that finds the prompt expired clears
+  it, and if no further event occurs the expired text can remain in the local
+  session file. An expired, missing or malformed timestamp is ignored and a
   fresh prompt is captured normally.
 
 ## [2.3.2] - 2026-12-07 - Security hardening and trusted publishing
