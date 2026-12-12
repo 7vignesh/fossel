@@ -3,7 +3,7 @@ import childProcess, { spawnSync, type SpawnSyncReturns } from "node:child_proce
 import fs, { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import {
   changedFiles,
@@ -208,9 +208,14 @@ test("gitSnapshot rejects a file that grows beyond its byte budget or disappears
   writeFileSync(path, "small");
   const original = fs.lstatSync;
   let disappear = false;
+  let inject = true;
+  let mutations = 0;
   t.mock.method(fs, "lstatSync", (...args: Parameters<typeof fs.lstatSync>) => {
     const before = Reflect.apply(original, fs, args);
-    if (String(args[0]) === path) {
+    // Git may canonicalize a temp-root alias or its casing; this fixture contains only this file.
+    if (inject && basename(String(args[0])) === "racing.txt") {
+      inject = false;
+      mutations++;
       if (disappear) rmSync(path);
       else writeFileSync(path, Buffer.alloc(MAX_GIT_SNAPSHOT_BYTES + 1));
     }
@@ -219,9 +224,12 @@ test("gitSnapshot rejects a file that grows beyond its byte budget or disappears
   syncBuiltinESMExports();
   try {
     assert.equal(gitSnapshot(dir), null, "growth after stat must not result in an unbounded read");
+    assert.equal(mutations, 1, "the oversized-file race was injected");
     writeFileSync(path, "small");
     disappear = true;
+    inject = true;
     assert.equal(gitSnapshot(dir), null, "file vanished");
+    assert.equal(mutations, 2, "the disappearing-file race was injected");
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
