@@ -409,7 +409,7 @@ export function runHook(options: RunHookOptions): string | null {
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
 
     if (kind === "stop") {
-      if (client === "cursor") {
+      if (client !== "claude" && client !== "kiro") {
         return null;
       }
       const state = loadHookState(sessionId, cwd, options.stateDir);
@@ -449,7 +449,7 @@ export function runHook(options: RunHookOptions): string | null {
       const repo = resolveRepo(cwd, db).canonical;
       const rows = fetchRepoContext(db, repo, 5);
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
-      if (client !== "cursor") {
+      if (client === "claude" || client === "kiro") {
         const baseline = gitSnapshot(cwd);
         if (baseline) {
           state.gitBaseline = baseline;

@@ -520,6 +520,24 @@ test("A branch switch alone is not reported as work", () => {
   assert.ok(reminded(stop("new-branch")), "commits created during the session still count");
 });
 
+test("Stop ignores checkout of a recent existing commit, including detached HEAD", () => {
+  git("branch", "starting");
+  git("checkout", "-qb", "recent");
+  edit("recent.ts", "export const recent = 1;\n");
+  gitIn(repo, IN_SESSION, "add", "recent.ts");
+  gitIn(repo, IN_SESSION, "commit", "-qm", "recent work already present on another branch");
+  const recent = git("rev-parse", "HEAD").trim();
+  git("checkout", "-q", "starting");
+
+  start("recent-checkout");
+  gitIn(repo, IN_SESSION, "checkout", "-q", "recent");
+  assert.equal(stop("recent-checkout"), null, "a recent timestamp alone does not prove in-session work");
+  git("checkout", "-q", "starting");
+  start("detached-checkout");
+  gitIn(repo, IN_SESSION, "checkout", "-q", "--detach", recent);
+  assert.equal(stop("detached-checkout"), null, "detached checkout is not work either");
+});
+
 test("Stop stays quiet without a trustworthy SessionStart baseline", () => {
   hook("claude:UserPromptSubmit", { session_id: "prompt-only", prompt: "Explain the build pipeline" }, START);
   assert.equal("gitBaseline" in sessionFile("prompt-only").state, false, "a prompt creates state without a baseline");
@@ -686,4 +704,16 @@ test("Stop works on an unborn branch, before the first commit", () => {
   gitIn(fresh, IN_SESSION, "add", "draft.txt");
   gitIn(fresh, IN_SESSION, "commit", "-qm", "first commit, made during the session");
   assert.ok(reminded(stop("unborn-commit", fresh)), "the first commit counts as observed work");
+});
+
+test("Stop requires a real committed-tree change and a readable local reflog for moved HEAD", () => {
+  start("empty-commit");
+  gitIn(repo, IN_SESSION, "commit", "--allow-empty", "-qm", "no file changes");
+  assert.equal(stop("empty-commit"), null, "commit metadata alone is not a repository change");
+
+  start("missing-reflog");
+  edit("a.ts", "export const a = 'committed work';\n");
+  gitIn(repo, IN_SESSION, "commit", "-qam", "in-session work");
+  rmSync(join(repo, ".git", "logs", "HEAD"));
+  assert.equal(stop("missing-reflog"), null, "without the reflog the changed HEAD could be a checkout");
 });

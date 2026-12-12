@@ -19,8 +19,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readlinkSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 
 const GIT_TIMEOUT_MS = 3000;
 
@@ -34,16 +34,20 @@ interface GitResult {
 }
 
 /** Run a git command in `cwd`, swallowing every failure mode into ok:false. */
-function git(cwd: string, args: string[]): GitResult {
+function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer = 1024 * 1024): GitResult {
+  if (timeout <= 0) {
+    return { ok: false, stdout: "" };
+  }
   try {
     const result = spawnSync("git", args, {
       cwd,
       encoding: "utf8",
-      timeout: GIT_TIMEOUT_MS,
+      timeout: Math.ceil(timeout),
+      maxBuffer,
       // Silence git's stderr; we only care about status + stdout.
       stdio: ["ignore", "pipe", "ignore"],
     });
-    if (result.status !== 0 || typeof result.stdout !== "string") {
+    if (result.error || result.status !== 0 || typeof result.stdout !== "string") {
       return { ok: false, stdout: "" };
     }
     return { ok: true, stdout: result.stdout };
@@ -171,82 +175,131 @@ function statusEntry(record: string): { path: string; hash: boolean } | null {
   // `1 XY sub mH mI mW hH hI path` and `u XY sub m1 m2 m3 mW h1 h2 h3 path`.
   const fieldCount = record.startsWith("1 ") ? 8 : record.startsWith("u ") ? 10 : 0;
   const fields = record.split(" ");
-  if (fieldCount === 0 || fields.length <= fieldCount) {
+  const modeEnd = fieldCount === 8 ? 6 : 7;
+  if (
+    fieldCount === 0 || fields.length <= fieldCount ||
+    !/^[.MADRCUT]{2}$/.test(fields[1]) || fields[2] !== "N..." ||
+    !fields.slice(3, modeEnd).every((mode) => /^[0-7]{6}$/.test(mode)) ||
+    !fields.slice(modeEnd, fieldCount).every((oid) => OBJECT_ID.test(oid))
+  ) {
     return null;
   }
   const worktreeStatus = fields[1][1];
-  const submodule = fields[2].startsWith("S");
   return {
     path: fields.slice(fieldCount).join(" "),
     // "." means the working copy matches the index, whose blob id is already
     // in the record; a deleted file has nothing to read.
-    hash: !submodule && worktreeStatus !== "." && worktreeStatus !== "D",
+    hash: worktreeStatus !== "." && worktreeStatus !== "D",
   };
 }
 
-/**
- * Snapshot the working tree containing `cwd`, or null when it cannot be read
- * reliably: no git, not a repo, a timeout, unparseable or truncated output, a
- * file vanishing mid-read, or more than the entry/byte limits.
- */
-export function gitSnapshot(cwd: string): GitSnapshot | null {
+function fileFingerprint(path: string, budget: number, deadline: number): { hash: string; bytes: number } | null {
+  const before = lstatSync(path);
+  if (before.isSymbolicLink()) {
+    const target = readlinkSync(path);
+    const after = lstatSync(path);
+    return after.isSymbolicLink() && after.ino === before.ino && after.mtimeMs === before.mtimeMs && Buffer.byteLength(target) <= budget
+      ? { hash: `link:${target}`, bytes: Buffer.byteLength(target) }
+      : null;
+  }
+  if (!before.isFile() || before.size > budget) {
+    return null;
+  }
+  // Never follow a replacement symlink or block on a replacement FIFO.
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size !== before.size || opened.ino !== before.ino || opened.dev !== before.dev) {
+      return null;
+    }
+    const digest = createHash("sha256");
+    const chunk = Buffer.alloc(64 * 1024);
+    let bytes = 0;
+    while (bytes < before.size) {
+      if (performance.now() >= deadline) return null;
+      const n = readSync(fd, chunk, 0, Math.min(chunk.length, before.size - bytes), bytes);
+      if (n === 0) return null;
+      digest.update(chunk.subarray(0, n));
+      bytes += n;
+    }
+    const after = fstatSync(fd);
+    const current = lstatSync(path);
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs ||
+        current.ino !== before.ino || current.dev !== before.dev || current.mtimeMs !== before.mtimeMs) {
+      return null;
+    }
+    return { hash: digest.digest("hex"), bytes };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Null means the bounded observation failed or changed while being read. */
+export function gitSnapshot(cwd: string, deadline = performance.now() + GIT_TIMEOUT_MS): GitSnapshot | null {
   // Porcelain paths are relative to the worktree root, not to cwd.
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+  const observe = (directory: string, args: string[]) => git(directory, args, deadline - performance.now(), 256 * 1024);
+  const top = observe(cwd, ["rev-parse", "--show-toplevel"]);
   const root = top.ok ? top.stdout.trim() : "";
   if (!root) {
     return null;
   }
   // --no-optional-locks: never take index.lock away from a concurrent agent.
-  const status = git(root, [
+  const statusArgs = [
     "--no-optional-locks",
+    "-c", "core.fsmonitor=false",
     "status",
     "--porcelain=v2",
     "-z",
     "--branch",
     "--untracked-files=all",
     "--no-renames",
-  ]);
-  if (!status.ok || !status.stdout.endsWith("\0")) {
+  ];
+  const status = observe(root, statusArgs);
+  if (!status.ok || !status.stdout.endsWith("\0") || status.stdout.includes("\uFFFD")) {
     return null;
   }
   try {
     let head: string | null | undefined;
+    let branchSeen = false;
     const entries: string[] = [];
     let bytes = 0;
     for (const record of status.stdout.slice(0, -1).split("\0")) {
       if (record.startsWith("# ")) {
         if (record.startsWith("# branch.oid ")) {
+          if (head !== undefined) return null;
           const oid = record.slice("# branch.oid ".length);
-          head = oid === "(initial)" ? null : OBJECT_ID.test(oid) ? oid : undefined;
+          if (oid !== "(initial)" && !OBJECT_ID.test(oid)) return null;
+          head = oid === "(initial)" ? null : oid;
+        } else if (record.startsWith("# branch.head ")) {
+          if (branchSeen || !record.slice("# branch.head ".length)) return null;
+          branchSeen = true;
+        } else if (!/^# branch\.(?:upstream|ab) .+$/.test(record)) {
+          return null;
         }
         continue;
       }
       const entry = statusEntry(record);
-      if (!entry || entries.length >= MAX_GIT_SNAPSHOT_ENTRIES) {
+      if (!entry || !entry.path || isAbsolute(entry.path) || entries.length >= MAX_GIT_SNAPSHOT_ENTRIES || performance.now() >= deadline) {
         return null;
       }
+      const path = join(root, entry.path);
+      const local = relative(root, path);
+      if (local === ".." || local.startsWith("../") || local.startsWith("..\\")) return null;
       let content = "";
       if (entry.hash) {
-        const path = join(root, entry.path);
-        const stat = lstatSync(path);
-        if (stat.isSymbolicLink()) {
-          content = `link:${readlinkSync(path)}`;
-        } else if (stat.isDirectory()) {
-          // An untracked nested repository: its contents are not ours to read.
-          content = "dir";
-        } else {
-          bytes += stat.size;
-          if (!stat.isFile() || bytes > MAX_GIT_SNAPSHOT_BYTES) {
-            return null;
-          }
-          content = createHash("sha256").update(readFileSync(path)).digest("hex");
-        }
+        const file = fileFingerprint(path, MAX_GIT_SNAPSHOT_BYTES - bytes, deadline);
+        if (!file) return null;
+        bytes += file.bytes;
+        content = file.hash;
       }
       entries.push(`${record}\0${content}`);
     }
-    if (head === undefined) {
+    if (head === undefined || !branchSeen) {
       return null;
     }
+    // Catch index/HEAD changes during hashing instead of accepting a mixed snapshot.
+    const confirmed = observe(root, statusArgs);
+    if (!confirmed.ok || confirmed.stdout !== status.stdout || performance.now() >= deadline) return null;
     const digest = createHash("sha256");
     for (const entry of entries.sort()) {
       digest.update(entry).update("\0");
@@ -257,35 +310,34 @@ export function gitSnapshot(cwd: string): GitSnapshot | null {
   }
 }
 
-/**
- * Compare the working tree containing `cwd` with `baseline`, taken at unix
- * time `since`.
- *
- * With HEAD unchanged, any difference in the snapshot is a change. When HEAD
- * moved, only commits created since `since` and not reachable from the
- * baseline count: a checkout, reset or fast-forward onto existing commits
- * proves nothing about work done here, so it is "unknown" rather than a change.
- */
+/** HEAD moves need a local commit reflog entry, not just a recent commit on another branch. */
 export function gitChangeSince(
   cwd: string,
   baseline: GitSnapshot,
   since: number,
 ): GitChange {
-  const current = gitSnapshot(cwd);
+  if (!isGitSnapshot(baseline) || !Number.isSafeInteger(since) || since < 0) return "unknown";
+  const deadline = performance.now() + GIT_TIMEOUT_MS;
+  const current = gitSnapshot(cwd, deadline);
   if (!current) {
     return "unknown";
   }
   if (current.head === baseline.head) {
     return current.worktree === baseline.worktree ? "unchanged" : "changed";
   }
-  if (!current.head || !Number.isInteger(since)) {
+  if (!current.head) return "unknown";
+  const observe = (args: string[]) => git(cwd, args, deadline - performance.now(), 256 * 1024);
+  // reflog show falls back to the branch log when this worktree's HEAD log is missing.
+  if (!observe(["reflog", "exists", "HEAD"]).ok) return "unknown";
+  const reflog = observe(["reflog", "show", "-1", "--date=unix", "--format=%H%x00%gD%x00%gs", "HEAD"]);
+  const [oid, selector, action] = reflog.stdout.trimEnd().split("\0");
+  const timestamp = /^HEAD@\{(\d+)\}$/.exec(selector ?? "")?.[1];
+  if (!reflog.ok || oid !== current.head || !timestamp || Number(timestamp) < since ||
+      !/^commit(?: \((?:initial|amend)\))?: /.test(action ?? "")) {
     return "unknown";
   }
-  const args = ["rev-list", "--count", `--max-age=${since}`, current.head];
-  if (baseline.head) {
-    args.push(`^${baseline.head}`);
-  }
-  const result = git(cwd, args);
-  const count = result.ok ? result.stdout.trim() : "";
-  return /^[1-9]\d*$/.test(count) ? "changed" : "unknown";
+  const revisions = baseline.head ? [baseline.head, current.head] : ["--root", current.head];
+  const difference = observe(["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "--ignore-submodules=all", "-r", "-z", ...revisions]);
+  if (!difference.ok || (difference.stdout && !difference.stdout.endsWith("\0"))) return "unknown";
+  return difference.stdout ? "changed" : "unchanged";
 }
