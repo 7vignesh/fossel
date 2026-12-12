@@ -25,6 +25,21 @@ All notable changes to Fossel are recorded in this file.
   it, and if no further event occurs the expired text can remain in the local
   session file. An expired, missing or malformed timestamp is ignored and a
   fresh prompt is captured normally.
+- **The Stop reminder compares against a baseline taken at SessionStart
+  (#186).** It used to fire whenever the working tree was dirty at `Stop`, so
+  edits that predated the session triggered it and work committed during the
+  session (a clean tree) did not. A Claude Code or Kiro `SessionStart` now
+  records the HEAD commit and a SHA-256 fingerprint of the status and of every
+  changed file's contents; no paths, contents or diffs are stored. `Stop`
+  reminds when the fingerprint changed with HEAD unchanged, or when the latest
+  HEAD reflog entry records a commit during the session and the committed tree
+  changed. Status is checked again after bounded file hashing; a changing or
+  incomplete observation is discarded. Branch switches, checkouts onto
+  existing commits, states without a baseline (prompt-created, Cursor or from
+  an older version), unreadable Git and oversized trees stay quiet. The reminder
+  is only emitted once its one-shot flag is saved, and now says what was
+  observed: repository changes and no memory activity in the repository,
+  without claiming which agent made them.
 
 ## [2.3.2] - 2026-12-07 - Security hardening and trusted publishing
 
