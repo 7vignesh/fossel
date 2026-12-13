@@ -539,9 +539,121 @@ Reports on:
 - sibling keys that look like the same repo (offers a fix)
 - exact-duplicate memory clusters (suggests `fossel doctor --fix` or `dedupe_repo`)
 - memory notes that still mention deprecated repo keys
-- user-level MCP configs it finds, and whether each has a `fossel` entry: Claude Code (`~/.claude.json`), Codex CLI (`~/.codex/config.toml` or `$CODEX_HOME`), Pi (`~/.pi/agent/mcp.json`), Cursor (`~/.cursor/mcp.json`) and Claude Desktop. These are the files `init --global` writes, plus Claude Desktop. Project-level configs and other clients are not checked.
+- project and user MCP configuration for Claude Code, Codex CLI, Pi and Cursor, plus existing Claude Desktop user configuration. Paths match init, including `CODEX_HOME` for user Codex configuration.
+- project and user standalone hook configuration for Claude Code, Codex, Cursor and Kiro: complete registrations, missing events, malformed/unreadable files and uncertain or disabled handlers.
+- potential duplicate hook events for the same client across distinct files. Disjoint events, different clients and aliases of one physical file are not duplicates.
 
-Pass `--fix` to apply safe automated cleanup in one go: merge sibling repo keys, rewrite stale alias mentions, and remove exact-text duplicates. Without `--fix` it's read-only and exits non-zero on issues so it can run in CI.
+A healthy project-only setup no longer recommends a global installation. Client configuration results are informational: optional missing, partial or malformed setup does not independently change doctor’s exit status. The new inspection is read-only even with `--fix`; it never runs configured commands, changes trust or repairs client files. Doctor still initializes/resolves its memory database. Pass `--fix` for the existing database repairs: repo-key merges, stale mentions and exact duplicates; without it, database issues still exit nonzero.
+
+Examples of static inspection:
+
+```text
+Detected MCP config(s):
+  [project] Codex CLI: <project>/.codex/config.toml (fossel registered)
+Hook configuration(s):
+  [project] Codex: <project>/.codex/hooks.json (complete 3/3)
+```
+
+A partial project with only SessionStart/UserPromptSubmit is shown as `partial 2/3; missing Stop`. A user Stop handler is shown separately as `partial 1/3`; scopes are never combined into a fictional complete project install. If both sources contain Stop, doctor names it in `Potential duplicate Codex hook events: Stop`.
+
+Inspection reads regular config files only, at most 256 KiB per file. It recognizes supported literal Fossel hook commands (quotes/npx/mixed-case Codex prefixes), not arbitrary wrappers. Restricted/disabled/ambiguous handlers are uncertain rather than unqualified complete. Codex TOML inspection supports normal/quoted server sections, dotted keys and simple inline Fossel tables; comments and multiline-string examples are not registrations. Unsupported connection syntax is labeled uncertain, and a header alone is partial. Inline TOML hooks, system/plugin sources and other clients such as Gemini CLI, OpenCode and Windsurf are not inventoried. File presence/configuration cannot prove client trust, successful execution or delivered memory.
+
+#### Manual live Codex verification (pending)
+
+No trusted live Codex session was run for these diagnostics. Run this procedure manually only when Codex is available and a maintainer can review/trust the isolated hooks. Reference: [official Codex hooks](https://developers.openai.com/codex/hooks/). Do not equate CLI fixtures, doctor output or a model's plausible answer with hook-delivery evidence.
+
+From this Fossel checkout, enter a disposable Bash/Git Bash shell. These commands use the local build, never the published npx fallback:
+
+```bash
+bash
+export FOSSEL_SOURCE="$PWD"
+npm ci && npm run build
+export FOSSEL_CLI="$(node -p 'require("node:path").resolve("dist/cli.js")')"
+export VERIFY_ROOT="$(mktemp -d)"
+export VERIFY_PROJECT="$VERIFY_ROOT/project"
+export VERIFY_BIN="$VERIFY_ROOT/bin"
+export CODEX_HOME="$VERIFY_ROOT/codex"
+export HOME="$VERIFY_ROOT/home" USERPROFILE="$VERIFY_ROOT/home"
+export FOSSEL_DB_PATH="$VERIFY_ROOT/memory.db"
+export FOSSEL_HOOK_STATE_DIR="$VERIFY_ROOT/hook-state"
+export FOSSEL_WORKSPACE="$VERIFY_PROJECT"
+export FOSSEL_NO_UPDATE_NOTICE=1 FOSSEL_AGENT=synthetic-verification
+unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS
+mkdir -p "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME"
+node --input-type=module <<'JS'
+import { writeFileSync, chmodSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+const cli = process.env.FOSSEL_CLI;
+const bin = resolve(process.env.VERIFY_BIN);
+const shim = join(bin, 'fossel');
+writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`);
+chmodSync(shim, 0o700);
+if (process.platform === 'win32') {
+  writeFileSync(join(bin, 'fossel.cmd'), `@"${process.execPath}" "${cli}" %*\r\n`);
+}
+JS
+export PATH="$VERIFY_BIN:$PATH"
+command -v fossel
+node "$FOSSEL_CLI" --version
+codex --version
+git -C "$FOSSEL_SOURCE" rev-parse HEAD
+uname -a
+cd "$VERIFY_PROJECT"
+git init -q
+printf 'fixture baseline\n' > fixture.txt
+git add fixture.txt
+git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseline
+for key in FOSSEL_SOURCE FOSSEL_CLI VERIFY_ROOT VERIFY_PROJECT VERIFY_BIN CODEX_HOME HOME USERPROFILE FOSSEL_DB_PATH FOSSEL_HOOK_STATE_DIR FOSSEL_WORKSPACE FOSSEL_NO_UPDATE_NOTICE FOSSEL_AGENT PATH; do
+  printf 'export %s=%q\n' "$key" "${!key}"
+done > "$VERIFY_ROOT/environment.sh"
+```
+
+Record the exact Codex version, OS, Fossel SHA and launcher path. On native Windows, inspect `bin/fossel.cmd` too: Codex's default command shell uses it. The following function writes synthetic notes through the supported local MCP `remember` workflow, not direct SQLite edits. Define it in either terminal after sourcing the saved environment:
+
+```bash
+remember_fixture() {
+  (cd "$FOSSEL_SOURCE" && FOSSEL_SYNTHETIC_NOTE="$1" node --input-type=module <<'JS'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+const client = new Client({ name: 'synthetic-live-check', version: '1' });
+const transport = new StdioClientTransport({
+  command: process.execPath, args: [process.env.FOSSEL_CLI],
+  cwd: process.env.VERIFY_PROJECT, env: process.env
+});
+await client.connect(transport);
+try {
+  const result = await client.callTool({ name: 'remember', arguments: { note: process.env.FOSSEL_SYNTHETIC_NOTE } });
+  if (result.isError) throw new Error('Synthetic memory write failed');
+  console.log(result.content);
+} finally { await client.close(); }
+JS
+  )
+}
+remember_fixture 'This disposable repository uses the juniper runbook. LIVE-START-JUNIPER'
+fossel doctor
+fossel init --hooks --codex --no-mcp
+fossel doctor
+```
+
+1. Inspect `.codex/hooks.json` and the local launcher. Open Codex from this isolated project/environment, use `/hooks`, and explicitly review/trust only these synthetic-test handlers if desired. Restart/reload as required. Do not modify real user settings or auto-approve anything.
+2. Start a fresh session. Capture observable SessionStart hook evidence (client hook output/log/UI showing `LIVE-START-JUNIPER`), not a guessed answer or an explicit `get_context` call. **Do not submit the first substantive prompt yet.**
+3. In a second terminal, source the printed scratch location's `environment.sh`, define `remember_fixture` above, then run:
+
+   ```bash
+   remember_fixture 'The oriole dispatch retry interval in this disposable repo is 37 seconds. LIVE-TOPIC-ORIOLE'
+   ```
+
+   This second note must be inserted after SessionStart and absent from its output. Now ask Codex: “What is the repo-specific oriole dispatch retry interval?” Do not include the expected answer. Record UserPromptSubmit hook output containing the second marker, and repeat the question to verify there is no new hook injection. An answer of 37 alone is not proof; distinguish the hook's additional context from manual tool calls or other sources.
+4. For Stop, use separate fresh clean sessions with no intervening memory writes. First observe a harmless no-change turn with no reminder. Then start another clean session, request a harmless edit to tracked `fixture.txt`, and record the one-time Stop continuation if Git evidence permits it; the next Stop must be silent. Do not invent a durable memory to satisfy the reminder. If client hooks/logs do not expose sufficient evidence, mark the event unverified.
+5. Close the isolated Codex session. Remove only the scratch directory created above, then exit the disposable shell to restore the original environment:
+
+   ```bash
+   cd "$FOSSEL_SOURCE"
+   rm -rf -- "$VERIFY_ROOT"
+   exit
+   ```
+
+Report startup, prompt/repetition and Stop observations separately, including what could not be verified. Leave tracker #183 open for maintainer acceptance.
 
 ### `fossel stats`
 

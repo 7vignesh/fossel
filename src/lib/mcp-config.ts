@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { readConfigFile, type ClientConfigInspection, type ConfigStatus } from "./config-inspection.js";
 
 /**
  * Register Fossel's stdio MCP server with the coding harnesses installed on
@@ -206,6 +207,187 @@ function mergeToml(path: string, platform: NodeJS.Platform): MergeOutcome {
   const separator = !text ? "" : text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
   writeAtomic(path, `${text}${separator}${renderCodexTable(platform)}\n`);
   return "added";
+}
+
+interface Registration { status: ConfigStatus; reason?: string }
+
+function mcpRegistration(value: unknown): Registration {
+  if (!isObject(value)) return { status: "malformed", reason: "Fossel entry must be an object" };
+  if ((value.command !== undefined && typeof value.command !== "string") ||
+      (value.url !== undefined && typeof value.url !== "string") ||
+      (value.args !== undefined && (!Array.isArray(value.args) || !value.args.every(arg => typeof arg === "string"))) ||
+      (value.enabled !== undefined && typeof value.enabled !== "boolean") ||
+      (value.disabled !== undefined && typeof value.disabled !== "boolean") ||
+      (value.type !== undefined && typeof value.type !== "string") ||
+      (value.env !== undefined && (!isObject(value.env) || !Object.values(value.env).every(v => typeof v === "string")))) {
+    return { status: "malformed", reason: "invalid Fossel connection fields" };
+  }
+  if (value.type !== undefined && !["stdio", "http", "sse", "streamable-http"].includes(value.type as string)) return { status: "uncertain", reason: "unsupported MCP transport" };
+  if (typeof value.url === "string" && value.url.trim()) {
+    try { if (!["http:", "https:"].includes(new URL(value.url).protocol)) return { status: "malformed", reason: "invalid MCP URL" }; }
+    catch { return { status: "malformed", reason: "invalid MCP URL" }; }
+  }
+  if (value.enabled === false || value.disabled === true) return { status: "partial", reason: "Fossel entry is disabled" };
+  if ((typeof value.command === "string" && value.command.trim()) || (typeof value.url === "string" && value.url.trim())) {
+    return { status: "complete" };
+  }
+  return { status: "partial", reason: "Fossel entry lacks a nonempty command or URL" };
+}
+
+/** Logical statements only: discard comments and multiline-string examples without treating them as sections. */
+function tomlStatements(text: string): string[] | undefined {
+  const lines: string[] = [];
+  let current = "", quote = "", triple = false, depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (triple) {
+        if (text.slice(i, i + 3) === quote.repeat(3)) { quote = ""; triple = false; i += 2; }
+      } else {
+        if (c === "\n" || c === "\r") return undefined;
+        current += c;
+        if (c === "\\" && quote === '"') { current += text[++i] ?? ""; }
+        else if (c === quote) quote = "";
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      triple = text.slice(i, i + 3) === c.repeat(3);
+      if (triple) { current += '"__unsupported_multiline__"'; i += 2; }
+      else current += c;
+    } else if (c === "#") {
+      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
+    } else if (c === "\n" && depth === 0) {
+      if (current.trim()) lines.push(current.trim()); current = "";
+    } else {
+      if (c === "[" || c === "{") depth++;
+      if (c === "]" || c === "}") depth--;
+      if (depth < 0) return undefined;
+      current += c;
+    }
+  }
+  if (quote || depth !== 0) return undefined;
+  if (current.trim()) lines.push(current.trim());
+  return lines;
+}
+
+function tomlKeys(text: string): string[] | undefined {
+  if (!text || text.endsWith(".")) return undefined;
+  const key = /(?:([\w-]+)|"([^"\\]*)"|'([^']*)')(?:\s*\.\s*|$)/y;
+  const out: string[] = [];
+  while (key.lastIndex < text.length) {
+    const match = key.exec(text);
+    if (!match) return undefined;
+    out.push(match[1] ?? match[2] ?? match[3]);
+  }
+  return out;
+}
+
+function tomlParts(text: string): string[] {
+  const parts: string[] = []; let part = "", quote = "", depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      part += c;
+      if (c === "\\" && quote === '"') part += text[++i] ?? "";
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") { quote = c; part += c; }
+    else if (c === "," && depth === 0) { parts.push(part.trim()); part = ""; }
+    else { if (c === "[" || c === "{") depth++; if (c === "]" || c === "}") depth--; part += c; }
+  }
+  if (part.trim()) parts.push(part.trim());
+  return parts;
+}
+
+function tomlConnectionValue(text: string): unknown {
+  const value = text.trim();
+  if (value.includes("__unsupported_multiline__")) return undefined;
+  if (value.startsWith('"') && value.endsWith('"')) { try { return JSON.parse(value); } catch { return undefined; } }
+  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1);
+  if (value === "true" || value === "false") return value === "true";
+  if (/^-?\d+(?:\.\d+)?$/.test(value)) return Number(value);
+  if (value.startsWith("[") && value.endsWith("]")) return tomlParts(value.slice(1, -1)).map(part =>
+    part.startsWith("[") || part.startsWith("{") ? undefined : tomlConnectionValue(part));
+  return undefined;
+}
+
+function inspectCodexToml(text: string): Registration {
+  const lines = tomlStatements(text);
+  if (!lines) return { status: "malformed", reason: "invalid TOML statement or unclosed string" };
+  const values: JsonObject = {}; let section: string[] = [], found = false, uncertain = false;
+  const tables = new Set<string>();
+  for (const line of lines) {
+    if (line.startsWith("[")) {
+      if (!line.endsWith("]")) return { status: "malformed", reason: "invalid TOML table" };
+      if (line.startsWith("[[")) {
+        const keys = tomlKeys(line.slice(2, -2).trim());
+        if (keys?.[0] === "mcp_servers") return { status: "uncertain", reason: "MCP array-table syntax is unsupported" };
+        section = []; continue;
+      }
+      const keys = tomlKeys(line.slice(1, -1).trim());
+      if (!keys) return { status: "uncertain", reason: "unsupported TOML table syntax" };
+      const table = JSON.stringify(keys);
+      if (tables.has(table)) return { status: "malformed", reason: "duplicate TOML table" };
+      tables.add(table);
+      section = keys;
+      if (keys[0] === "mcp_servers" && keys[1] === "fossel") found = true;
+      continue;
+    }
+    const assignment = /^(.+?)\s*=\s*([\s\S]*)$/.exec(line);
+    if (!assignment) return { status: "malformed", reason: "invalid TOML assignment" };
+    const keys = tomlKeys(assignment[1].trim());
+    if (!keys) return { status: "uncertain", reason: "unsupported TOML key syntax" };
+    const path = [...section, ...keys];
+    if (path[0] !== "mcp_servers") continue;
+    if (path.length === 1) { uncertain = true; continue; }
+    if (path[1] !== "fossel") continue;
+    found = true;
+    if (path.length === 2) {
+      const inline = assignment[2].trim();
+      if (!inline.startsWith("{") || !inline.endsWith("}")) { uncertain = true; continue; }
+      for (const part of tomlParts(inline.slice(1, -1))) {
+        const field = /^([\w-]+)\s*=\s*([\s\S]*)$/.exec(part);
+        if (!field) { uncertain = true; continue; }
+        if (["command", "url", "args", "enabled", "disabled"].includes(field[1])) {
+          const value = tomlConnectionValue(field[2]);
+          if (value === undefined || Object.hasOwn(values, field[1])) uncertain = true;
+          else values[field[1]] = value;
+        }
+      }
+    } else if (path.length === 3 && ["command", "url", "args", "enabled", "disabled"].includes(path[2])) {
+      const value = tomlConnectionValue(assignment[2]);
+      if (value === undefined || Object.hasOwn(values, path[2])) uncertain = true;
+      else values[path[2]] = value;
+    }
+  }
+  if (uncertain) return { status: "uncertain", reason: "unsupported or conflicting TOML connection syntax" };
+  return found ? mcpRegistration(values) : { status: "missing-entry" };
+}
+
+function inspectMcpFile(path: string, toml: boolean): Pick<ClientConfigInspection, "status" | "reason" | "identity"> {
+  const file = readConfigFile(path);
+  if (file.status !== "read") return { status: file.status, reason: file.reason, identity: file.identity };
+  let registration: Registration;
+  if (toml) registration = inspectCodexToml(file.text!);
+  else {
+    try {
+      const root: unknown = JSON.parse(file.text!);
+      if (!isObject(root) || (root.mcpServers !== undefined && !isObject(root.mcpServers))) registration = { status: "malformed", reason: "invalid MCP configuration object" };
+      else registration = isObject(root.mcpServers) && Object.hasOwn(root.mcpServers, "fossel")
+        ? mcpRegistration(root.mcpServers.fossel) : { status: "missing-entry" };
+    } catch { registration = { status: "malformed", reason: "invalid JSON" }; }
+  }
+  return { ...registration, identity: file.identity };
+}
+
+export function inspectMcpConfigs(options: { cwd: string; homeDir?: string; env?: NodeJS.ProcessEnv }): ClientConfigInspection[] {
+  const home = options.homeDir ?? homedir(); const env = options.env ?? process.env;
+  const candidates = MCP_CLIENTS.flatMap(client => (["project", "user"] as const).map(scope => ({
+    client, label: CLIENT_LABELS[client], scope,
+    path: mcpConfigPath(client, { cwd: options.cwd, home, global: scope === "user", env }),
+  })));
+  const desktop = [join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json"), join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json")];
+  return [...candidates, ...desktop.map(path => ({ client: "claude-desktop", label: "Claude Desktop", scope: "user" as const, path }))]
+    .map(config => ({ ...config, ...inspectMcpFile(config.path, config.client === "codex") }));
 }
 
 export interface McpConfigStatus {

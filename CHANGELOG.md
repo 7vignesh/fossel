@@ -6,6 +6,15 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Project and user client diagnostics in doctor (#189).** MCP and standalone
+  hook files are reported per client and scope, including CODEX_HOME. Missing,
+  partial, disabled, malformed/unreadable and uncertain setups are distinguished;
+  overlapping same-client events in different physical files are flagged. A
+  healthy project-only install no longer recommends global initialization.
+  Inspection is bounded and read-only, including with --fix; optional client
+  setup does not change the existing database exit/repair behavior. Configuration
+  is not proof of trust, execution or delivery; live Codex verification is pending.
+
 - **Native Codex hook runtime events (#187).** Explicit `codex:SessionStart`,
   `codex:UserPromptSubmit` and `codex:Stop` share the existing recall and guarded
   Stop paths, with Codex JSON output and separate transient session state.

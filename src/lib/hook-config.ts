@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { codexHome } from "./mcp-config.js";
 import { codexHookEvent } from "./codex-hook.js";
+import { readConfigFile, type ClientConfigInspection } from "./config-inspection.js";
 
 export type HookClient = "claude" | "cursor" | "kiro" | "codex";
 
@@ -295,7 +296,7 @@ function literalCommandWords(command: string, windows: boolean): string[] | unde
   return words;
 }
 
-function codexCommandEvent(command: string, windows = process.platform === "win32"): string | undefined {
+function fosselHookArgument(command: string, windows = process.platform === "win32"): string | undefined {
   const words = literalCommandWords(command, windows);
   if (!words) return undefined;
   let args: string[];
@@ -306,7 +307,12 @@ function codexCommandEvent(command: string, windows = process.platform === "win3
   } else {
     return undefined;
   }
-  return args.length === 2 && args[0] === "hook" ? codexHookEvent(args[1]) ?? undefined : undefined;
+  return args.length === 2 && args[0] === "hook" ? args[1] : undefined;
+}
+
+function codexCommandEvent(command: string, windows = process.platform === "win32"): string | undefined {
+  const argument = fosselHookArgument(command, windows);
+  return argument ? codexHookEvent(argument) ?? undefined : undefined;
 }
 
 function mentionsCodexCommand(command: unknown): boolean {
@@ -431,6 +437,113 @@ function mergeCodex(path: string, command: string, warnings: string[]): boolean 
   } catch (error) {
     return skip(error instanceof Error ? error.message : "configuration read/write failed");
   }
+}
+
+const HOOK_LABELS: Record<HookClient, string> = { claude: "Claude Code", cursor: "Cursor", kiro: "Kiro", codex: "Codex" };
+const EXPECTED_HOOK_EVENTS: Record<HookClient, readonly string[]> = {
+  claude: CLAUDE_EVENTS.map(([event]) => event),
+  cursor: CURSOR_EVENTS.map(([event]) => event),
+  kiro: KIRO_EVENTS.map(([, event]) => event),
+  codex: CODEX_EVENTS,
+};
+
+function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigInspection, "status" | "identity" | "reason" | "events" | "missingEvents" | "possibleEvents"> {
+  const file = readConfigFile(path);
+  if (file.status !== "read") return { status: file.status, reason: file.reason, identity: file.identity };
+  const expected = EXPECTED_HOOK_EVENTS[client];
+  let root: unknown;
+  try { root = JSON.parse(file.text!); }
+  catch { return { status: "malformed", reason: "invalid JSON", identity: file.identity }; }
+  if (!isObject(root)) return { status: "malformed", reason: "invalid hook configuration object", identity: file.identity };
+  const counts = new Map<string, number>(); const possible = new Set<string>(); let uncertain = false;
+  const registeredEvent = (argument: string | undefined) => {
+    if (!argument) return undefined;
+    if (client === "codex") return codexHookEvent(argument) ?? undefined;
+    const colon = argument.indexOf(":");
+    if (colon > 0 && argument.slice(0, colon).toLowerCase() !== client) return undefined;
+    const event = colon > 0 ? argument.slice(colon + 1) : argument;
+    return expected.find(name => name.toLowerCase() === event.toLowerCase());
+  };
+  const collect = (event: string, handler: unknown, group: Record<string, unknown> = {}) => {
+    if (!isObject(handler) || typeof handler.command !== "string") { uncertain = true; return; }
+    const primary = registeredEvent(fosselHookArgument(handler.command));
+    const windows = handler.commandWindows === undefined ? primary
+      : typeof handler.commandWindows === "string" ? registeredEvent(fosselHookArgument(handler.commandWindows, true)) : undefined;
+    if (!primary && !windows) {
+      const text = handler.command.toLowerCase();
+      if (text.includes(`${client}:`) && /\bfossel\b/.test(text) && /\bhook\b/.test(text)) uncertain = true;
+      return;
+    }
+    if ([handler, group].some(value =>
+      (value.enabled !== undefined && typeof value.enabled !== "boolean") || (value.disabled !== undefined && typeof value.disabled !== "boolean")) ||
+      (handler.async !== undefined && typeof handler.async !== "boolean") ||
+      (handler.timeout !== undefined && (typeof handler.timeout !== "number" || !Number.isFinite(handler.timeout) || handler.timeout < 0))) {
+      uncertain = true; return;
+    }
+    if (handler.enabled === false || handler.disabled === true || group.enabled === false || group.disabled === true) { uncertain = true; return; }
+    if (primary !== event || windows !== primary || handler.async === true ||
+        (group.matcher !== undefined && group.matcher !== "" && group.matcher !== "*" && (client !== "codex" || event === "SessionStart"))) {
+      uncertain = true;
+      if (primary === event) possible.add(event);
+      return;
+    }
+    counts.set(event, (counts.get(event) ?? 0) + 1);
+  };
+  let malformed = false;
+  if (client === "kiro") {
+    if (!Array.isArray(root.hooks)) malformed = root.hooks !== undefined;
+    else for (const entry of root.hooks) {
+      if (!isObject(entry) || typeof entry.trigger !== "string" || !isObject(entry.action)) { malformed = true; break; }
+      if (expected.includes(entry.trigger) && entry.action.type === "command") collect(entry.trigger, { ...entry.action, enabled: entry.enabled });
+    }
+    if (root.hooks !== undefined && root.version !== "v1") uncertain = true;
+  } else if (client === "cursor") {
+    if (!isObject(root.hooks)) malformed = root.hooks !== undefined;
+    else for (const event of expected) {
+      const entries = root.hooks[event]; if (entries === undefined) continue;
+      if (!Array.isArray(entries)) { malformed = true; break; }
+      for (const entry of entries) collect(event, entry);
+    }
+    if (root.hooks !== undefined && root.version !== 1) uncertain = true;
+  } else {
+    if (!isObject(root.hooks)) malformed = root.hooks !== undefined;
+    else {
+      if (client === "codex" && codexConfigError(root.hooks)) malformed = true;
+      for (const event of expected) {
+        const groups = root.hooks[event]; if (groups === undefined) continue;
+        if (!Array.isArray(groups)) { malformed = true; break; }
+        for (const group of groups) {
+          if (!isObject(group) || !Array.isArray(group.hooks) || (group.matcher !== undefined && typeof group.matcher !== "string")) { malformed = true; break; }
+          for (const handler of group.hooks) {
+            if (isObject(handler) && handler.type !== "command") continue;
+            collect(event, handler, group);
+          }
+        }
+      }
+    }
+  }
+  if (malformed) return { status: "malformed", reason: "invalid hook groups or handler fields", identity: file.identity };
+  if ((root.enabled !== undefined && typeof root.enabled !== "boolean") || (root.disabled !== undefined && typeof root.disabled !== "boolean")) {
+    counts.clear(); possible.clear(); uncertain = true;
+  }
+  if (root.enabled === false || root.disabled === true) { counts.clear(); possible.clear(); uncertain = true; }
+  const events = expected.filter(event => counts.has(event));
+  if ([...counts.values()].some(count => count > 1)) uncertain = true;
+  const missingEvents = expected.filter(event => !counts.has(event));
+  const status = uncertain ? "uncertain" : events.length === expected.length ? "complete" : events.length ? "partial" : "missing-entry";
+  return { status, events, missingEvents, possibleEvents: [...possible], identity: file.identity,
+    ...(uncertain ? { reason: "restricted, disabled, ambiguous or incompatible registration; execution not established" } : {}) };
+}
+
+export function inspectHookConfigs(options: { cwd: string; homeDir?: string; env?: NodeJS.ProcessEnv }): ClientConfigInspection[] {
+  const home = options.homeDir ?? homedir(); const env = options.env ?? process.env;
+  return (["claude", "codex", "cursor", "kiro"] as const).flatMap(client => (["project", "user"] as const).map(scope => {
+    const root = scope === "project" ? options.cwd : home;
+    const path = client === "codex" ? join(scope === "user" ? codexHome(home, env) : join(root, ".codex"), "hooks.json")
+      : client === "claude" ? join(root, ".claude", "settings.json")
+      : client === "cursor" ? join(root, ".cursor", "hooks.json") : join(root, ".kiro", "hooks", "fossel.json");
+    return { client, label: HOOK_LABELS[client], scope, path, ...inspectHookFile(path, client) };
+  }));
 }
 
 /**
