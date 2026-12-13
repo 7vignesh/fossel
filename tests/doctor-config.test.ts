@@ -267,3 +267,180 @@ test("doctor refuses FIFO configuration without opening it", { skip: process.pla
   assert.ok(lstatSync(hookFile()).isFIFO());
   assert.deepEqual(readdirSync(dirname(hookFile())), ["hooks.json"]);
 });
+
+test("doctor does not attribute TOML server keys inside unrelated array tables", async () => {
+  const { inspectMcpConfigs } = await import("../src/lib/mcp-config.js");
+  const file = join(cwd, ".codex", "config.toml");
+  const status = () => inspectMcpConfigs(options()).find(r => r.client === "codex" && r.scope === "project")!.status;
+
+  put(file, '[[examples]]\nmcp_servers.fossel.command = "example"\n');
+  assert.equal(status(), "missing-entry");
+  const r = run(); assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /\[project\] Codex CLI:.*no fossel entry/);
+  assert.doesNotMatch(r.stdout, /\[project\] Codex CLI:.*fossel registered/);
+
+  put(file, '[[examples]]\nmcp_servers = { fossel = { command = "example" } }\n');
+  assert.equal(status(), "missing-entry");
+  put(file, '[[examples]]\nname = "x"\n[examples.mcp_servers.fossel]\ncommand = "example"\n');
+  assert.equal(status(), "missing-entry");
+
+  put(file, '[[examples]]\nmcp_servers.fossel.command = "example"\n[mcp_servers.fossel]\ncommand = "fossel"\n');
+  assert.equal(status(), "complete");
+});
+
+test("doctor rejects malformed TOML literals and validates Fossel environment values", async () => {
+  const { inspectMcpConfigs } = await import("../src/lib/mcp-config.js");
+  const file = join(cwd, ".codex", "config.toml");
+  const status = () => inspectMcpConfigs(options()).find(r => r.client === "codex" && r.scope === "project")!.status;
+
+  put(file, "[mcp_servers.fossel]\ncommand = 'fossel' 'unexpected'\n");
+  assert.equal(status(), "uncertain");
+  put(file, "[mcp_servers.fossel]\ncommand = '/opt/fossel/bin/fossel'\n");
+  assert.equal(status(), "complete");
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\n');
+  assert.equal(status(), "complete");
+
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\nenv = 42\n');
+  assert.equal(status(), "malformed");
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\n[mcp_servers.fossel.env]\nSYNTHETIC_ENV_MARKER = 42\n');
+  assert.equal(status(), "malformed");
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\nenv = "not-a-map"\n');
+  assert.equal(status(), "malformed");
+
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\n[mcp_servers.fossel.env]\nKEY = "value"\n');
+  assert.equal(status(), "complete");
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\nenv = { KEY = "value" }\n');
+  assert.equal(status(), "complete");
+  put(file, '[mcp_servers]\nfossel = { command = "fossel", env = { KEY = "value" } }\n');
+  assert.equal(status(), "complete");
+  put(file, 'mcp_servers.fossel.command = "fossel"\nmcp_servers.fossel.env.KEY = "value"\n');
+  assert.equal(status(), "complete");
+
+  put(file, '[mcp_servers.fossel]\ncommand = "fossel"\nenv = { SYNTHETIC_ENV_MARKER = 42 }\n');
+  assert.equal(status(), "malformed");
+  const r = run(); assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout + r.stderr, /SYNTHETIC_ENV_MARKER|not-a-map/);
+});
+
+test("doctor labels Windows-only Codex hook overlaps and ignores complementary platforms", async () => {
+  const { inspectHookConfigs } = await import("../src/lib/hook-config.js");
+  const { potentialHookDuplicates, renderClientConfigs } = await import("../src/lib/config-inspection.js");
+  const { inspectMcpConfigs } = await import("../src/lib/mcp-config.js");
+  const windowsOnly = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "custom-stop", commandWindows: 'fossel.cmd hook "codex:Stop"' }] }] } });
+  const nonWindowsOnly = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "fossel hook codex:Stop", commandWindows: "custom-stop" }] }] } });
+
+  put(hookFile(), windowsOnly);
+  put(hookFile("user"), hookJson(["Stop"]));
+  const project = inspectHookConfigs(options()).find(r => r.client === "codex" && r.scope === "project")!;
+  assert.equal(project.status, "uncertain");
+  assert.deepEqual(project.possibleEvents, ["Stop"]);
+  assert.equal(project.eventPlatforms?.Stop, "windows");
+  const duplicates = potentialHookDuplicates(inspectHookConfigs(options()));
+  assert.deepEqual(duplicates.map(d => d.events), [["Stop"]]);
+  assert.equal(duplicates[0].eventPlatforms?.Stop, "windows");
+  const text = renderClientConfigs(inspectMcpConfigs(options()), inspectHookConfigs(options())).join("\n");
+  assert.match(text, /Potential duplicate Codex hook events: Stop \(Windows only\)/);
+  const r = run(); assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Potential duplicate Codex hook events: Stop \(Windows only\)/);
+
+  put(hookFile(), nonWindowsOnly);
+  put(hookFile("user"), hookJson(["Stop"]));
+  const reverse = potentialHookDuplicates(inspectHookConfigs(options()));
+  assert.deepEqual(reverse.map(d => d.events), [["Stop"]]);
+  assert.equal(reverse[0].eventPlatforms?.Stop, "non-windows");
+  const reversed = run(); assert.equal(reversed.status, 0, reversed.stderr);
+  assert.match(reversed.stdout, /Stop \(non-Windows only\)/);
+
+  put(hookFile(), windowsOnly);
+  put(hookFile("user"), nonWindowsOnly);
+  assert.deepEqual(potentialHookDuplicates(inspectHookConfigs(options())), []);
+  const complementary = run(); assert.equal(complementary.status, 0, complementary.stderr);
+  assert.doesNotMatch(complementary.stdout, /Potential duplicate Codex/);
+
+  put(hookFile(), hookJson());
+  put(hookFile("user"), hookJson());
+  const both = potentialHookDuplicates(inspectHookConfigs(options()));
+  assert.deepEqual(both.map(d => d.events), [["SessionStart", "UserPromptSubmit", "Stop"]]);
+  assert.ok(both[0].eventPlatforms && Object.values(both[0].eventPlatforms).every(platform => platform === "all"));
+});
+
+test("doctor reports Claude's disableAllHooks scope without recommending a reinstall", async () => {
+  const { installHookConfigs, inspectHookConfigs } = await import("../src/lib/hook-config.js");
+  const { potentialHookDuplicates, renderClientConfigs } = await import("../src/lib/config-inspection.js");
+  const { inspectMcpConfigs } = await import("../src/lib/mcp-config.js");
+  const settings = join(cwd, ".claude", "settings.json");
+  installHookConfigs({ cwd, homeDir: home, clients: ["claude"], command: "fossel", env: {} });
+  const base = JSON.parse(readFileSync(settings, "utf8")) as Record<string, unknown>;
+  const rewrite = (root: Record<string, unknown>) => { writeFileSync(settings, JSON.stringify(root)); return inspectHookConfigs(options()).find(r => r.client === "claude" && r.scope === "project")!; };
+  const project = () => inspectHookConfigs(options()).find(r => r.client === "claude" && r.scope === "project")!;
+
+  assert.equal(project().status, "complete");
+  const disabled = rewrite({ ...base, disableAllHooks: true });
+  assert.equal(disabled.status, "disabled");
+  assert.deepEqual(disabled.events, ["SessionStart", "UserPromptSubmit", "Stop"]);
+  assert.deepEqual(disabled.missingEvents, []);
+  assert.match(disabled.reason ?? "", /disableAllHooks/);
+  assert.equal(rewrite({ ...base, disableAllHooks: false }).status, "complete");
+  assert.equal(rewrite(base).status, "complete");
+  assert.equal(rewrite({ ...base, disableAllHooks: "yes" }).status, "uncertain");
+  rewrite(base);
+
+  installHookConfigs({ cwd, homeDir: home, global: true, clients: ["claude"], command: "fossel", env: {} });
+  const userSettings = join(home, ".claude", "settings.json");
+  const userBase = JSON.parse(readFileSync(userSettings, "utf8")) as Record<string, unknown>;
+  writeFileSync(userSettings, JSON.stringify({ ...userBase, disableAllHooks: true }));
+  const all = inspectHookConfigs(options());
+  assert.equal(all.find(r => r.client === "claude" && r.scope === "project")!.status, "complete");
+  assert.equal(all.find(r => r.client === "claude" && r.scope === "user")!.status, "disabled");
+  assert.deepEqual(potentialHookDuplicates(all), []);
+  const text = renderClientConfigs(inspectMcpConfigs(options()), all).join("\n");
+  assert.match(text, /\[project\] Claude Code:.*complete 3\/3/);
+  assert.match(text, /\[user\] Claude Code:.*disabled 3\/3/);
+  assert.doesNotMatch(text, /Review this user file; compare the expected events/);
+
+  const r = run(); assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /\[user\] Claude Code:.*disabled 3\/3/);
+  assert.doesNotMatch(r.stdout, /Review this (?:project|user) file; compare the expected events/);
+});
+
+test("doctor does not label the alternate Claude Desktop candidate as missing", async () => {
+  const { inspectMcpConfigs } = await import("../src/lib/mcp-config.js");
+  const { renderClientConfigs } = await import("../src/lib/config-inspection.js");
+  const mac = join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json");
+  const win = join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json");
+  const render = () => renderClientConfigs(inspectMcpConfigs(options()), []).join("\n");
+  const missing = (text: string) => text.split("\n").find(line => line.startsWith("  Missing optional files:")) ?? "";
+  const desktopLines = (text: string) => text.split("\n").filter(line => line.includes("[user] Claude Desktop:"));
+
+  put(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { fossel: { command: "fossel" } } }));
+  let text = render();
+  assert.equal(desktopLines(text).length, 0);
+  assert.match(missing(text), /Claude Desktop/, "neither candidate exists, so the client is genuinely absent");
+
+  put(mac, JSON.stringify({ mcpServers: { fossel: { command: "fossel" } } }));
+  text = render();
+  assert.equal(desktopLines(text).length, 1);
+  assert.match(text, /\[user\] Claude Desktop:.*fossel registered/);
+  assert.doesNotMatch(missing(text), /Claude Desktop/);
+  const cli = run(); assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /\[user\] Claude Desktop:.*fossel registered/);
+  assert.doesNotMatch(cli.stdout.split("\n").find(line => line.startsWith("  Missing optional files:")) ?? "", /Claude Desktop/);
+
+  put(mac, "{broken");
+  text = render();
+  assert.equal(desktopLines(text).length, 1);
+  assert.match(text, /\[user\] Claude Desktop:.*malformed/);
+  assert.doesNotMatch(missing(text), /Claude Desktop/);
+
+  rmSync(mac);
+  put(win, JSON.stringify({ mcpServers: { fossel: { command: "fossel" } } }));
+  text = render();
+  assert.equal(desktopLines(text).length, 1);
+  assert.match(text, /\[user\] Claude Desktop:.*fossel registered/);
+  assert.doesNotMatch(missing(text), /Claude Desktop/);
+
+  put(mac, JSON.stringify({ mcpServers: { other: {} } }));
+  text = render();
+  assert.equal(desktopLines(text).length, 2, "separate present candidate files stay visible");
+  assert.doesNotMatch(missing(text), /Claude Desktop/);
+});

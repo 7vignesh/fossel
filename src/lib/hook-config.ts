@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { codexHome } from "./mcp-config.js";
 import { codexHookEvent } from "./codex-hook.js";
-import { readConfigFile, type ClientConfigInspection } from "./config-inspection.js";
+import { mergeHookAvailability, readConfigFile, type ClientConfigInspection, type HookAvailability } from "./config-inspection.js";
 
 export type HookClient = "claude" | "cursor" | "kiro" | "codex";
 
@@ -447,7 +447,7 @@ const EXPECTED_HOOK_EVENTS: Record<HookClient, readonly string[]> = {
   codex: CODEX_EVENTS,
 };
 
-function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigInspection, "status" | "identity" | "reason" | "events" | "missingEvents" | "possibleEvents"> {
+function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigInspection, "status" | "identity" | "reason" | "events" | "missingEvents" | "possibleEvents" | "eventPlatforms"> {
   const file = readConfigFile(path);
   if (file.status !== "read") return { status: file.status, reason: file.reason, identity: file.identity };
   const expected = EXPECTED_HOOK_EVENTS[client];
@@ -455,7 +455,9 @@ function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigIns
   try { root = JSON.parse(file.text!); }
   catch { return { status: "malformed", reason: "invalid JSON", identity: file.identity }; }
   if (!isObject(root)) return { status: "malformed", reason: "invalid hook configuration object", identity: file.identity };
-  const counts = new Map<string, number>(); const possible = new Set<string>(); let uncertain = false;
+  const counts = new Map<string, number>(); const possible = new Set<string>();
+  const platforms: Record<string, HookAvailability> = {};
+  let uncertain = false;
   const registeredEvent = (argument: string | undefined) => {
     if (!argument) return undefined;
     if (client === "codex") return codexHookEvent(argument) ?? undefined;
@@ -474,6 +476,7 @@ function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigIns
       if (text.includes(`${client}:`) && /\bfossel\b/.test(text) && /\bhook\b/.test(text)) uncertain = true;
       return;
     }
+    if (primary !== event && windows !== event) { uncertain = true; return; }
     if ([handler, group].some(value =>
       (value.enabled !== undefined && typeof value.enabled !== "boolean") || (value.disabled !== undefined && typeof value.disabled !== "boolean")) ||
       (handler.async !== undefined && typeof handler.async !== "boolean") ||
@@ -481,13 +484,21 @@ function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigIns
       uncertain = true; return;
     }
     if (handler.enabled === false || handler.disabled === true || group.enabled === false || group.disabled === true) { uncertain = true; return; }
-    if (primary !== event || windows !== primary || handler.async === true ||
-        (group.matcher !== undefined && group.matcher !== "" && group.matcher !== "*" && (client !== "codex" || event === "SessionStart"))) {
+    // The primary command runs on every platform unless a Codex commandWindows override changes that.
+    const platform: HookAvailability = client !== "codex" ? "all"
+      : primary !== event ? "windows"
+      : windows === event ? "all" : "non-windows";
+    if (handler.async === true ||
+        (group.matcher !== undefined && group.matcher !== "" && group.matcher !== "*" && (client !== "codex" || event === "SessionStart")) ||
+        (client !== "codex" && windows !== primary) ||
+        platform !== "all") {
       uncertain = true;
-      if (primary === event) possible.add(event);
+      possible.add(event);
+      platforms[event] = mergeHookAvailability(platforms[event], platform);
       return;
     }
     counts.set(event, (counts.get(event) ?? 0) + 1);
+    platforms[event] = mergeHookAvailability(platforms[event], platform);
   };
   let malformed = false;
   if (client === "kiro") {
@@ -523,16 +534,24 @@ function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigIns
     }
   }
   if (malformed) return { status: "malformed", reason: "invalid hook groups or handler fields", identity: file.identity };
+  const hooksDisabled = client === "claude" && root.disableAllHooks === true;
+  const invalidDisable = client === "claude" && root.disableAllHooks !== undefined && typeof root.disableAllHooks !== "boolean";
   if ((root.enabled !== undefined && typeof root.enabled !== "boolean") || (root.disabled !== undefined && typeof root.disabled !== "boolean")) {
-    counts.clear(); possible.clear(); uncertain = true;
+    counts.clear(); possible.clear(); for (const key of Object.keys(platforms)) delete platforms[key]; uncertain = true;
   }
-  if (root.enabled === false || root.disabled === true) { counts.clear(); possible.clear(); uncertain = true; }
+  if (root.enabled === false || root.disabled === true) {
+    counts.clear(); possible.clear(); for (const key of Object.keys(platforms)) delete platforms[key]; uncertain = true;
+  }
   const events = expected.filter(event => counts.has(event));
   if ([...counts.values()].some(count => count > 1)) uncertain = true;
   const missingEvents = expected.filter(event => !counts.has(event));
+  if (hooksDisabled) return { status: "disabled", events, missingEvents, possibleEvents: [...possible], eventPlatforms: platforms,
+    identity: file.identity, reason: "this scope sets disableAllHooks=true; configured handlers are unavailable" };
+  if (invalidDisable) uncertain = true;
   const status = uncertain ? "uncertain" : events.length === expected.length ? "complete" : events.length ? "partial" : "missing-entry";
-  return { status, events, missingEvents, possibleEvents: [...possible], identity: file.identity,
-    ...(uncertain ? { reason: "restricted, disabled, ambiguous or incompatible registration; execution not established" } : {}) };
+  return { status, events, missingEvents, possibleEvents: [...possible], eventPlatforms: platforms, identity: file.identity,
+    ...(invalidDisable ? { reason: "invalid disableAllHooks setting; hook availability not established" }
+      : uncertain ? { reason: "restricted, disabled, ambiguous or incompatible registration; execution not established" } : {}) };
 }
 
 export function inspectHookConfigs(options: { cwd: string; homeDir?: string; env?: NodeJS.ProcessEnv }): ClientConfigInspection[] {

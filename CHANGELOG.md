@@ -48,6 +48,19 @@ All notable changes to Fossel are recorded in this file.
 
 ### Fixed
 
+- **Doctor client diagnostics no longer overstate registrations (#189 follow-up).**
+  Dotted TOML keys inside unrelated array tables are scoped to that table instead
+  of being read as a root MCP server, malformed quoted literals are not accepted
+  as one value, and Fossel `env` maps are validated as string-only per the Codex
+  schema (invalid shapes are malformed or uncertain; contents are never shown).
+  Codex hook overlaps that exist only on one platform are labeled, and
+  complementary platform registrations no longer trigger duplicate warnings.
+  Claude Code scopes with `disableAllHooks: true` are reported as disabled rather
+  than complete and are not suggested for reinstall. The alternate Claude Desktop
+  candidate path is no longer listed as missing when one candidate exists. The
+  README live-check now prints a copyable `source` command and clears the same
+  optional overrides in the second terminal.
+
 - **Malformed hook input is ignored before the database opens (#184).**
   `fossel hook` mapped invalid JSON, whitespace-only stdin, `null`, arrays and
   scalar JSON to an empty payload and ran the event against the current

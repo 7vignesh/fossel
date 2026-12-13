@@ -302,7 +302,11 @@ function tomlConnectionValue(text: string): unknown {
   const value = text.trim();
   if (value.includes("__unsupported_multiline__")) return undefined;
   if (value.startsWith('"') && value.endsWith('"')) { try { return JSON.parse(value); } catch { return undefined; } }
-  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1);
+  if (value.startsWith("'") && value.endsWith("'")) {
+    const inner = value.slice(1, -1);
+    // A literal string cannot contain its own delimiter, so adjacent literals are malformed, not one value.
+    return inner.includes("'") ? undefined : inner;
+  }
   if (value === "true" || value === "false") return value === "true";
   if (/^-?\d+(?:\.\d+)?$/.test(value)) return Number(value);
   if (value.startsWith("[") && value.endsWith("]")) return tomlParts(value.slice(1, -1)).map(part =>
@@ -310,26 +314,49 @@ function tomlConnectionValue(text: string): unknown {
   return undefined;
 }
 
+/** Simple inline env maps only: the Codex schema requires string values. */
+function tomlEnvFields(inline: string, env: JsonObject): "ok" | "malformed" | "uncertain" {
+  const value = inline.trim();
+  if (!value.startsWith("{") || !value.endsWith("}")) return "malformed";
+  for (const part of tomlParts(value.slice(1, -1))) {
+    const field = /^([\w-]+)\s*=\s*([\s\S]*)$/.exec(part);
+    if (!field || Object.hasOwn(env, field[1])) return "uncertain";
+    const fieldValue = tomlConnectionValue(field[2]);
+    if (typeof fieldValue === "string") env[field[1]] = fieldValue;
+    else if (fieldValue === undefined || typeof fieldValue === "object") return "uncertain";
+    else return "malformed";
+  }
+  return "ok";
+}
+
 function inspectCodexToml(text: string): Registration {
   const lines = tomlStatements(text);
   if (!lines) return { status: "malformed", reason: "invalid TOML statement or unclosed string" };
-  const values: JsonObject = {}; let section: string[] = [], found = false, uncertain = false;
+  const values: JsonObject = {}; const env: JsonObject = {};
+  let section: string[] = [], found = false, uncertain = false, arrayTable = false, envDefined = false;
   const tables = new Set<string>();
+  const invalidEnv = (): Registration => ({ status: "malformed", reason: "invalid Fossel environment fields" });
   for (const line of lines) {
     if (line.startsWith("[")) {
       if (!line.endsWith("]")) return { status: "malformed", reason: "invalid TOML table" };
       if (line.startsWith("[[")) {
         const keys = tomlKeys(line.slice(2, -2).trim());
         if (keys?.[0] === "mcp_servers") return { status: "uncertain", reason: "MCP array-table syntax is unsupported" };
-        section = []; continue;
+        // Dotted assignments belong to this array element, not the document root.
+        arrayTable = true; section = []; continue;
       }
       const keys = tomlKeys(line.slice(1, -1).trim());
       if (!keys) return { status: "uncertain", reason: "unsupported TOML table syntax" };
       const table = JSON.stringify(keys);
       if (tables.has(table)) return { status: "malformed", reason: "duplicate TOML table" };
       tables.add(table);
+      arrayTable = false;
       section = keys;
-      if (keys[0] === "mcp_servers" && keys[1] === "fossel") found = true;
+      if (keys[0] === "mcp_servers" && keys[1] === "fossel") {
+        found = true;
+        if (keys.length === 3 && keys[2] === "env") envDefined = true;
+        else if (keys.length > 3 && keys[2] === "env") uncertain = true;
+      }
       continue;
     }
     const assignment = /^(.+?)\s*=\s*([\s\S]*)$/.exec(line);
@@ -337,6 +364,7 @@ function inspectCodexToml(text: string): Registration {
     const keys = tomlKeys(assignment[1].trim());
     if (!keys) return { status: "uncertain", reason: "unsupported TOML key syntax" };
     const path = [...section, ...keys];
+    if (arrayTable && path[0] === "mcp_servers") continue;
     if (path[0] !== "mcp_servers") continue;
     if (path.length === 1) { uncertain = true; continue; }
     if (path[1] !== "fossel") continue;
@@ -351,14 +379,35 @@ function inspectCodexToml(text: string): Registration {
           const value = tomlConnectionValue(field[2]);
           if (value === undefined || Object.hasOwn(values, field[1])) uncertain = true;
           else values[field[1]] = value;
+        } else if (field[1] === "env") {
+          if (envDefined) { uncertain = true; continue; }
+          const parsed = tomlEnvFields(field[2], env);
+          if (parsed === "malformed") return invalidEnv();
+          if (parsed === "uncertain") uncertain = true;
+          else envDefined = true;
         }
       }
+    } else if (path.length === 3 && path[2] === "env") {
+      if (envDefined) { uncertain = true; continue; }
+      const parsed = tomlEnvFields(assignment[2], env);
+      if (parsed === "malformed") return invalidEnv();
+      if (parsed === "uncertain") uncertain = true;
+      else envDefined = true;
     } else if (path.length === 3 && ["command", "url", "args", "enabled", "disabled"].includes(path[2])) {
       const value = tomlConnectionValue(assignment[2]);
       if (value === undefined || Object.hasOwn(values, path[2])) uncertain = true;
       else values[path[2]] = value;
+    } else if (path.length === 4 && path[2] === "env") {
+      if (Object.hasOwn(env, path[3])) { uncertain = true; continue; }
+      const value = tomlConnectionValue(assignment[2]);
+      if (typeof value === "string") { env[path[3]] = value; envDefined = true; }
+      else if (value === undefined || typeof value === "object") uncertain = true;
+      else return invalidEnv();
+    } else if (path.length > 4 && path[2] === "env") {
+      uncertain = true;
     }
   }
+  if (envDefined) values.env = env;
   if (uncertain) return { status: "uncertain", reason: "unsupported or conflicting TOML connection syntax" };
   return found ? mcpRegistration(values) : { status: "missing-entry" };
 }

@@ -173,6 +173,12 @@ test("`fossel doctor` prints each detected client and its registration state", (
   }
 });
 
+test("README live-check instructions print a source command and clear optional overrides", () => {
+  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
+  assert.match(readme, /unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS/);
+  assert.match(readme, /\$VERIFY_ROOT\/environment\.sh/);
+});
+
 test("every page names the same clients for init --global and doctor", () => {
   assert.deepEqual([...MCP_CLIENTS].sort(), ["claude", "codex", "cursor", "pi"]);
   for (const [name, text] of [

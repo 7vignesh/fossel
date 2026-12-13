@@ -541,7 +541,8 @@ Reports on:
 - memory notes that still mention deprecated repo keys
 - project and user MCP configuration for Claude Code, Codex CLI, Pi and Cursor, plus existing Claude Desktop user configuration. Paths match init, including `CODEX_HOME` for user Codex configuration.
 - project and user standalone hook configuration for Claude Code, Codex, Cursor and Kiro: complete registrations, missing events, malformed/unreadable files and uncertain or disabled handlers.
-- potential duplicate hook events for the same client across distinct files. Disjoint events, different clients and aliases of one physical file are not duplicates.
+- a Claude Code scope whose settings set `disableAllHooks: true` as `disabled`: its configured handlers are listed but not treated as available, and doctor does not suggest reinstalling them. This is scope-local evidence, not a statement about other settings sources.
+- potential duplicate hook events for the same client across distinct files. Disjoint events, different clients, complementary platform-only registrations and aliases of one physical file are not duplicates; a Windows-only overlap is labeled.
 
 A healthy project-only setup no longer recommends a global installation. Client configuration results are informational: optional missing, partial or malformed setup does not independently change doctor’s exit status. The new inspection is read-only even with `--fix`; it never runs configured commands, changes trust or repairs client files. Doctor still initializes/resolves its memory database. Pass `--fix` for the existing database repairs: repo-key merges, stale mentions and exact duplicates; without it, database issues still exit nonzero.
 
@@ -554,9 +555,9 @@ Hook configuration(s):
   [project] Codex: <project>/.codex/hooks.json (complete 3/3)
 ```
 
-A partial project with only SessionStart/UserPromptSubmit is shown as `partial 2/3; missing Stop`. A user Stop handler is shown separately as `partial 1/3`; scopes are never combined into a fictional complete project install. If both sources contain Stop, doctor names it in `Potential duplicate Codex hook events: Stop`.
+A partial project with only SessionStart/UserPromptSubmit is shown as `partial 2/3; missing Stop`. A user Stop handler is shown separately as `partial 1/3`; scopes are never combined into a fictional complete project install. If both sources contain Stop, doctor names it in `Potential duplicate Codex hook events: Stop`. An overlap that exists only on Windows (for example a project `commandWindows` handler plus a user primary handler) is labeled `Stop (Windows only)`; complementary registrations—one scope running Fossel only outside Windows and the other only on Windows—are not duplicates.
 
-Inspection reads regular config files only, at most 256 KiB per file. It recognizes supported literal Fossel hook commands (quotes/npx/mixed-case Codex prefixes), not arbitrary wrappers. Restricted/disabled/ambiguous handlers are uncertain rather than unqualified complete. Codex TOML inspection supports normal/quoted server sections, dotted keys and simple inline Fossel tables; comments and multiline-string examples are not registrations. Unsupported connection syntax is labeled uncertain, and a header alone is partial. Inline TOML hooks, system/plugin sources and other clients such as Gemini CLI, OpenCode and Windsurf are not inventoried. File presence/configuration cannot prove client trust, successful execution or delivered memory.
+Inspection reads regular config files only, at most 256 KiB per file. It recognizes supported literal Fossel hook commands (quotes/npx/mixed-case Codex prefixes), not arbitrary wrappers. Restricted/disabled/ambiguous handlers are uncertain rather than unqualified complete. Codex TOML inspection supports normal/quoted server sections, dotted keys and simple inline Fossel tables; comments and multiline-string examples are not registrations. Dotted keys inside an unrelated TOML array table stay scoped to that table and never count as a root registration. Supported `env` tables and inline maps must contain string values; other shapes are malformed or uncertain, and environment keys and values are never rendered. Unsupported connection syntax is labeled uncertain, and a header alone is partial. Inline TOML hooks, system/plugin sources and other clients such as Gemini CLI, OpenCode and Windsurf are not inventoried. File presence/configuration cannot prove client trust, successful execution or delivered memory.
 
 #### Manual live Codex verification (pending)
 
@@ -609,7 +610,11 @@ git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseli
 for key in FOSSEL_SOURCE FOSSEL_CLI VERIFY_ROOT VERIFY_PROJECT VERIFY_BIN CODEX_HOME HOME USERPROFILE FOSSEL_DB_PATH FOSSEL_HOOK_STATE_DIR FOSSEL_WORKSPACE FOSSEL_NO_UPDATE_NOTICE FOSSEL_AGENT PATH; do
   printf 'export %s=%q\n' "$key" "${!key}"
 done > "$VERIFY_ROOT/environment.sh"
+printf 'unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS\n' >> "$VERIFY_ROOT/environment.sh"
+printf 'source %q\n' "$VERIFY_ROOT/environment.sh"
 ```
+
+The last line prints a copyable `source` command for the second terminal; the saved environment also clears the same optional Fossel overrides as this shell.
 
 Record the exact Codex version, OS, Fossel SHA and launcher path. On native Windows, inspect `bin/fossel.cmd` too: Codex's default command shell uses it. The following function writes synthetic notes through the supported local MCP `remember` workflow, not direct SQLite edits. Define it in either terminal after sourcing the saved environment:
 
@@ -640,7 +645,7 @@ fossel doctor
 
 1. Inspect `.codex/hooks.json` and the local launcher. Open Codex from this isolated project/environment, use `/hooks`, and explicitly review/trust only these synthetic-test handlers if desired. Restart/reload as required. Do not modify real user settings or auto-approve anything.
 2. Start a fresh session. Capture observable SessionStart hook evidence (client hook output/log/UI showing `LIVE-START-JUNIPER`), not a guessed answer or an explicit `get_context` call. **Do not submit the first substantive prompt yet.**
-3. In a second terminal, source the printed scratch location's `environment.sh`, define `remember_fixture` above, then run:
+3. In a second terminal, run the printed `source …/environment.sh` command (it also clears the same optional Fossel overrides), define `remember_fixture` above, then run:
 
    ```bash
    remember_fixture 'The oriole dispatch retry interval in this disposable repo is 37 seconds. LIVE-TOPIC-ORIOLE'
