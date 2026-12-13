@@ -4,6 +4,23 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Native Codex hook runtime events (#187).** Explicit `codex:SessionStart`,
+  `codex:UserPromptSubmit` and `codex:Stop` share the existing recall and guarded
+  Stop paths, with Codex JSON output and separate transient session state.
+  Invalid identity or conflicting event fields return `{}` before database
+  initialization. Startup/clear/fork reset state; resume/compact preserve it
+  without repeating recall. Missing resume/compact state loads context without
+  inventing a Git baseline. Submitted Codex prompts are processed locally for
+  retrieval, not persisted in hook state or echoed in returned context; Codex
+  transcript files are not read. Workspace validation requires an existing
+  readable directory before database initialization. Codex bounds context
+  before tracking delivered rows: partial notes count, entirely omitted notes
+  do not. Delivery state must save before access tracking or context output;
+  failed saves return `{}` without false access counts and can recover later.
+  Automatic hook installation and trust are not included; installation is #188.
+
 ### Fixed
 
 - **Malformed hook input is ignored before the database opens (#184).**

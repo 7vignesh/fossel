@@ -14,6 +14,7 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import { installHookConfigs, type HookClient } from "./lib/hook-config.js";
+import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
   isStopHookActive,
   isSupportedHookEvent,
@@ -645,26 +646,25 @@ async function readStdin(): Promise<string> {
 
 /**
  * `fossel hook <event>`: read the client's JSON payload, run the gated recall
- * or Stop check, and print the client-specific response. Every failure path is
- * silent and exits 0 so a hook can never block the agent.
+ * or Stop check, and print the client-specific response. Failures exit 0 with
+ * no action; Codex receives JSON {} while other clients receive no output.
  */
 async function runHookCommand(eventArg: string): Promise<void> {
+  const codex = isCodexHookArg(eventArg);
+  let output: string | null = codex ? "{}" : null;
   try {
     const raw = await readStdin();
     const payload = parseHookPayload(raw);
-    // Malformed input is not a hook event, and Claude sets stop_hook_active when
-    // a Stop hook already forced a turn. Either way, exit before opening the DB
-    // or touching state, notices or memories.
-    if (!payload || isStopHookActive(payload)) {
+    // Reject unusable input and active Stop before opening the DB or touching state.
+    if (!payload || isStopHookActive(payload) || (codex && !validCodexHookPayload(eventArg, payload))) {
       return;
     }
     initDb(resolveDbPath());
-    const output = runHook({ eventArg, payload, db: getDb() });
-    if (output) {
-      process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
-    }
+    output = runHook({ eventArg, payload, db: getDb() });
   } catch {
-    // Fail open: no stdout, no non-zero exit.
+    // Fail open; Codex Stop requires JSON even on a no-action path.
+  } finally {
+    if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
   }
 }
 
