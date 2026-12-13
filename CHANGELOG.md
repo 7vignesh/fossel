@@ -19,7 +19,18 @@ All notable changes to Fossel are recorded in this file.
   before tracking delivered rows: partial notes count, entirely omitted notes
   do not. Delivery state must save before access tracking or context output;
   failed saves return `{}` without false access counts and can recover later.
-  Automatic hook installation and trust are not included; installation is #188.
+  Runtime support never grants trust; opt-in installation is described below.
+- **Opt-in Codex hook installation (#188).** `fossel init --hooks --codex` adds
+  the three supported lifecycle command handlers to project `.codex/hooks.json`;
+  `--global` uses `CODEX_HOME` or the user's `.codex` directory. Mixed client
+  flags are additive and select hooks only; plain init and unfiltered --hooks
+  retain their defaults. Complete installs are byte-identical on rerun.
+  Existing keys, matchers and metadata are preserved; malformed, restricted,
+  duplicate or ambiguous registrations are skipped with actionable warnings.
+  Writes use a same-directory temporary file and atomic replacement with failure
+  cleanup. Inline TOML, other scopes and trust settings are not changed. Users
+  must review through Codex `/hooks`; installation is not proof of execution,
+  especially with an older PATH runtime or the existing npx fallback.
 
 ### Fixed
 
