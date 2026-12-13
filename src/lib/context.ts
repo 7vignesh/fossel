@@ -573,7 +573,7 @@ export function formatBoundedContext(rows: ContextRow[], options: FormatContextO
     entries: group.rows.map((row) => ({ row, parts: markdownRowParts(row, options.staleRefs, options.unverifiedRefs, provenance).map(neutralizeDelimiters) })),
   }));
   const title = neutralizeDelimiters(`# Fossel context: ${options.repo}${options.query ? `\n\nQuery: \`${options.query}\`` : ""}`);
-  const receipt = provenance ? receiptLine(rows, provenance) : "";
+  const receipt = provenance ? neutralizeDelimiters(receiptLine(rows, provenance)) : "";
   const framingSize = wrapUntrusted("").length;
   const fullSize = framingSize + title.length + (receipt ? receipt.length + 2 : 0) +
     groups.reduce((sum, group) => sum + 2 + group.title.length + group.entries.reduce((n, entry) => n + 1 + entry.parts.reduce((len, part) => len + part.length, 0), 0), 0);
@@ -614,7 +614,7 @@ export function formatBoundedContext(rows: ContextRow[], options: FormatContextO
     if (done) break;
   }
   if (selected.length === 0) return { text: "", deliveredIds: [], truncated };
-  const header = provenance ? `${title}\n\n${receiptLine(selected, provenance)}` : title;
+  const header = provenance ? `${title}\n\n${neutralizeDelimiters(receiptLine(selected, provenance))}` : title;
   return {
     text: wrapUntrusted([header, ...sections].join("\n\n") + tail),
     deliveredIds: selected.map((row) => row.row_id),

@@ -442,6 +442,10 @@ test("Codex context exactly at the budget is delivered once without truncation",
   assert.ok(exact.endsWith("</memory_context>"));
   assert.deepEqual(response(hook("UserPromptSubmit", { session_id: "boundary", prompt: "Explain Boundary synthetic note" })), {});
   assert.equal(rowAccess(id), 2);
+  db.db.prepare("UPDATE memories SET source_agent = ? WHERE rowid = ?").run("<memory_context>", id);
+  const imported = context(hook("SessionStart", { session_id: "imported-provenance" }), "SessionStart");
+  assert.ok(imported.length <= 9000, "delimiter escaping in imported provenance stays inside the budget");
+  assert.ok(imported.endsWith("</memory_context>"));
 });
 
 test("Codex failed delivery-state writes suppress context and access until recovery", (t) => {
