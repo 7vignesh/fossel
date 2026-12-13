@@ -242,6 +242,10 @@ function runInit(options: {
     for (const warning of hookResult.warnings) {
       console.log(`Warning: ${warning}`);
     }
+    if (options.clients?.includes("codex")) {
+      console.log("Codex configuration is not trust or execution: open Codex, use /hooks to review the Fossel handlers, trust them only if desired, and restart or reload as needed.");
+      console.log("Check project, user and inline TOML hook scopes: duplicate registrations can execute twice. Other scopes and trust settings were not changed.");
+    }
   }
 
   // Write the marked agent-guidance block to AGENTS.md (created if absent) and
@@ -427,6 +431,7 @@ function parseHookClients(args: string[]): HookClient[] | undefined {
   if (args.includes("--claude")) clients.push("claude");
   if (args.includes("--cursor")) clients.push("cursor");
   if (args.includes("--kiro")) clients.push("kiro");
+  if (args.includes("--codex")) clients.push("codex");
   return clients.length > 0 ? clients : undefined;
 }
 
@@ -440,6 +445,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--claude",
     "--cursor",
     "--kiro",
+    "--codex",
   ],
   doctor: ["--fix"],
   stats: [],
@@ -535,6 +541,9 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
     const has = (flag: string) => args.includes(flag);
     if (has("--global") && has("--no-mcp") && !has("--hooks")) {
       return { ok: false, message: "--global with --no-mcp requires --hooks." };
+    }
+    if (has("--codex") && !has("--hooks")) {
+      return { ok: false, message: "--codex requires --hooks." };
     }
     const clientFlags = ["--claude", "--cursor", "--kiro"];
     if (clientFlags.some(has) && !has("--hooks")) {
@@ -707,7 +716,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];

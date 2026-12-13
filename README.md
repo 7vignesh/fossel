@@ -506,6 +506,31 @@ npx -y fossel inspect  # browse, search and delete memories in the terminal
 
 Detects the canonical repo key, prints **Cursor** and **Claude Desktop** MCP snippets, merges legacy alias rows into the canonical key, and inserts a starter memory only when the database is empty.
 
+#### Opt-in Codex hooks
+
+```bash
+fossel init --hooks --codex                  # project .codex/hooks.json
+fossel init --hooks --codex --global         # user hooks.json
+fossel init --hooks --codex --no-mcp         # hooks only, no MCP registration
+fossel init --hooks --claude --codex         # additive hook-client filters
+```
+
+Plain `init` installs no hooks, and unfiltered `--hooks` keeps the original Claude Code, Cursor and Kiro targets. `--codex` requires `--hooks` and selects hooks only: independent MCP client detection is unchanged. Mixed client flags are additive. Combine `--global --no-mcp` to install only user hooks.
+
+Project hooks go to `.codex/hooks.json`; user hooks go to `$CODEX_HOME/hooks.json` when set, otherwise `~/.codex/hooks.json` (`%USERPROFILE%\\.codex\\hooks.json` on Windows). Only the requested scope is changed; inline `config.toml` hooks and trust records are untouched.
+
+Fresh configurations receive unrestricted, synchronous command handlers for `SessionStart`, `UserPromptSubmit` and `Stop`, calling `fossel hook codex:<event>`. All five SessionStart sources reach the runtime. If Fossel is not on PATH, commands use the existing `npx -y fossel` fallback and a warning is shown. Codex executes hook command strings through its shell (normally `cmd /C` on Windows), so no MCP-style `cmd /c npx` wrapper or Windows override is added.
+
+Installation preserves unrelated keys, matcher groups, commands, metadata and ordering. It recognizes safe literal PATH/npx event registrations, including double-quoted words and case-insensitive Codex prefixes; lifecycle names remain case-sensitive. Single-quoted words are recognized for POSIX commands, but not Windows overrides or native Windows commands. Unsupported wrappers, expansions or compound commands that mention Fossel Codex events require manual review instead of receiving potentially duplicate handlers. Complete installations skip writes on rerun, preserving exact bytes even if PATH availability changes. Missing events are appended only after the whole configuration validates. Restricted SessionStart matchers, asynchronous, conflicting-platform, duplicate or ambiguous Fossel Codex registrations are left unchanged with an actionable warning—review and resolve them before rerunning. Malformed/incompatible files are never partially installed. Known fields are type-checked before editing: status messages are strings; failure policies are `continue` or `block`; timeouts are nonnegative safe integers; command context limits are nonnegative safe integers (zero disables spilling), while MCP context limits must be 1–10,000 per the configuration schema. Unknown metadata is retained. Standalone JSON uses the documented camelCase fields; inline TOML is untouched.
+
+The installer inspects filesystem entries without following links, so existing and dangling symlinks, directories and inspection failures are skipped; symlink targets are never modified. Only an absent path is created. Changes use a same-directory temporary file and rename; failed writes or permission restoration retain the old file and clean the temporary file. Ordinary POSIX mode bits are explicitly set on the temporary file before replacement, unaffected by process umask. Fresh files use mode 0600. Windows supports only limited permission semantics; ACLs and ownership are not copied.
+
+**Configuration is not execution.** During Fossel 3.0 development, the published older Fossel runtime may not understand Codex event prefixes. Use a local build (`npm ci; npm run build`) and a controlled PATH launcher for that build when testing generated commands; the fallback does not verify runtime version and may download a published package when Codex executes it. No global installation or release is needed to test the local CLI.
+
+To verify safely, use a disposable project and isolated `FOSSEL_DB_PATH`/`FOSSEL_HOOK_STATE_DIR`, register the local build, and store a harmless synthetic convention through its MCP `remember` tool (for example, "This fixture uses the quokka runbook"). Open Codex, inspect the three handlers through `/hooks`, and explicitly trust them only if desired; restart or reload Codex as needed. Start a fresh session and check for the convention, then a topic-specific prompt for relevant recall. A direct local `node /path/to/fossel/dist/cli.js hook codex:SessionStart` call with a valid synthetic JSON payload verifies the runner, **not** Codex trust or delivery. This feature was verified with isolated configuration, real CLI and native-shell tests, not a live trusted Codex session.
+
+Codex combines project, user, inline and plugin sources: registering the same handlers in multiple scopes can execute them twice. Inspect all sources in `/hooks`; the installer warns but does not delete another scope or parse/rewrite inline TOML. To remove Fossel hooks, remove only the command handlers whose complete command targets `fossel hook codex:SessionStart`, `codex:UserPromptSubmit` or `codex:Stop` (including npx forms), and remove an enclosing group only if it becomes empty. Keep unrelated entries and the rest of `hooks.json`.
+
 ### `fossel doctor`
 
 Reports on:
@@ -584,7 +609,7 @@ Codex `SessionStart` sources `startup`, `clear` and `fork` reset that session's 
 
 Codex delivery is bounded before shown IDs and access counts are committed. A partially included oversized memory counts as delivered, with its provenance/advisories and a truncation marker retained; completely omitted memories stay eligible for the first substantive prompt and receive no access increment. Codex saves delivery state before recording access or emitting context. A failed state save returns `{}` without access increments and can recover on a later invocation. Filesystem state, SQLite access tracking and stdout are not an atomic transaction: a crash or database/output failure after saving state can suppress a later retry even if context was not received. No inter-process delivery lock is introduced.
 
-This is runtime support only: automatic Codex hook installation is pending #188; `init --hooks` still installs only Claude Code, Cursor and Kiro hooks. Review and trust manually configured Codex hooks through `/hooks` as required by your client; Fossel does not grant trust. MCP registration, hook registration and actual trusted execution are separate. The protocol is verified with synthetic fixtures and the real CLI, not a live trusted Codex session. Reference: [official Codex hooks contract](https://developers.openai.com/codex/hooks/), consulted 2026-12-13.
+Codex installation is opt-in through `init --hooks --codex`; unfiltered `init --hooks` still installs only Claude Code, Cursor and Kiro hooks. Review and trust manually configured Codex hooks through `/hooks` as required by your client; Fossel does not grant trust. MCP registration, hook registration and actual trusted execution are separate. The protocol is verified with synthetic fixtures and the real CLI, not a live trusted Codex session. Reference: [official Codex hooks contract](https://developers.openai.com/codex/hooks/), consulted 2026-12-13.
 
 ### `fossel update`
 

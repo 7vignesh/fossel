@@ -47,7 +47,7 @@ function isObject(value: unknown): value is JsonObject {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function codexHome(home: string, env: NodeJS.ProcessEnv): string {
+export function codexHome(home: string, env: NodeJS.ProcessEnv): string {
   return env.CODEX_HOME?.trim() || join(home, ".codex");
 }
 
