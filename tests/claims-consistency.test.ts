@@ -154,7 +154,7 @@ test("`fossel doctor` prints each detected client and its registration state", (
     mkdirSync(join(home, ".pi", "agent"), { recursive: true });
     writeFileSync(
       join(home, ".pi", "agent", "mcp.json"),
-      JSON.stringify({ mcpServers: { fossel: {} } }),
+      JSON.stringify({ mcpServers: { fossel: { command: "fossel" } } }),
       "utf8",
     );
     const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -173,6 +173,12 @@ test("`fossel doctor` prints each detected client and its registration state", (
   }
 });
 
+test("README live-check instructions print a source command and clear optional overrides", () => {
+  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
+  assert.match(readme, /unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS/);
+  assert.match(readme, /\$VERIFY_ROOT\/environment\.sh/);
+});
+
 test("every page names the same clients for init --global and doctor", () => {
   assert.deepEqual([...MCP_CLIENTS].sort(), ["claude", "codex", "cursor", "pi"]);
   for (const [name, text] of [
@@ -189,5 +195,6 @@ test("every page names the same clients for init --global and doctor", () => {
   assert.doesNotMatch(docsCli, /Cursor and Claude Desktop config files only/);
   assert.doesNotMatch(docsHome, /Cursor and Claude Desktop config files only/);
   assert.match(docsCli, /Gemini CLI, OpenCode and Windsurf are not checked/);
-  assert.match(readme, /Project-level configs and other clients are not checked/);
+  assert.match(readme, /project and user MCP configuration/);
+  assert.match(readme, /Inline TOML hooks, system\/plugin sources and other clients/);
 });

@@ -7,13 +7,14 @@ import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
 import { writeInvocationHint } from "./lib/agent-rules.js";
-import { inspectUserMcpConfigs, installMcpConfigs } from "./lib/mcp-config.js";
+import { inspectMcpConfigs, installMcpConfigs } from "./lib/mcp-config.js";
+import { renderClientConfigs } from "./lib/config-inspection.js";
 import { runUpdate } from "./lib/self-update.js";
 import { takeUpdateNotice } from "./lib/update-notice.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
-import { installHookConfigs, type HookClient } from "./lib/hook-config.js";
+import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
   isStopHookActive,
@@ -339,21 +340,8 @@ function gatherDoctorReport(): DoctorReport {
     lines.push("No exact-duplicate memory clusters.");
   }
 
-  // MCP config: presence check (read-only) across the same user-level files
-  // `init --global` writes, plus Claude Desktop.
-  const mcpConfigs = inspectUserMcpConfigs();
-  if (mcpConfigs.length === 0) {
-    lines.push(
-      "⚠ Could not find a user-level MCP config for Claude Code, Codex CLI, Pi, Cursor or Claude Desktop. Run `npx -y fossel init --global`.",
-    );
-  } else {
-    lines.push("Detected MCP config(s):");
-    for (const config of mcpConfigs) {
-      lines.push(
-        `  ${config.label}: ${config.path} (${config.registered ? "fossel registered" : "no fossel entry"})`,
-      );
-    }
-  }
+  const configOptions = { cwd: process.cwd() };
+  lines.push(...renderClientConfigs(inspectMcpConfigs(configOptions), inspectHookConfigs(configOptions)));
 
   const totalRow = db
     .prepare("SELECT COUNT(*) AS count FROM memories")

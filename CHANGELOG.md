@@ -6,6 +6,15 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Project and user client diagnostics in doctor (#189).** MCP and standalone
+  hook files are reported per client and scope, including CODEX_HOME. Missing,
+  partial, disabled, malformed/unreadable and uncertain setups are distinguished;
+  overlapping same-client events in different physical files are flagged. A
+  healthy project-only install no longer recommends global initialization.
+  Inspection is bounded and read-only, including with --fix; optional client
+  setup does not change the existing database exit/repair behavior. Configuration
+  is not proof of trust, execution or delivery; live Codex verification is pending.
+
 - **Native Codex hook runtime events (#187).** Explicit `codex:SessionStart`,
   `codex:UserPromptSubmit` and `codex:Stop` share the existing recall and guarded
   Stop paths, with Codex JSON output and separate transient session state.
@@ -38,6 +47,19 @@ All notable changes to Fossel are recorded in this file.
   especially with an older PATH runtime or the existing npx fallback.
 
 ### Fixed
+
+- **Doctor client diagnostics no longer overstate registrations (#189 follow-up).**
+  Dotted TOML keys inside unrelated array tables are scoped to that table instead
+  of being read as a root MCP server, malformed quoted literals are not accepted
+  as one value, and Fossel `env` maps are validated as string-only per the Codex
+  schema (invalid shapes are malformed or uncertain; contents are never shown).
+  Codex hook overlaps that exist only on one platform are labeled, and
+  complementary platform registrations no longer trigger duplicate warnings.
+  Claude Code scopes with `disableAllHooks: true` are reported as disabled rather
+  than complete and are not suggested for reinstall. The alternate Claude Desktop
+  candidate path is no longer listed as missing when one candidate exists. The
+  README live-check now prints a copyable `source` command and clears the same
+  optional overrides in the second terminal.
 
 - **Malformed hook input is ignored before the database opens (#184).**
   `fossel hook` mapped invalid JSON, whitespace-only stdin, `null`, arrays and
