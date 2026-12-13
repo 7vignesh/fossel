@@ -96,6 +96,8 @@ export interface UpdateNoticeOptions {
   version?: string;
   now?: number;
   env?: NodeJS.ProcessEnv;
+  /** Read the possible notice without claiming it, to reserve space before delivery state is saved. */
+  preview?: boolean;
 }
 
 /**
@@ -121,13 +123,13 @@ export function takeUpdateNotice(options: UpdateNoticeOptions = {}): string | nu
     const seen = readState(path)?.last_seen_version;
     if (seen === version) return null;
     if (seen === undefined || compareVersions(version, seen) <= 0) {
-      writeState(path, version, now);
+      if (!options.preview) writeState(path, version, now);
       return null;
     }
     // Re-check just before claiming, to narrow the window in which two panes
     // starting at the same moment could both announce.
     if (readState(path)?.last_seen_version === version) return null;
-    if (!writeState(path, version, now)) return null;
+    if (!options.preview && !writeState(path, version, now)) return null;
     return formatUpdateNotice(seen, version);
   } catch {
     return null;

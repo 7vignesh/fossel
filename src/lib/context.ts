@@ -11,7 +11,7 @@ import { extractEntities, findEntityMatches } from "./entities.js";
 import { findEdgeNeighbors } from "./edges.js";
 import { findStaleFileRefs, type StaleFileRef } from "./file-refs.js";
 import { formatAge } from "./source-agent.js";
-import { wrapUntrusted } from "./untrusted.js";
+import { neutralizeDelimiters, wrapUntrusted } from "./untrusted.js";
 import { searchFts, type FtsRow } from "./fts.js";
 import {
   DEFAULT_DRIFT_WEIGHT,
@@ -535,13 +535,91 @@ function renderMarkdownRow(
   unverifiedRefs?: Map<number, string[]>,
   provenance?: Provenance,
 ): string {
+  return markdownRowParts(row, staleRefs, unverifiedRefs, provenance).join("");
+}
+
+function markdownRowParts(
+  row: ContextRow,
+  staleRefs?: Map<number, StaleFileRef[]>,
+  unverifiedRefs?: Map<number, string[]>,
+  provenance?: Provenance,
+): [string, string, string] {
   const tags = parseTags(row.tags);
   const tagSuffix = tags.length > 0 ? ` _(${tags.join(", ")})_` : "";
-  return (
-    `- (${row.row_id}) ${row.note}${tagSuffix}${provenanceTag(row, provenance)}` +
-    `${staleMarker(row.row_id, staleRefs)}` +
-    `${unverifiedMarker(row.row_id, unverifiedRefs)}`
-  );
+  return [
+    `- (${row.row_id}) `,
+    row.note,
+    `${tagSuffix}${provenanceTag(row, provenance)}${staleMarker(row.row_id, staleRefs)}${unverifiedMarker(row.row_id, unverifiedRefs)}`,
+  ];
+}
+
+export interface BoundedContext {
+  text: string;
+  deliveredIds: number[];
+  truncated: boolean;
+}
+
+/** Bound Markdown structurally: a partial note counts as delivered; completely omitted rows do not. */
+export function formatBoundedContext(rows: ContextRow[], options: FormatContextOptions, limit: number): BoundedContext {
+  if (rows.length === 0) return { text: "", deliveredIds: [], truncated: false };
+  const provenance = options.sourceAgents
+    ? { sourceAgents: options.sourceAgents, now: options.now ?? Math.floor(Date.now() / 1000) }
+    : undefined;
+  const groups = [
+    { title: "## 📌 Pinned", rows: rows.filter((row) => row.pinned === 1) },
+    ...MEMORY_TYPES.map((type) => ({ title: `## ${SECTION_TITLES[type]}`, rows: rows.filter((row) => row.pinned !== 1 && row.type === type) })),
+  ].filter((group) => group.rows.length > 0).map((group) => ({
+    title: group.title,
+    entries: group.rows.map((row) => ({ row, parts: markdownRowParts(row, options.staleRefs, options.unverifiedRefs, provenance).map(neutralizeDelimiters) })),
+  }));
+  const title = neutralizeDelimiters(`# Fossel context: ${options.repo}${options.query ? `\n\nQuery: \`${options.query}\`` : ""}`);
+  const receipt = provenance ? receiptLine(rows, provenance) : "";
+  const framingSize = wrapUntrusted("").length;
+  const fullSize = framingSize + title.length + (receipt ? receipt.length + 2 : 0) +
+    groups.reduce((sum, group) => sum + 2 + group.title.length + group.entries.reduce((n, entry) => n + 1 + entry.parts.reduce((len, part) => len + part.length, 0), 0), 0);
+  const truncated = fullSize > limit;
+  const tail = truncated ? "\n\n[Fossel context truncated]" : "";
+  // Counts only shrink after trimming, but a delivered subset can have a longer newest-age label.
+  const receiptSlack = provenance && truncated
+    ? Math.max(...rows.map((row) => formatAge(row.updated_at, provenance.now).length)) - formatAge(Math.max(...rows.map((row) => row.updated_at)), provenance.now).length
+    : 0;
+  let budget = limit - framingSize - title.length - tail.length - (receipt ? receipt.length + 2 + receiptSlack : 0);
+  const selected: ContextRow[] = [];
+  const sections: string[] = [];
+  let done = false;
+  for (const group of groups) {
+    const lines: string[] = [];
+    for (const entry of group.entries) {
+      const [prefix, note, suffix] = entry.parts;
+      const overhead = (lines.length === 0 ? group.title.length + 2 : 0) + 1 + prefix.length + suffix.length;
+      if (overhead + note.length <= budget) {
+        lines.push(`${prefix}${note}${suffix}`);
+        selected.push(entry.row);
+        budget -= overhead + note.length;
+      } else {
+        const room = budget - overhead;
+        if (room > 0) {
+          let partial = note.slice(0, room);
+          if (/[\uD800-\uDBFF]$/.test(partial)) partial = partial.slice(0, -1);
+          if (partial) {
+            lines.push(`${prefix}${partial}${suffix}`);
+            selected.push(entry.row);
+          }
+        }
+        done = true;
+        break;
+      }
+    }
+    if (lines.length) sections.push(`${group.title}\n${lines.join("\n")}`);
+    if (done) break;
+  }
+  if (selected.length === 0) return { text: "", deliveredIds: [], truncated };
+  const header = provenance ? `${title}\n\n${receiptLine(selected, provenance)}` : title;
+  return {
+    text: wrapUntrusted([header, ...sections].join("\n\n") + tail),
+    deliveredIds: selected.map((row) => row.row_id),
+    truncated,
+  };
 }
 
 function formatText(

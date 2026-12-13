@@ -1,3 +1,4 @@
+import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 export type CodexHookEvent = "SessionStart" | "UserPromptSubmit" | "Stop";
@@ -18,6 +19,12 @@ export function validCodexHookPayload(eventArg: string, payload: Record<string, 
   if (!event || payload.hook_event_name !== event ||
       typeof payload.session_id !== "string" || !payload.session_id.trim() || payload.session_id.includes("\0") ||
       typeof payload.cwd !== "string" || !isAbsolute(payload.cwd) || payload.cwd.includes("\0")) {
+    return false;
+  }
+  try {
+    if (!statSync(payload.cwd).isDirectory()) return false;
+    accessSync(payload.cwd, constants.R_OK | constants.X_OK);
+  } catch {
     return false;
   }
   for (const key of ["hookEventName", "event"]) {

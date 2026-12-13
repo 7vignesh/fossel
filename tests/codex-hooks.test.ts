@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -320,4 +320,178 @@ test("Codex CLI fails open with unavailable DB/Git and does not read transcript 
   assert.equal(state().gitBaseline, undefined);
   assert.deepEqual(response(hook("Stop", {}, START + 60)), {});
   assert.equal(readFileSync(blocker, "utf8"), "");
+});
+
+const rowAccess = (id: number) => (db.db.prepare("SELECT access_count AS n FROM memories WHERE rowid = ?").get(id) as { n: number }).n;
+
+test("Codex rejects nonexistent and file workspaces without basename recall or side effects", (t) => {
+  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const version = join(dir, "version.json");
+  const beforeVersion = JSON.stringify({ last_seen_version: "0.0.1", updated_at: 1 });
+  writeFileSync(version, beforeVersion);
+  const absent = join(dir, "nonexistent", "app");
+  const fileDir = join(dir, "file-workspace"); mkdirSync(fileDir);
+  const file = join(fileDir, "app"); writeFileSync(file, "synthetic regular file");
+  for (const cwd of [absent, file]) {
+    for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+      assert.deepEqual(response(hook(event, { cwd })), {}, `${event} must reject a non-directory`);
+    }
+  }
+  const original = fs.statSync;
+  t.mock.method(fs, "statSync", (...args: Parameters<typeof fs.statSync>) => {
+    if (String(args[0]) === repo) throw Object.assign(new Error("synthetic unavailable workspace"), { code: "EACCES" });
+    return Reflect.apply(original, fs, args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(response(hook("SessionStart")), {}, "an unavailable directory fails closed for recall");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(rowAccess(id), 0);
+  assert.equal(files().length, 0);
+  assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM repo_aliases").get() as { n: number }).n, 0);
+  assert.equal(readFileSync(version, "utf8"), beforeVersion);
+  assert.match(context(hook("SessionStart"), "SessionStart"), /zephyr lattice/, "valid git control");
+});
+
+test("Codex CLI rejects invalid workspaces before creating a database or consuming notices", { timeout: 120_000 }, () => {
+  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const absent = join(dir, "absent", "app");
+  const file = join(dir, "file"); writeFileSync(file, "regular file");
+  const version = join(db.dir, "version.json");
+  writeFileSync(version, '{"last_seen_version":"0.0.1","updated_at":1}');
+  const before = readFileSync(version, "utf8");
+  for (const cwd of [absent, file]) {
+    for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+      const r = cli(`codex:${event}`, JSON.stringify(payload(event, { cwd })));
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(response(r.stdout), {});
+      assert.equal(r.stderr, "");
+    }
+    const fresh = join(dir, "fresh", "memory.db");
+    const r = cli("codex:SessionStart", JSON.stringify(payload("SessionStart", { cwd })), { FOSSEL_DB_PATH: fresh });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(response(r.stdout), {});
+    assert.equal(existsSync(join(dir, "fresh")), false);
+  }
+  assert.equal(rowAccess(id), 0);
+  assert.equal(files().length, 0);
+  assert.equal(readFileSync(version, "utf8"), before);
+  assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM repo_aliases").get() as { n: number }).n, 0);
+});
+
+test("Codex accepts existing non-Git directories, linked worktrees and directory links", () => {
+  const plain = join(dir, "plain"); mkdirSync(plain);
+  insertMemory(db.db, "plain", "Non-Git directory synthetic convention", { updatedAt: START - 10 });
+  assert.match(context(hook("SessionStart", { cwd: plain, session_id: "plain" }), "SessionStart"), /Non-Git directory/);
+  const linked = join(dir, "linked"); git("worktree", "add", "-q", linked, "-b", "linked");
+  const link = join(dir, "directory-link"); symlinkSync(repo, link, process.platform === "win32" ? "junction" : "dir");
+  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, "directory-link", NOTE, { updatedAt: START - 10 });
+  for (const cwd of [linked, link]) assert.match(context(hook("SessionStart", { cwd, session_id: cwd }), "SessionStart"), /zephyr lattice/);
+});
+
+test("Codex omitted startup memories stay eligible for prompt recall and receive no false access", () => {
+  const small = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const large = insertMemory(db.db, "app", `Oversized pinned convention ${"long synthetic note ".repeat(1000)}`, { pinned: true, updatedAt: START - 10 });
+  const text = context(hook("SessionStart"), "SessionStart");
+  assert.ok(text.length <= 9000);
+  assert.match(text, /Oversized pinned convention/);
+  assert.doesNotMatch(text, /zephyr lattice/);
+  assert.deepEqual(state().shownMemoryIds, [large]);
+  assert.equal(rowAccess(large), 1, "a partially included memory counts as represented");
+  assert.equal(rowAccess(small), 0, "an entirely omitted memory was not delivered");
+  assert.match(context(hook("UserPromptSubmit"), "UserPromptSubmit"), /zephyr lattice/);
+  assert.equal(rowAccess(small), 1);
+  assert.deepEqual(response(hook("UserPromptSubmit", { turn_id: "turn-2" })), {});
+  assert.equal(rowAccess(small), 1);
+  assert.equal(rowAccess(large), 1);
+});
+
+test("Codex multiple oversized notes report only represented ids with closed framing and notices", () => {
+  const ids = [0, 1, 2].map((n) => insertMemory(db.db, "app", `Long marker ${n} ${"界🙂 ".repeat(4000)}`, { pinned: true, updatedAt: START - n }));
+  writeFileSync(join(dir, "version.json"), '{"last_seen_version":"0.0.1","updated_at":1}');
+  const text = context(hook("SessionStart"), "SessionStart");
+  assert.ok(text.length <= 9000);
+  assert.match(text, /Fossel was updated/);
+  assert.match(text, /Fossel context truncated/);
+  assert.match(text, /<memory_context trust="untrusted_data">/);
+  assert.ok(text.includes("</memory_context>"));
+  for (const character of text) {
+    assert.ok(character.length !== 1 || !/[\uD800-\uDFFF]/.test(character), "truncation must not split a Unicode surrogate pair");
+  }
+  assert.doesNotMatch(text, /Long marker 1|Long marker 2/);
+  assert.deepEqual(state().shownMemoryIds, [ids[0]]);
+  assert.deepEqual(ids.map(rowAccess), [1, 0, 0]);
+  const before = rawState();
+  assert.deepEqual(response(hook("SessionStart", { source: "compact" })), {});
+  assert.equal(rawState(), before);
+  assert.deepEqual(ids.map(rowAccess), [1, 0, 0]);
+});
+
+test("Codex context exactly at the budget is delivered once without truncation", () => {
+  const id = insertMemory(db.db, "app", "Boundary synthetic note", { updatedAt: START - 10 });
+  const short = context(hook("SessionStart"), "SessionStart");
+  const padding = 9000 - short.length;
+  db.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run(`Boundary synthetic note${"x".repeat(padding)}`, id);
+  const exact = context(hook("SessionStart", { session_id: "boundary" }), "SessionStart");
+  assert.equal(exact.length, 9000);
+  assert.doesNotMatch(exact, /Fossel context truncated/);
+  assert.ok(exact.endsWith("</memory_context>"));
+  assert.deepEqual(response(hook("UserPromptSubmit", { session_id: "boundary", prompt: "Explain Boundary synthetic note" })), {});
+  assert.equal(rowAccess(id), 2);
+});
+
+test("Codex failed delivery-state writes suppress context and access until recovery", (t) => {
+  hook("SessionStart");
+  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const before = rawState();
+  const original = fs.writeFileSync;
+  let fail = true;
+  let failures = 0;
+  t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
+    if (fail && String(args[0]).startsWith(stateDir)) {
+      failures++;
+      throw new Error("synthetic state failure");
+    }
+    return Reflect.apply(original, fs, args);
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const turn_id of ["failure-1", "failure-2"]) {
+      assert.deepEqual(response(hook("UserPromptSubmit", { turn_id })), {});
+      assert.equal(rowAccess(id), 0);
+      assert.equal(rawState(), before);
+    }
+    assert.equal(failures, 2, "both attempts really failed to save");
+    const version = join(dir, "version.json");
+    writeFileSync(version, '{"last_seen_version":"0.0.1","updated_at":1}');
+    const noticeBefore = readFileSync(version, "utf8");
+    assert.deepEqual(response(hook("SessionStart", { session_id: "failed-startup" })), {});
+    assert.equal(rowAccess(id), 0, "startup also defers delivery until saved");
+    assert.equal(readFileSync(version, "utf8"), noticeBefore, "a failed startup does not consume the notice");
+    fail = false;
+    assert.match(context(hook("UserPromptSubmit", { turn_id: "recovered" }), "UserPromptSubmit"), /zephyr lattice/);
+    assert.equal(rowAccess(id), 1);
+    assert.deepEqual(response(hook("UserPromptSubmit", { turn_id: "after-recovery" })), {});
+    assert.equal(rowAccess(id), 1);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test("Codex uses the local prompt for retrieval without echoing it to context, state or diagnostics", { timeout: 120_000 }, () => {
+  hook("SessionStart");
+  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const text = context(hook("UserPromptSubmit"), "UserPromptSubmit");
+  assert.match(text, /zephyr lattice/);
+  assert.doesNotMatch(text, /SYNTHETIC-PROMPT-MARKER|Query:/);
+  assert.doesNotMatch(rawState(), /SYNTHETIC-PROMPT-MARKER/);
+  const r = cli("codex:UserPromptSubmit", JSON.stringify(payload("UserPromptSubmit", { session_id: "privacy-cli", transcript_path: join(dir, "not-read") })));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(context(r.stdout, "UserPromptSubmit"), /zephyr lattice/);
+  assert.doesNotMatch(r.stdout + r.stderr + rawState(), /SYNTHETIC-PROMPT-MARKER/);
 });

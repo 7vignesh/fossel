@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPayload } from "./codex-hook.js";
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
-import { fetchRepoContext, formatContext, type ContextRow } from "./context.js";
+import { fetchRepoContext, formatBoundedContext, formatContext, type BoundedContext, type ContextRow } from "./context.js";
 import { findStaleFileRefs, findUnverifiedFileRefs } from "./file-refs.js";
 import { gitChangeSince, gitSnapshot, isGitSnapshot } from "./git.js";
 import {
@@ -341,20 +341,24 @@ function formatRows(
   cwd: string,
   rows: ContextRow[],
   query?: string,
-): string {
+  limit?: number,
+): BoundedContext {
   const ids = rows.map((row) => row.row_id);
   const staleRefs = findStaleFileRefs(db, ids, cwd);
   const unverifiedRefs = findUnverifiedFileRefs(db, ids);
   const displayQuery =
     query && query.length > 200 ? `${query.slice(0, 197)}...` : query;
-  return formatContext(rows, {
+  const options = {
     repo,
     query: displayQuery,
-    format: "markdown",
+    format: "markdown" as const,
     staleRefs,
     unverifiedRefs,
     sourceAgents: fetchSourceAgents(db, ids),
-  });
+  };
+  return limit === undefined
+    ? { text: formatContext(rows, options), deliveredIds: ids, truncated: false }
+    : formatBoundedContext(rows, options, limit);
 }
 
 function contextOutput(client: HookClient, text: string, eventName: string): string {
@@ -462,7 +466,7 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "session_start") {
       const repo = resolveRepo(cwd, db).canonical;
-      const rows = fetchRepoContext(db, repo, 5);
+      const rows = fetchRepoContext(db, repo, 5, undefined, { recordAccess: !codex });
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
       if (client === "claude" || client === "kiro" || (codex && !continuing)) {
         const baseline = gitSnapshot(cwd);
@@ -470,12 +474,26 @@ function runHookEvent(options: RunHookOptions): string | null {
           state.gitBaseline = baseline;
         }
       }
+      if (codex) {
+        const noticeOptions = { env: options.env, ...options.updateNotice };
+        const preview = takeUpdateNotice({ ...noticeOptions, preview: true });
+        const reserve = preview ? Math.min(preview.length + 2, HOOK_TEXT_LIMIT) : 0;
+        const delivered = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
+        state.shownMemoryIds = delivered.deliveredIds;
+        if (!saveHookState(state, options.stateDir)) return null;
+        recordAccess(db, delivered.deliveredIds);
+        const notice = takeUpdateNotice(noticeOptions);
+        const suffixRoom = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
+        const suffix = notice ? notice.slice(0, Math.max(0, suffixRoom)) : "";
+        const text = delivered.text && suffix ? `${delivered.text}\n\n${suffix}` : delivered.text || suffix;
+        return text ? codexContextOutput(eventName, text) : null;
+      }
       saveHookState(state, options.stateDir);
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
       if (rows.length === 0) {
         return notice ? contextOutput(client, notice, eventName) : null;
       }
-      const text = formatRows(db, repo, cwd, rows);
+      const text = formatRows(db, repo, cwd, rows).text;
       return contextOutput(client, notice ? `${text}\n\n${notice}` : text, eventName);
     }
 
@@ -519,6 +537,13 @@ function runHookEvent(options: RunHookOptions): string | null {
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
+      if (codex) {
+        const delivered = formatRows(db, repo, cwd, fresh, undefined, HOOK_TEXT_LIMIT);
+        state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
+        if (!saveHookState(state, options.stateDir)) return null;
+        recordAccess(db, delivered.deliveredIds);
+        return delivered.text ? codexContextOutput(eventName, delivered.text) : null;
+      }
       if (fresh.length === 0) {
         saveHookState(state, options.stateDir);
         return null;
@@ -534,7 +559,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       saveHookState(state, options.stateDir);
       return contextOutput(
         client,
-        formatRows(db, repo, cwd, fresh, prompt),
+        formatRows(db, repo, cwd, fresh, prompt).text,
         eventName,
       );
     }
@@ -580,7 +605,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       saveHookState(state, options.stateDir);
       return JSON.stringify({
         additional_context: capHookText(
-          formatRows(db, repo, cwd, fresh, prompt),
+          formatRows(db, repo, cwd, fresh, prompt).text,
         ),
       });
     }

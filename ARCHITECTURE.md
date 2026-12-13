@@ -151,6 +151,11 @@ layers tell it how, and each works without the others:
   valid state, while startup/clear/fork reset it. Codex no-action output is `{}`
   and an active Stop exits before database/Git work. Runtime support does not
   install hooks or grant trust; automatic installation is pending #188.
+  Codex validates a real directory and bounds context structurally before
+  persisting delivered IDs, recording access and emitting output. Omitted rows
+  remain eligible; partial notes count as delivered. Raw prompts are used only
+  as local retrieval queries, not echoed or stored. State/SQLite/stdout are not
+  atomic, so failures after a successful state save can suppress a retry.
 
 By default the server registers five tools (`tool-surface.ts`) so agents pick
 reliably; `FOSSEL_TOOLS=all` registers the maintenance tools too.
