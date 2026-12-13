@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { after, afterEach, before, beforeEach, test } from "node:test";
+import { build } from "tsup";
 import { checkCommandArgs } from "../src/cli.js";
 import { installHookConfigs, resolveHookCommand, type HookClient } from "../src/lib/hook-config.js";
 import { createTestDb, insertMemory } from "./helpers.js";
@@ -16,7 +17,15 @@ let dir: string;
 let project: string;
 let home: string;
 let path: string;
-const codex = "codex" as HookClient;
+const codex: HookClient = "codex";
+let builtDir: string;
+before(async () => {
+  // Keep external dependency resolution in this checkout without relying on pre-existing dist output.
+  builtDir = realpathSync(mkdtempSync(join(ROOT, "node_modules", ".fossel-codex-test-")));
+  writeFileSync(join(builtDir, "package.json"), '{"type":"module"}');
+  await build({ entry: [join(ROOT, "src", "cli.ts").replace(/\\/g, "/")], outDir: builtDir, format: ["esm"], target: "node20", splitting: false, config: false, silent: true });
+}, { timeout: 120_000 });
+after(() => { if (builtDir) rmSync(builtDir, { recursive: true, force: true }); });
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fossel-install-"));
   project = join(dir, "project with spaces ü");
@@ -32,7 +41,7 @@ const handler = (event: string, command = "fossel") => ({ type: "command", comma
 const fresh = () => ({ hooks: Object.fromEntries(EVENTS.map((event) => [event, [{ hooks: [handler(event)] }]])) });
 function put(value: unknown, target = path) { mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, JSON.stringify(value)); }
 function cli(args: string[], env: NodeJS.ProcessEnv = {}, built = false, input?: string) {
-  return spawnSync(process.execPath, [...(built ? [join(ROOT, "dist", "cli.js")] : [tsx, join(ROOT, "src", "cli.ts")]), ...args], {
+  return spawnSync(process.execPath, [...(built ? [join(builtDir, "cli.js")] : [tsx, join(ROOT, "src", "cli.ts")]), ...args], {
     cwd: project, encoding: "utf8", input,
     env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex"),
       FOSSEL_DB_PATH: join(dir, "db", "memory.db"), FOSSEL_HOOK_STATE_DIR: join(dir, "state"),
@@ -262,10 +271,10 @@ test("Registered PATH commands launch through the native hook shell without MCP 
   install();
   const bin=join(dir,"local bin ü");mkdirSync(bin);
   if(process.platform==="win32") {
-    writeFileSync(join(bin,"fossel.cmd"),`@"${process.execPath}" "${join(ROOT,"dist","cli.js")}" %*\r\n`);
+    writeFileSync(join(bin,"fossel.cmd"),`@"${process.execPath}" "${join(builtDir,"cli.js")}" %*\r\n`);
   } else {
     const shim=join(bin,"fossel");
-    writeFileSync(shim,`#!/bin/sh\nexec "${process.execPath}" "${join(ROOT,"dist","cli.js")}" "$@"\n`);
+    writeFileSync(shim,`#!/bin/sh\nexec "${process.execPath}" "${join(builtDir,"cli.js")}" "$@"\n`);
     chmodSync(shim,0o755);
   }
   const config=JSON.parse(readFileSync(path,"utf8"));
