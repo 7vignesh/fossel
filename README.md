@@ -570,6 +570,9 @@ export FOSSEL_SOURCE="$PWD"
 npm ci && npm run build
 export FOSSEL_CLI="$(node -p 'require("node:path").resolve("dist/cli.js")')"
 export VERIFY_ROOT="$(mktemp -d)"
+if [ "${OS:-}" = Windows_NT ]; then
+  export VERIFY_ROOT="$(cygpath -m "$VERIFY_ROOT")"
+fi
 export VERIFY_PROJECT="$VERIFY_ROOT/project"
 export VERIFY_BIN="$VERIFY_ROOT/bin"
 export CODEX_HOME="$VERIFY_ROOT/codex"
