@@ -27,8 +27,13 @@ All notable changes to Fossel are recorded in this file.
   retain their defaults. Complete installs are byte-identical on rerun.
   Existing keys, matchers and metadata are preserved; malformed, restricted,
   duplicate or ambiguous registrations are skipped with actionable warnings.
-  Writes use a same-directory temporary file and atomic replacement with failure
-  cleanup. Inline TOML, other scopes and trust settings are not changed. Users
+  Quoted literal words and mixed-case Codex prefixes are recognized without
+  adding duplicate commands; ambiguous wrappers require review. Known handler
+  fields are type/range validated while unknown metadata is preserved.
+  Writes inspect entries without following existing or dangling symlinks, and
+  use a same-directory temporary file and atomic replacement with failure
+  cleanup. Ordinary POSIX modes are explicitly restored before replacement,
+  unaffected by umask; Windows permissions have limited semantics. Inline TOML, other scopes and trust settings are not changed. Users
   must review through Codex `/hooks`; installation is not proof of execution,
   especially with an older PATH runtime or the existing npx fallback.
 

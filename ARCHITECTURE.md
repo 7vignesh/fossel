@@ -152,7 +152,10 @@ layers tell it how, and each works without the others:
   and an active Stop exits before database/Git work. `init --hooks --codex`
   installs standalone project/user hooks atomically without changing inline
   TOML or granting trust. Codex is not added to unfiltered `--hooks` defaults;
-  hook-client filters remain independent of MCP detection.
+  hook-client filters remain independent of MCP detection. Installer matching
+  accepts only safe literal commands and validates known handler fields before
+  editing. Symlinks, including dangling links, are preserved; ordinary POSIX
+  modes are restored on the temp file before atomic replacement.
   Codex validates a real directory and bounds context structurally before
   persisting delivered IDs, recording access and emitting output. Omitted rows
   remain eligible; partial notes count as delivered. Raw prompts are used only

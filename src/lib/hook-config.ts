@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { codexHome } from "./mcp-config.js";
+import { codexHookEvent } from "./codex-hook.js";
 
 export type HookClient = "claude" | "cursor" | "kiro" | "codex";
 
@@ -279,36 +280,108 @@ function mergeKiro(
 
 const CODEX_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop"] as const;
 
-function codexCommandEvent(command: string): string | undefined {
-  const executable = '(?:fossel(?:\\.cmd|\\.exe)?|"fossel(?:\\.cmd|\\.exe)?")';
-  const npx = '(?:npx(?:\\.cmd)?|"npx(?:\\.cmd)?")\\s+(?:-y|--yes)\\s+fossel(?:@latest)?';
-  const match = new RegExp(`^(?:${executable}|${npx})\\s+hook\\s+codex:(SessionStart|UserPromptSubmit|Stop)$`).exec(command.trim());
-  return match?.[1];
+/** Only whole literal words: no expansions, escaping, compound commands or partial quoting. */
+function literalCommandWords(command: string, windows: boolean): string[] | undefined {
+  const word = /(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([\w.:@/-]+))(?:[ \t]+|$)/y;
+  const text = command.trim();
+  const words: string[] = [];
+  while (word.lastIndex < text.length) {
+    const match = word.exec(text);
+    if (!match || (windows && match[2] !== undefined)) return undefined;
+    const value = match[1] ?? match[2] ?? match[3];
+    if (!/^[\w.:@/-]+$/.test(value)) return undefined;
+    words.push(value);
+  }
+  return words;
 }
 
-function validCodexGroups(value: unknown): value is JsonObject[] {
-  return Array.isArray(value) && value.every((group) =>
-    isObject(group) && (group.matcher === undefined || typeof group.matcher === "string") &&
-    Array.isArray(group.hooks) && group.hooks.length > 0 && group.hooks.every((handler) =>
-      isObject(handler) &&
-      ((handler.type === "mcp_tool" && typeof handler.server === "string" && typeof handler.tool === "string" &&
-        (handler.input === undefined || isObject(handler.input))) ||
-        (handler.type === "command" && typeof handler.command === "string" && handler.command.trim())) &&
-      (handler.commandWindows === undefined || typeof handler.commandWindows === "string") &&
-      (handler.async === undefined || typeof handler.async === "boolean") &&
-      (handler.timeout === undefined || (typeof handler.timeout === "number" && Number.isFinite(handler.timeout) && handler.timeout > 0)),
-    ),
-  );
+function codexCommandEvent(command: string, windows = process.platform === "win32"): string | undefined {
+  const words = literalCommandWords(command, windows);
+  if (!words) return undefined;
+  let args: string[];
+  if (/^fossel(?:\.cmd|\.exe)?$/.test(words[0])) {
+    args = words.slice(1);
+  } else if (/^npx(?:\.cmd)?$/.test(words[0]) && ["-y", "--yes"].includes(words[1]) && /^fossel(?:@latest)?$/.test(words[2])) {
+    args = words.slice(3);
+  } else {
+    return undefined;
+  }
+  return args.length === 2 && args[0] === "hook" ? codexHookEvent(args[1]) ?? undefined : undefined;
+}
+
+function mentionsCodexCommand(command: unknown): boolean {
+  return typeof command === "string" && /\bfossel\b.*\bhook\b.*\bcodex:/is.test(command);
+}
+
+function codexHandlerError(handler: unknown): string | undefined {
+  if (!isObject(handler)) return "handler must be an object";
+  if (handler.type === "command") {
+    if (typeof handler.command !== "string" || !handler.command.trim()) return "command must be a nonempty string";
+  } else if (handler.type === "mcp_tool") {
+    if (typeof handler.server !== "string") return "server must be a string";
+    if (typeof handler.tool !== "string") return "tool must be a string";
+    if (handler.input !== undefined && !isObject(handler.input)) return "input must be an object";
+  } else {
+    return "unsupported handler type";
+  }
+  for (const key of ["statusMessage", "commandWindows"]) {
+    if (handler[key] !== undefined && typeof handler[key] !== "string") return `${key} must be a string`;
+  }
+  if (handler.async !== undefined && typeof handler.async !== "boolean") return "async must be a boolean";
+  if (handler.onFailure !== undefined && handler.onFailure !== "continue" && handler.onFailure !== "block") {
+    return "onFailure must be continue or block";
+  }
+  for (const key of ["timeout", "additionalContextLimit"]) {
+    const value = handler[key];
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return `${key} must be a nonnegative safe integer`;
+    if (key === "additionalContextLimit" && handler.type === "mcp_tool" && (value < 1 || value > 10000)) {
+      return "additionalContextLimit for mcp_tool must be between 1 and 10000";
+    }
+  }
+  return undefined;
+}
+
+function codexConfigError(hooks: JsonObject): string | undefined {
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) return `${event}: matcher groups must be an array`;
+    for (const group of groups) {
+      if (!isObject(group)) return `${event}: matcher group must be an object`;
+      if (group.matcher !== undefined && typeof group.matcher !== "string") return `${event}: matcher must be a string`;
+      if (!Array.isArray(group.hooks) || group.hooks.length === 0) return `${event}: hooks must be a nonempty array`;
+      for (const handler of group.hooks) {
+        const error = codexHandlerError(handler);
+        if (error) return `${event}: ${error}`;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Inspect the entry itself, including dangling links; inspection errors are never treated as absence. */
+function codexFileEntry(path: string) {
+  let entry;
+  try {
+    entry = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!entry.isFile()) throw new Error("not a regular file; symbolic links and other entry types are preserved");
+  return entry;
 }
 
 /** Replace only after the full Codex merge is validated; other clients keep their existing writers. */
 function writeCodexAtomic(path: string, value: JsonObject): void {
-  if (existsSync(path)) accessSync(path, constants.W_OK);
-  const mode = existsSync(path) ? lstatSync(path).mode & 0o777 : 0o600;
+  const entry = codexFileEntry(path);
+  if (entry) accessSync(path, constants.W_OK);
+  const mode = entry ? entry.mode & 0o777 : 0o600;
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.fossel-${randomUUID()}.tmp`;
   try {
     writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode });
+    chmodSync(temp, mode);
+    codexFileEntry(path);
     renameSync(temp, path);
   } finally {
     rmSync(temp, { force: true });
@@ -321,22 +394,22 @@ function mergeCodex(path: string, command: string, warnings: string[]): boolean 
     return false;
   };
   try {
-    if (existsSync(path) && !lstatSync(path).isFile()) return skip("not a regular file");
+    codexFileEntry(path);
     const read = readJson(path);
     if (!read.ok) return skip(read.reason);
     const root = read.value;
     if (root.hooks !== undefined && !isObject(root.hooks)) return skip('"hooks" is not an object');
     const hooks = isObject(root.hooks) ? root.hooks : {};
-    if (Object.values(hooks).some((groups) => !validCodexGroups(groups))) return skip("incompatible matcher group or handler structure");
+    const invalid = codexConfigError(hooks);
+    if (invalid) return skip(invalid);
     const present = new Set<string>();
     for (const [event, groups] of Object.entries(hooks)) {
       for (const group of groups as JsonObject[]) {
         for (const handler of group.hooks as JsonObject[]) {
           if (handler.type !== "command") continue;
           const primary = codexCommandEvent(handler.command as string);
-          const windows = typeof handler.commandWindows === "string" ? codexCommandEvent(handler.commandWindows) : primary;
-          const mentionsCodex = [handler.command, handler.commandWindows].some((text) =>
-            typeof text === "string" && /\bfossel\b.*\bhook\s+codex:/s.test(text));
+          const windows = typeof handler.commandWindows === "string" ? codexCommandEvent(handler.commandWindows, true) : primary;
+          const mentionsCodex = [handler.command, handler.commandWindows].some(mentionsCodexCommand);
           if (!primary && !windows && !mentionsCodex) continue;
           if (!primary || windows !== primary || event !== primary || handler.async === true ||
               (primary === "SessionStart" && group.matcher !== undefined && group.matcher !== "" && group.matcher !== "*") || present.has(primary)) {

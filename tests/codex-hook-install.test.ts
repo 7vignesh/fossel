@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, lstatSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -288,4 +288,151 @@ test("Registered PATH commands launch through the native hook shell without MCP 
     assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,"");assert.doesNotThrow(()=>JSON.parse(r.stdout));
   }
   assert.deepEqual(readdirSync(home),[]);
+});
+
+test("Codex equivalent literal commands are recognized without duplicate registration or byte rewrites", () => {
+  const variants = [
+    (event: string) => `fossel hook "codex:${event}"`,
+    (event: string) => `fossel hook Codex:${event}`,
+    (event: string) => `"fossel" "hook" "cOdEx:${event}"`,
+    (event: string) => `  fossel\t hook   "Codex:${event}"  `,
+    (event: string) => `npx -y fossel "hook" "CODEX:${event}"`,
+    (event: string) => `"npx.cmd" --yes fossel@latest hook "codex:${event}"`,
+    (event: string) => `fossel.cmd hook "codex:${event}"`,
+    ...(process.platform === "win32" ? [] : [(event: string) => `'fossel' 'hook' 'Codex:${event}'`]),
+  ];
+  for (const make of variants) {
+    const complete = { hooks: Object.fromEntries(EVENTS.map(event => [event, [{ hooks: [{ type: "command", command: make(event) }] }]])) };
+    mkdirSync(dirname(path), { recursive: true });
+    const raw = `${JSON.stringify(complete, null, "\t")}\r\n`; writeFileSync(path, raw);
+    assert.deepEqual(install().written, [], make("Stop"));
+    assert.equal(readFileSync(path, "utf8"), raw, "complete representations are byte-identical");
+    put({ hooks: { SessionStart: complete.hooks.SessionStart } });
+    install();
+    const next = JSON.parse(readFileSync(path, "utf8"));
+    assert.deepEqual(next.hooks.SessionStart, complete.hooks.SessionStart);
+    assert.equal(next.hooks.SessionStart.length, 1);
+    assert.equal(next.hooks.UserPromptSubmit.length, 1);
+    assert.equal(next.hooks.Stop.length, 1);
+  }
+  put({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: 'fossel hook "Codex:UserPromptSubmit"', commandWindows: 'fossel.cmd hook "codex:UserPromptSubmit"' }] }] } });
+  install(); assert.equal(JSON.parse(readFileSync(path, "utf8")).hooks.UserPromptSubmit.length, 1);
+});
+
+test("Codex quoted platform conflicts and ambiguous wrappers remain untouched", () => {
+  const commands = [
+    { command: "custom-wrapper", commandWindows: 'fossel.cmd hook "codex:UserPromptSubmit"' },
+    { command: 'fossel hook "codex:UserPromptSubmit"', commandWindows: 'fossel.cmd hook "Codex:Stop"' },
+    { command: 'node custom.js && fossel "hook" "Codex:UserPromptSubmit"' },
+    { command: 'fossel hook "codex:userpromptsubmit"' },
+    ...(process.platform === "win32" ? [{ command: "fossel 'hook' 'codex:UserPromptSubmit'" }] : []),
+  ];
+  for (const command of commands) {
+    put({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", ...command }] }] } });
+    const raw = readFileSync(path, "utf8"); const result = install();
+    assert.deepEqual(result.written, []);
+    assert.ok(result.warnings.some(w => /Review and resolve/.test(w)));
+    assert.equal(readFileSync(path, "utf8"), raw);
+  }
+  const unrelated = [{ hooks: [{ type: "command", command: 'fossel hook "claude:SessionStart"' }] }, { hooks: [{ type: "command", command: "echo custom-fossel-message" }] }];
+  put({ hooks: { SessionStart: unrelated } }); install();
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).hooks.SessionStart.slice(0, 2), unrelated);
+});
+
+test("Codex rejects incompatible known metadata across the whole file without partial changes", () => {
+  const invalid = [
+    { statusMessage: 42 }, { statusMessage: {} },
+    { additionalContextLimit: "many" }, { additionalContextLimit: -1 }, { additionalContextLimit: 1.5 },
+    { timeout: 1.5 }, { timeout: "30" }, { timeout: -1 }, { async: "yes" },
+    { commandWindows: 42 }, { onFailure: "ignore" }, { onFailure: {} },
+    { type: "mcp_tool", server: "server", tool: "tool", input: [], command: undefined },
+    { type: "mcp_tool", server: 42, tool: "tool", command: undefined },
+    { type: "mcp_tool", server: "server", tool: "tool", additionalContextLimit: 10001, command: undefined },
+    { type: "mcp_tool", server: "server", tool: "tool", additionalContextLimit: 0, command: undefined },
+  ];
+  for (const fields of invalid) {
+    put({ hooks: { SessionStart: [{ hooks: [handler("SessionStart")] }], Stop: [{ hooks: [{ type: "command", command: "custom", ...fields }] }] } });
+    const raw = readFileSync(path, "utf8"); const r = install();
+    assert.deepEqual(r.written, [], JSON.stringify(fields));
+    assert.ok(r.warnings.length > 0, JSON.stringify(fields));
+    assert.equal(readFileSync(path, "utf8"), raw);
+  }
+});
+
+test("Codex preserves valid integer boundaries, failure policies and unknown metadata", () => {
+  const handlers = [
+    { type: "command", command: "custom-command", statusMessage: "working", additionalContextLimit: 0, timeout: 0, async: false, onFailure: "continue", customMetadata: { keep: 42 } },
+    { type: "command", command: "custom-other", statusMessage: "", additionalContextLimit: 20000, timeout: 1, onFailure: "block", commandWindows: "custom-other.cmd" },
+    { type: "mcp_tool", server: "synthetic", tool: "check", input: { marker: "keep" }, timeout: 0, additionalContextLimit: 1, statusMessage: "checking", onFailure: "continue", extra: ["keep"] },
+    { type: "mcp_tool", server: "synthetic", tool: "other", additionalContextLimit: 10000, timeout: 10, onFailure: "block" },
+  ];
+  put({ description: "metadata", hooks: { PostToolUse: [{ matcher: "", hooks: handlers }] } });
+  const r = install(); assert.deepEqual(r.written, [path]); assert.deepEqual(r.warnings, []);
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).hooks.PostToolUse[0].hooks, handlers);
+});
+
+test("Codex preserves existing and dangling symlink entries instead of replacing them", (t) => {
+  mkdirSync(dirname(path));
+  const file = join(dir, "target.json"); writeFileSync(file, '{"description":"target"}');
+  const folder = join(dir, "target-directory"); mkdirSync(folder);
+  const missing = join(dir, "never-created.json");
+  for (const [target, type] of [[missing, "file"], [file, "file"], [folder, "dir"]] as const) {
+    try { symlinkSync(target, path, type); } catch (error) {
+      if (process.platform === "win32" && ["EPERM", "EACCES", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+        t.skip("Windows file symlink creation is not permitted in this environment"); return;
+      }
+      throw error;
+    }
+    const link = readlinkSync(path); const r = install();
+    assert.deepEqual(r.written, [], `target ${type}`); assert.ok(r.warnings.length);
+    assert.ok(lstatSync(path).isSymbolicLink()); assert.equal(readlinkSync(path), link);
+    assert.equal(readFileSync(file, "utf8"), '{"description":"target"}');
+    assert.equal(existsSync(missing), false);
+    assert.deepEqual(readdirSync(dirname(path)), ["hooks.json"]);
+    fs.unlinkSync(path);
+  }
+});
+
+test("Codex inspection failure is not interpreted as an absent configuration", (t) => {
+  const stat = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (...args: Parameters<typeof fs.lstatSync>) => {
+    if (String(args[0]) === path) throw Object.assign(new Error("synthetic inspection denied"), { code: "EACCES" });
+    return Reflect.apply(stat, fs, args);
+  }); syncBuiltinESMExports();
+  try {
+    const r = install(); assert.deepEqual(r.written, []); assert.ok(r.warnings.length);
+    assert.equal(existsSync(path), false);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test("Codex permission-restoration failure preserves original bytes and cleans its temp file", (t) => {
+  put({ description: "original" }); const raw = readFileSync(path, "utf8");
+  const chmod = fs.chmodSync;
+  t.mock.method(fs, "chmodSync", (...args: Parameters<typeof fs.chmodSync>) => {
+    if (String(args[0]).endsWith(".tmp")) throw new Error("synthetic mode restoration denied");
+    return Reflect.apply(chmod, fs, args);
+  }); syncBuiltinESMExports();
+  try {
+    const r = install(); assert.deepEqual(r.written, []); assert.ok(r.warnings.length);
+    assert.equal(readFileSync(path, "utf8"), raw);
+    assert.deepEqual(readdirSync(dirname(path)), ["hooks.json"]);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test("Codex atomic replacement preserves POSIX modes despite subprocess umask", { skip: process.platform === "win32" }, () => {
+  const isolatedEnv = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex") };
+  const installScript = `import { installHookConfigs } from ${JSON.stringify(join(ROOT, "src/lib/hook-config.ts"))}; const r=installHookConfigs({cwd:process.cwd(),clients:["codex"],command:"fossel"}); if(r.warnings.length) throw new Error(r.warnings.join(";"));`;
+  for (const mode of [0o600, 0o644, 0o664, 0o640]) {
+    put({ description: "keep" }); chmodSync(path, mode);
+    const mask = mode === 0o640 ? 0o077 : 0o022;
+    const script = `import { writeFileSync, statSync, unlinkSync } from "node:fs"; process.umask(${mask}); writeFileSync("old-mode-probe", "", {mode:${mode}}); console.log(statSync("old-mode-probe").mode & 0o777); unlinkSync("old-mode-probe"); ${installScript}`;
+    const r = spawnSync(process.execPath, [tsx, "--eval", script], { cwd: project, env: isolatedEnv, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(Number(r.stdout.trim()), mode & ~mask, "the prior temp-file creation method is modified by umask");
+    assert.equal(statSync(path).mode & 0o777, mode, "the corrected installer explicitly restores the original mode");
+  }
+  rmSync(path);
+  const freshResult = spawnSync(process.execPath, [tsx, "--eval", `process.umask(0o077); ${installScript}`], { cwd: project, env: isolatedEnv, encoding: "utf8" });
+  assert.equal(freshResult.status, 0, freshResult.stderr);
+  assert.equal(statSync(path).mode & 0o777, 0o600, "fresh configuration remains private");
 });
