@@ -179,6 +179,79 @@ test("README live-check instructions print a source command and clear optional o
   assert.match(readme, /\$VERIFY_ROOT\/environment\.sh/);
 });
 
+test("README live-check separates POSIX PATH values from Windows-native paths", () => {
+  assert.match(readme, /#### Manual live Codex verification\n/);
+  assert.doesNotMatch(readme, /Manual live Codex verification \(pending\)|manual-live-codex-verification-pending/);
+  assert.match(readme, /VERIFY_BIN_POSIX="\$\(cygpath -u "\$VERIFY_BIN"\)"/);
+  assert.match(readme, /VERIFY_ROOT="\$\(cygpath -m "\$VERIFY_ROOT_POSIX"\)"/);
+  assert.match(readme, /mktemp -d "\$REAL_HOME\/fossel-verify\.XXXXXX"/);
+  assert.match(readme, /VERIFY_ROOT_POSIX="\$\(mktemp -d "\$\{TMPDIR:-\/tmp\}\/fossel-verify\.XXXXXX"\)"/);
+  assert.match(readme, /NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX/);
+  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
+  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/remember_fixture\.sh"/);
+  assert.match(docsCli, /#manual-live-codex-verification"/);
+  assert.doesNotMatch(docsCli, /manual-live-codex-verification-pending/);
+});
+
+test("README live-check invokes the resolved Node directly and stops on failed insertion", () => {
+  const direct = readme.match(/"\$NODE_EXE" --input-type=module -/g) ?? [];
+  assert.ok(direct.length >= 2, "launcher generation and the MCP helper must call NODE_EXE directly");
+  assert.doesNotMatch(readme, /\bnode --input-type=module/);
+  assert.match(readme, /fossel stdin preflight ok/);
+  assert.match(readme, /Stored memory/);
+  assert.match(readme, /failed insert followed by a substantive question consumes the session's single prompt recall/);
+  assert.match(readme, /Never reset state flags/);
+  assert.match(readme, /NODE_EXE_WIN/);
+});
+
+test("README launcher, preflight and handoff snippets run in a directory with spaces", (t) => {
+  if (spawnSync("bash", ["--version"], { encoding: "utf8" }).status !== 0) {
+    t.skip("bash unavailable");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "fossel docs verify "));
+  try {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const cli = join(root, "cli.js");
+    writeFileSync(cli, 'console.log("local-cli-ok");\n');
+    const nodePosix = process.platform === "win32"
+      ? spawnSync("bash", ["-c", 'cygpath -u "$1"', "bash", process.execPath], { encoding: "utf8" }).stdout.trim()
+      : process.execPath;
+    assert.ok(nodePosix);
+    const script = [
+      "set -eu",
+      'NODE_EXE="$1"; VERIFY_BIN="$2"; FOSSEL_CLI="$3"; NODE_EXE_WIN="$4"',
+      "export NODE_EXE VERIFY_BIN FOSSEL_CLI NODE_EXE_WIN",
+      'if [ "${OS:-}" = Windows_NT ]; then BIN_POSIX="$(cygpath -u "$VERIFY_BIN")"; else BIN_POSIX="$VERIFY_BIN"; fi',
+      'PATH="$BIN_POSIX:$PATH"',
+      `printf 'console.log("stdin preflight ok")\\n' | "$NODE_EXE" --input-type=module - | grep -qx 'stdin preflight ok'`,
+      `"$NODE_EXE" --input-type=module - <<'JS'`,
+      "import { writeFileSync, chmodSync } from 'node:fs';",
+      "import { join } from 'node:path';",
+      "const shim = join(process.env.VERIFY_BIN, 'fossel');",
+      `writeFileSync(shim, '#!/bin/sh\\nexec "' + process.env.NODE_EXE + '" "' + process.env.FOSSEL_CLI + '" "$@"\\n');`,
+      "chmodSync(shim, 0o700);",
+      "if (process.platform === 'win32') {",
+      `  writeFileSync(join(process.env.VERIFY_BIN, 'fossel.cmd'), '@"' + process.env.NODE_EXE_WIN + '" "' + process.env.FOSSEL_CLI + '" %*\\r\\n');`,
+      "}",
+      "JS",
+      "command -v fossel >/dev/null",
+      'out="$("$BIN_POSIX/fossel")"',
+      '[ "$out" = "local-cli-ok" ]',
+      'if [ -f "$VERIFY_BIN/fossel.cmd" ]; then',
+      '  ( cd "$VERIFY_BIN" && cmd //c "fossel.cmd" ) | tr -d "\\r" | grep -qx "local-cli-ok"',
+      "fi",
+      `printf 'export VERIFY_PROJECT=%q\\nexport NODE_EXE=%q\\n' "$VERIFY_BIN/project with space" "$NODE_EXE" > "$VERIFY_BIN/handoff.sh"`,
+      `bash -c 'source "$1"; [ "$VERIFY_PROJECT" = "$2" ] && [ "$NODE_EXE" = "$3" ]' bash "$VERIFY_BIN/handoff.sh" "$VERIFY_BIN/project with space" "$NODE_EXE"`,
+    ].join("\n");
+    const result = spawnSync("bash", ["-c", script, "bash", nodePosix, bin, cli, process.execPath], { encoding: "utf8" });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("every page names the same clients for init --global and doctor", () => {
   assert.deepEqual([...MCP_CLIENTS].sort(), ["claude", "codex", "cursor", "pi"]);
   for (const [name, text] of [
