@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { join } from "node:path";
+import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPayload } from "./codex-hook.js";
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
 import { fetchRepoContext, formatContext, type ContextRow } from "./context.js";
@@ -7,6 +9,7 @@ import { gitChangeSince, gitSnapshot, isGitSnapshot } from "./git.js";
 import {
   clearPendingPrompt,
   createHookState,
+  defaultHookStateDir,
   freshPendingPrompt,
   loadHookState,
   saveHookState,
@@ -18,7 +21,7 @@ import { MEMORY_CONTEXT_CLOSE } from "./untrusted.js";
 import { takeUpdateNotice, type UpdateNoticeOptions } from "./update-notice.js";
 import { getWorkspaceRoot } from "./workspace.js";
 
-export type HookClient = "claude" | "kiro" | "cursor" | "unknown";
+export type HookClient = "claude" | "kiro" | "cursor" | "codex" | "unknown";
 export type HookEventKind =
   | "session_start"
   | "prompt_submit"
@@ -33,7 +36,7 @@ export interface HookInvocation {
 }
 
 export interface RunHookOptions {
-  /** CLI event argument, optionally prefixed with claude:/kiro:/cursor:. */
+  /** CLI event argument, optionally prefixed with claude:/kiro:/cursor:/codex:. */
   eventArg: string;
   payload: Record<string, unknown>;
   cwd?: string;
@@ -161,7 +164,7 @@ function splitEventArg(eventArg: string): {
   const colon = eventArg.indexOf(":");
   if (colon > 0) {
     const prefix = eventArg.slice(0, colon).toLowerCase();
-    if (prefix === "claude" || prefix === "kiro" || prefix === "cursor") {
+    if (prefix === "claude" || prefix === "kiro" || prefix === "cursor" || prefix === "codex") {
       return { clientHint: prefix, eventName: eventArg.slice(colon + 1) };
     }
   }
@@ -213,6 +216,7 @@ function detectClient(
 
 /** True when the CLI event argument names a supported hook event. */
 export function isSupportedHookEvent(eventArg: string): boolean {
+  if (isCodexHookArg(eventArg)) return codexHookEvent(eventArg) !== null;
   const { eventName } = splitEventArg(eventArg);
   const normalized = eventName.replace(/[\s_-]/g, "").toLowerCase();
   return SUPPORTED_HOOK_EVENTS.has(normalized);
@@ -224,7 +228,7 @@ export function resolveHookInvocation(
   env: NodeJS.ProcessEnv = process.env,
 ): HookInvocation {
   const { clientHint, eventName: argEventName } = splitEventArg(eventArg);
-  const eventName = payloadEventName(payload) || argEventName;
+  const eventName = clientHint === "codex" ? argEventName : payloadEventName(payload) || argEventName;
   return {
     client: clientHint ?? detectClient(eventName, payload, env),
     eventName,
@@ -353,11 +357,12 @@ function formatRows(
   });
 }
 
-function contextOutput(client: HookClient, text: string): string {
+function contextOutput(client: HookClient, text: string, eventName: string): string {
   // Cursor's hook schema uses snake_case and requires JSON for context
   // injection. Claude Code and Kiro both accept plain stdout for
   // SessionStart/UserPromptSubmit, which keeps their output free of wrappers.
   const capped = capHookText(text);
+  if (client === "codex") return codexContextOutput(eventName, capped);
   return client === "cursor"
     ? JSON.stringify({ additional_context: capped })
     : capped;
@@ -378,16 +383,24 @@ function hasMemoryActivitySince(
 }
 
 /**
- * Run one hook event and return the exact stdout payload, or null for silence.
- * The entire function is fail-open: any error returns null so a hook can never
- * block a prompt or a session.
+ * Return exact protocol stdout, or no action (null for existing clients, {} for Codex).
  */
 export function runHook(options: RunHookOptions): string | null {
+  const codex = isCodexHookArg(options.eventArg);
+  if (codex && !validCodexHookPayload(options.eventArg, options.payload)) return "{}";
+  const isolated = codex
+    ? { ...options, stateDir: join(options.stateDir ?? defaultHookStateDir(), "codex") }
+    : options;
+  return runHookEvent(isolated) ?? (codex ? "{}" : null);
+}
+
+function runHookEvent(options: RunHookOptions): string | null {
   try {
     const payload = options.payload;
+    const codex = isCodexHookArg(options.eventArg);
     const env = options.env ?? process.env;
     const now = options.now ?? Math.floor(Date.now() / 1000);
-    const cwd = options.cwd ?? payloadCwd(payload) ?? getWorkspaceRoot();
+    const cwd = codex ? payload.cwd as string : options.cwd ?? payloadCwd(payload) ?? getWorkspaceRoot();
     const { client, eventName } = resolveHookInvocation(
       options.eventArg,
       payload,
@@ -409,7 +422,7 @@ export function runHook(options: RunHookOptions): string | null {
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
 
     if (kind === "stop") {
-      if (client !== "claude" && client !== "kiro") {
+      if (client !== "claude" && client !== "kiro" && client !== "codex") {
         return null;
       }
       const state = loadHookState(sessionId, cwd, options.stateDir);
@@ -441,7 +454,9 @@ export function runHook(options: RunHookOptions): string | null {
     }
 
     let state = loadHookState(sessionId, cwd, options.stateDir);
-    if (kind === "session_start" || !state) {
+    const continuing = codex && (payload.source === "resume" || payload.source === "compact");
+    if (kind === "session_start" && continuing && state) return null;
+    if ((kind === "session_start" && !continuing) || !state) {
       state = createHookState(sessionId, cwd, now);
     }
 
@@ -449,7 +464,7 @@ export function runHook(options: RunHookOptions): string | null {
       const repo = resolveRepo(cwd, db).canonical;
       const rows = fetchRepoContext(db, repo, 5);
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
-      if (client === "claude" || client === "kiro") {
+      if (client === "claude" || client === "kiro" || (codex && !continuing)) {
         const baseline = gitSnapshot(cwd);
         if (baseline) {
           state.gitBaseline = baseline;
@@ -458,10 +473,10 @@ export function runHook(options: RunHookOptions): string | null {
       saveHookState(state, options.stateDir);
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
       if (rows.length === 0) {
-        return notice ? contextOutput(client, notice) : null;
+        return notice ? contextOutput(client, notice, eventName) : null;
       }
       const text = formatRows(db, repo, cwd, rows);
-      return contextOutput(client, notice ? `${text}\n\n${notice}` : text);
+      return contextOutput(client, notice ? `${text}\n\n${notice}` : text, eventName);
     }
 
     if (kind === "prompt_capture") {
@@ -490,7 +505,7 @@ export function runHook(options: RunHookOptions): string | null {
       if (client === "cursor" || state.promptRecallDone) {
         return null;
       }
-      const prompt = payloadPrompt(payload, env);
+      const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (!isSubstantivePrompt(prompt)) {
         return null;
       }
@@ -520,6 +535,7 @@ export function runHook(options: RunHookOptions): string | null {
       return contextOutput(
         client,
         formatRows(db, repo, cwd, fresh, prompt),
+        eventName,
       );
     }
 

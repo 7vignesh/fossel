@@ -145,6 +145,12 @@ layers tell it how, and each works without the others:
   Git shows repository changes since the session's `SessionStart` baseline and
   no memory activity was observed. Every hook exits 0 on any failure, and
   Claude Code's `stop_hook_active` flag ends the nudge before it can loop.
+  Explicit Codex lifecycle events use `codex-hook.ts` for identity validation
+  and JSON context output, with the same recall and Stop domain paths. Codex
+  transient state is isolated in `hook-state/codex/`; resume/compact preserve
+  valid state, while startup/clear/fork reset it. Codex no-action output is `{}`
+  and an active Stop exits before database/Git work. Runtime support does not
+  install hooks or grant trust; automatic installation is pending #188.
 
 By default the server registers five tools (`tool-surface.ts`) so agents pick
 reliably; `FOSSEL_TOOLS=all` registers the maintenance tools too.
