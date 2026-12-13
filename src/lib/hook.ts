@@ -3,7 +3,7 @@ import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
 import { fetchRepoContext, formatContext, type ContextRow } from "./context.js";
 import { findStaleFileRefs, findUnverifiedFileRefs } from "./file-refs.js";
-import { changedFiles } from "./git.js";
+import { gitChangeSince, gitSnapshot, isGitSnapshot } from "./git.js";
 import {
   clearPendingPrompt,
   createHookState,
@@ -409,29 +409,34 @@ export function runHook(options: RunHookOptions): string | null {
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
 
     if (kind === "stop") {
-      if (client === "cursor") {
+      if (client !== "claude" && client !== "kiro") {
         return null;
       }
       const state = loadHookState(sessionId, cwd, options.stateDir);
-      // Without a SessionStart record there is no trustworthy session window,
-      // so do not guess that the current diff belongs to this session.
-      if (!state || state.stopNudgeFired) {
+      // Only a baseline from a real SessionStart defines the session window;
+      // without one, do not guess that the current diff belongs to it.
+      if (!state || state.stopNudgeFired || !isGitSnapshot(state.gitBaseline)) {
         return null;
       }
+      if (gitChangeSince(cwd, state.gitBaseline, state.startedAt) !== "changed") {
+        return null;
+      }
+      // Repo-wide: a note saved by any agent in this repo counts.
       const repo = resolveRepo(cwd, db).canonical;
-      if (changedFiles(cwd).size === 0) {
-        return null;
-      }
       if (hasMemoryActivitySince(db, repo, state.startedAt)) {
         return null;
       }
+      // Claim the one reminder before emitting it: if the flag cannot be
+      // saved, every later Stop would remind again.
       state.stopNudgeFired = true;
-      saveHookState(state, options.stateDir);
-      // Factual, non-imperative feedback. Claude continues the turn with this
-      // reason in context; Kiro uses the same top-level decision shape.
+      if (!saveHookState(state, options.stateDir)) {
+        return null;
+      }
+      // Observed facts only: Git cannot say which agent made a change. Claude
+      // continues the turn with this reason; Kiro uses the same shape.
       return JSON.stringify({
         decision: "block",
-        reason: `Fossel: this session changed files in ${repo}, but no memory was saved for it during the session. Durable conventions or root causes from the task are not yet stored.`,
+        reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.`,
       });
     }
 
@@ -444,6 +449,12 @@ export function runHook(options: RunHookOptions): string | null {
       const repo = resolveRepo(cwd, db).canonical;
       const rows = fetchRepoContext(db, repo, 5);
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
+      if (client === "claude" || client === "kiro") {
+        const baseline = gitSnapshot(cwd);
+        if (baseline) {
+          state.gitBaseline = baseline;
+        }
+      }
       saveHookState(state, options.stateDir);
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
       if (rows.length === 0) {

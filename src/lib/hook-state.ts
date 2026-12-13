@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { GitSnapshot } from "./git.js";
 
 /**
  * Per-session hook state. Hooks are separate short-lived processes, so the
@@ -20,6 +21,9 @@ export interface HookSessionState {
    * postToolUse, because beforeSubmitPrompt cannot add context. */
   pendingPrompt?: string;
   pendingPromptAt?: number;
+  /** Taken only on a real SessionStart, for clients with a Stop reminder.
+   * States without one (legacy, prompt-created, Cursor) never remind. */
+  gitBaseline?: GitSnapshot;
 }
 
 /**
