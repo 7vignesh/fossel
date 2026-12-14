@@ -432,7 +432,7 @@
       "title": "A read-only summary.",
       "command": "fossel stats",
       "exitCode": 0,
-      "output": "Repo: acme/storefront\nDB: /home/dev/.fossel/memory.db (124.1 KB)\n\nMemories: 1 live, 0 superseded, 0 pinned\nBy type: convention 1\nStale (never accessed, older than 90d): 0\nCode drift (referenced file changed since written): 0"
+      "output": "Repo: acme/storefront\nDB: /home/dev/.fossel/memory.db (140.1 KB)\n\nMemories: 1 live, 0 superseded, 0 pinned\nBy type: convention 1\nStale (never accessed, older than 90d): 0\nCode drift (referenced file changed since written): 0"
     },
     {
       "id": "cli-doctor",
