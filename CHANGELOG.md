@@ -56,7 +56,10 @@ All notable changes to Fossel are recorded in this file.
   confirmation, fresh-session recovery guidance and guarded cleanup. The README
   heading and CLI link no longer describe live verification as pending; a
   maintainer Windows x64 session with Codex CLI 0.177.1 is recorded with its
-  evidence limits. Linux/macOS live runs were not performed.
+  evidence limits. Linux/macOS live runs were not performed. Setup and cleanup
+  now fail before dependent writes when a prerequisite, directory change or
+  repository identity check fails, and cleanup requires the disposable-root
+  marker and refuses protected paths.
 
 ### Fixed
 

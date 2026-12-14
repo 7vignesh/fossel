@@ -573,65 +573,108 @@ Start in Bash or Git Bash from a Fossel checkout. The setup resolves a real Node
 
 ```bash
 bash
-export FOSSEL_SOURCE="$PWD"
-npm ci
-npm run build
-test -f "$FOSSEL_SOURCE/dist/cli.js" || { echo "Build output missing; run npm run build" >&2; exit 1; }
+# BEGIN verification guards
+verify_fail() { echo "Fossel verification setup: $*" >&2; return 1; }
 
-# Resolve the real Node executable before changing HOME/PATH; a bare node may be a wrapper.
-if [ -z "${NODE_EXE:-}" ]; then
-  if [ "${OS:-}" = Windows_NT ] && command -v node.exe >/dev/null 2>&1; then
-    NODE_EXE="$(command -v node.exe)"
-  elif command -v node >/dev/null 2>&1; then
-    NODE_EXE="$(command -v node)"
+require_verify_root() {
+  [ -n "${VERIFY_ROOT:-}" ] && [ -d "$VERIFY_ROOT" ] || { verify_fail "VERIFY_ROOT is missing"; return 1; }
+  [ -f "$VERIFY_ROOT/.fossel-verify-root" ] && [ ! -L "$VERIFY_ROOT/.fossel-verify-root" ] || {
+    verify_fail "VERIFY_ROOT is not marked as a disposable verification directory"; return 1; }
+  [ "$(cat "$VERIFY_ROOT/.fossel-verify-root" 2>/dev/null)" = "fossel-live-verification" ] || {
+    verify_fail "VERIFY_ROOT marker does not match"; return 1; }
+}
+
+enter_verify_project() {
+  require_verify_root || return 1
+  [ -d "${VERIFY_PROJECT:-}" ] || { verify_fail "VERIFY_PROJECT is missing: ${VERIFY_PROJECT:-unset}"; return 1; }
+  cd -- "$VERIFY_PROJECT" || { verify_fail "Could not enter $VERIFY_PROJECT"; return 1; }
+  local root_real project_real
+  root_real="$(cd -- "$VERIFY_ROOT" && pwd -P)" || return 1
+  project_real="$(cd -- "$VERIFY_PROJECT" && pwd -P)" || return 1
+  [ "$(pwd -P)" = "$project_real" ] && [ "$project_real" = "$root_real/project" ] || {
+    verify_fail "Refusing to work outside $VERIFY_ROOT/project"; return 1; }
+}
+
+verify_project_repo() {
+  require_verify_root || return 1
+  local top root_real project_real
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || { verify_fail "No Git repository in the disposable project"; return 1; }
+  root_real="$(cd -- "$VERIFY_ROOT" && pwd -P)" || return 1
+  project_real="$(cd -- "$VERIFY_PROJECT" && pwd -P)" || return 1
+  [ "$project_real" = "$root_real/project" ] && [ "$(cd -- "$top" && pwd -P)" = "$project_real" ] || {
+    verify_fail "Active Git repository is not the disposable project"; return 1; }
+}
+# END verification guards
+
+setup_fossel_verify() {
+  export FOSSEL_SOURCE="$PWD"
+  npm ci || { verify_fail "npm ci failed"; return 1; }
+  npm run build || { verify_fail "npm run build failed"; return 1; }
+  test -f "$FOSSEL_SOURCE/dist/cli.js" || { verify_fail "Build output missing; run npm run build"; return 1; }
+
+  # Resolve the real Node executable before changing HOME/PATH; a bare node may be a wrapper.
+  if [ -z "${NODE_EXE:-}" ]; then
+    if [ "${OS:-}" = Windows_NT ] && command -v node.exe >/dev/null 2>&1; then
+      NODE_EXE="$(command -v node.exe)"
+    elif command -v node >/dev/null 2>&1; then
+      NODE_EXE="$(command -v node)"
+    fi
   fi
-fi
-[ -n "${NODE_EXE:-}" ] && "$NODE_EXE" --version >/dev/null 2>&1 || {
-  echo "Set NODE_EXE to a working Node executable (not a winpty wrapper)." >&2; exit 1; }
+  [ -n "${NODE_EXE:-}" ] && "$NODE_EXE" --version >/dev/null 2>&1 || {
+    verify_fail "Set NODE_EXE to a working Node executable (not a winpty wrapper)."; return 1; }
 
-if [ "${OS:-}" = Windows_NT ]; then
-  NODE_EXE_WIN="$(cygpath -m "$NODE_EXE")"
-  NODE_EXE="$(cygpath -u "$NODE_EXE")"
-  REAL_HOME="$(cygpath -u "${USERPROFILE:-$HOME}")"
-  VERIFY_ROOT_POSIX="$(mktemp -d "$REAL_HOME/fossel-verify.XXXXXX")" || {
-    echo "Could not create a disposable root under $REAL_HOME" >&2; exit 1; }
-  VERIFY_ROOT="$(cygpath -m "$VERIFY_ROOT_POSIX")"
-  FOSSEL_CLI="$(cygpath -m "$FOSSEL_SOURCE/dist/cli.js")"
-else
-  NODE_EXE_WIN="$NODE_EXE"
-  VERIFY_ROOT_POSIX="$(mktemp -d "${TMPDIR:-/tmp}/fossel-verify.XXXXXX")" || {
-    echo "Could not create a disposable root" >&2; exit 1; }
-  VERIFY_ROOT="$VERIFY_ROOT_POSIX"
-  FOSSEL_CLI="$FOSSEL_SOURCE/dist/cli.js"
-fi
-[ -n "$VERIFY_ROOT" ] && [ -n "$VERIFY_ROOT_POSIX" ] && [ -d "$VERIFY_ROOT_POSIX" ] || {
-  echo "Disposable root creation failed" >&2; exit 1; }
-export NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX FOSSEL_CLI
+  if [ "${OS:-}" = Windows_NT ]; then
+    NODE_EXE_WIN="$(cygpath -m "$NODE_EXE")" || { verify_fail "Could not convert NODE_EXE"; return 1; }
+    NODE_EXE="$(cygpath -u "$NODE_EXE")" || { verify_fail "Could not convert NODE_EXE"; return 1; }
+    REAL_HOME="$(cygpath -u "${USERPROFILE:-$HOME}")" || { verify_fail "Could not resolve the real home"; return 1; }
+    VERIFY_ROOT_POSIX="$(mktemp -d "$REAL_HOME/fossel-verify.XXXXXX")" || {
+      verify_fail "Could not create a disposable root under $REAL_HOME"; return 1; }
+    VERIFY_ROOT="$(cygpath -m "$VERIFY_ROOT_POSIX")" || { verify_fail "Could not convert VERIFY_ROOT"; return 1; }
+    FOSSEL_CLI="$(cygpath -m "$FOSSEL_SOURCE/dist/cli.js")" || { verify_fail "Could not convert FOSSEL_CLI"; return 1; }
+  else
+    NODE_EXE_WIN="$NODE_EXE"
+    REAL_HOME="$HOME"
+    VERIFY_ROOT_POSIX="$(mktemp -d "${TMPDIR:-/tmp}/fossel-verify.XXXXXX")" || {
+      verify_fail "Could not create a disposable root"; return 1; }
+    VERIFY_ROOT="$VERIFY_ROOT_POSIX"
+    FOSSEL_CLI="$FOSSEL_SOURCE/dist/cli.js"
+  fi
+  [ -n "$VERIFY_ROOT" ] && [ -n "$VERIFY_ROOT_POSIX" ] && [ -d "$VERIFY_ROOT_POSIX" ] || {
+    verify_fail "Disposable root creation failed"; return 1; }
+  REAL_HOME_POSIX="$REAL_HOME"
+  export NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX REAL_HOME_POSIX FOSSEL_CLI
 
-export VERIFY_PROJECT="$VERIFY_ROOT/project"
-export VERIFY_BIN="$VERIFY_ROOT/bin"
-export CODEX_HOME="$VERIFY_ROOT/codex"
-export HOME="$VERIFY_ROOT/home" USERPROFILE="$VERIFY_ROOT/home"
-export FOSSEL_DB_PATH="$VERIFY_ROOT/memory.db"
-export FOSSEL_HOOK_STATE_DIR="$VERIFY_ROOT/hook-state"
-export FOSSEL_WORKSPACE="$VERIFY_PROJECT"
-export FOSSEL_NO_UPDATE_NOTICE=1 FOSSEL_AGENT=synthetic-verification
-unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS
-mkdir -p "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME" "$FOSSEL_HOOK_STATE_DIR" "$VERIFY_ROOT/logs"
+  export VERIFY_PROJECT="$VERIFY_ROOT/project"
+  export VERIFY_BIN="$VERIFY_ROOT/bin"
+  export CODEX_HOME="$VERIFY_ROOT/codex"
+  export HOME="$VERIFY_ROOT/home" USERPROFILE="$VERIFY_ROOT/home"
+  export FOSSEL_DB_PATH="$VERIFY_ROOT/memory.db"
+  export FOSSEL_HOOK_STATE_DIR="$VERIFY_ROOT/hook-state"
+  export FOSSEL_WORKSPACE="$VERIFY_PROJECT"
+  export FOSSEL_NO_UPDATE_NOTICE=1 FOSSEL_AGENT=synthetic-verification
+  unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS
+  mkdir -p "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME" "$FOSSEL_HOOK_STATE_DIR" "$VERIFY_ROOT/logs" || {
+    verify_fail "Could not create disposable directories"; return 1; }
+  for dir in "$VERIFY_ROOT" "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME" "$FOSSEL_HOOK_STATE_DIR" "$VERIFY_ROOT/logs"; do
+    [ -d "$dir" ] || { verify_fail "Missing disposable directory: $dir"; return 1; }
+  done
+  printf 'fossel-live-verification' > "$VERIFY_ROOT/.fossel-verify-root" || {
+    verify_fail "Could not mark the disposable root"; return 1; }
+  require_verify_root || return 1
 
-if [ "${OS:-}" = Windows_NT ]; then
-  VERIFY_BIN_POSIX="$(cygpath -u "$VERIFY_BIN")"
-else
-  VERIFY_BIN_POSIX="$VERIFY_BIN"
-fi
-export PATH="$VERIFY_BIN_POSIX:$PATH"
+  if [ "${OS:-}" = Windows_NT ]; then
+    VERIFY_BIN_POSIX="$(cygpath -u "$VERIFY_BIN")" || { verify_fail "Could not convert VERIFY_BIN"; return 1; }
+  else
+    VERIFY_BIN_POSIX="$VERIFY_BIN"
+  fi
+  export PATH="$VERIFY_BIN_POSIX:$PATH"
 
-# Harmless preflight: direct Node must accept piped stdin (a winpty wrapper does not).
-printf 'console.log("fossel stdin preflight ok")\n' | "$NODE_EXE" --input-type=module - | grep -qx 'fossel stdin preflight ok' || {
-  echo "Node stdin preflight failed; stop before any MCP write." >&2; exit 1; }
+  # Harmless preflight: direct Node must accept piped stdin (a winpty wrapper does not).
+  printf 'console.log("fossel stdin preflight ok")\n' | "$NODE_EXE" --input-type=module - | grep -qx 'fossel stdin preflight ok' || {
+    verify_fail "Node stdin preflight failed; stop before any MCP write."; return 1; }
 
-# Launchers for this verified build only: POSIX shim for Git Bash, native .cmd for Codex on Windows.
-"$NODE_EXE" --input-type=module - <<'JS'
+  # Launchers for this verified build only: POSIX shim for Git Bash, native .cmd for Codex on Windows.
+  "$NODE_EXE" --input-type=module - <<'JS' || { verify_fail "Could not create launchers"; return 1; }
 import { writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 const bin = process.env.VERIFY_BIN;
@@ -643,30 +686,44 @@ if (process.platform === 'win32') {
   writeFileSync(join(bin, 'fossel.cmd'), `@"${process.env.NODE_EXE_WIN}" "${cli}" %*\r\n`);
 }
 JS
-command -v fossel
-printf 'local CLI: %s\n' "$FOSSEL_CLI"
-"$NODE_EXE" "$FOSSEL_CLI" --version
-if [ -f "$VERIFY_BIN/fossel.cmd" ]; then
-  ( cd "$VERIFY_BIN" && cmd //c "fossel.cmd --version" )
-fi
-if ! command -v codex >/dev/null 2>&1; then
-  echo "Codex is not on PATH. Add its installed CLI directory to PATH for this shell; do not install globally for this test." >&2
-  exit 1
-fi
-codex --version
-git -C "$FOSSEL_SOURCE" rev-parse HEAD
+  command -v fossel >/dev/null || { verify_fail "fossel launcher is not on PATH"; return 1; }
+  printf 'local CLI: %s\n' "$FOSSEL_CLI"
+  "$NODE_EXE" "$FOSSEL_CLI" --version || { verify_fail "Local CLI did not launch"; return 1; }
+  if [ -f "$VERIFY_BIN/fossel.cmd" ]; then
+    ( cd "$VERIFY_BIN" && cmd //c "fossel.cmd --version" ) || { verify_fail "Windows .cmd launcher failed"; return 1; }
+  fi
+  if ! command -v codex >/dev/null 2>&1; then
+    verify_fail "Codex is not on PATH. Add its installed CLI directory to PATH for this shell; do not install globally for this test."
+    return 1
+  fi
+  codex --version || { verify_fail "Codex CLI did not launch"; return 1; }
+  git -C "$FOSSEL_SOURCE" rev-parse HEAD || { verify_fail "Fossel checkout SHA read failed"; return 1; }
 
-cd "$VERIFY_PROJECT"
-git init -q
-printf 'fixture baseline\n' > fixture.txt
-git add fixture.txt
-git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseline
+  enter_verify_project || return 1
+  [ -z "$(ls -A "$VERIFY_PROJECT")" ] || { verify_fail "Disposable project directory is not empty"; return 1; }
+  git init -q || { verify_fail "git init failed in the disposable project"; return 1; }
+  verify_project_repo || return 1
+  printf 'fixture baseline\n' > fixture.txt || { verify_fail "Could not write fixture.txt"; return 1; }
+  git add fixture.txt || { verify_fail "Could not stage fixture.txt"; return 1; }
+  verify_project_repo || return 1
+  git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseline || {
+    verify_fail "Could not commit the fixture baseline"; return 1; }
+  verify_project_repo || return 1
+  return 0
+}
+setup_fossel_verify || echo "Setup failed; stop here. Do not run the next block or create files." >&2
 ```
 
-Then save the environment and helper outside the project, print both source commands for the second terminal, and stop if the startup memory is not positively stored. A failed insert followed by a substantive question consumes the session's single prompt recall.
+The setup function stops at the first failed prerequisite: it verifies the build, disposable directories, directory change and Git repository before writing or committing, so a failed change cannot fall back to your checkout. If it reports failure, fix the cause and do not paste the next block. Then save the environment and helper outside the project, print both source commands for the second terminal, and stop if the startup memory is not positively stored. A failed insert followed by a substantive question consumes the session's single prompt recall.
 
 ```bash
-cat > "$VERIFY_ROOT/remember_fixture.sh" <<'SH'
+finish_fossel_verify() {
+  require_verify_root || return 1
+  enter_verify_project || return 1
+  verify_project_repo || return 1
+  [ ! -e "$FOSSEL_SOURCE/.fossel-verify-root" ] || { verify_fail "Refusing to write inside the source checkout"; return 1; }
+
+  cat > "$VERIFY_ROOT/remember_fixture.sh" <<'SH' || { verify_fail "Could not write remember_fixture.sh"; return 1; }
 remember_fixture() {
   : "${NODE_EXE:?Source environment.sh first (NODE_EXE is unset)}"
   (cd "$FOSSEL_SOURCE" && FOSSEL_SYNTHETIC_NOTE="$1" "$NODE_EXE" --input-type=module - <<'JS'
@@ -687,36 +744,50 @@ JS
   )
 }
 SH
-for key in FOSSEL_SOURCE FOSSEL_CLI NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX VERIFY_PROJECT VERIFY_BIN CODEX_HOME HOME USERPROFILE FOSSEL_DB_PATH FOSSEL_HOOK_STATE_DIR FOSSEL_WORKSPACE FOSSEL_NO_UPDATE_NOTICE FOSSEL_AGENT PATH; do
-  printf 'export %s=%q\n' "$key" "${!key}"
-done > "$VERIFY_ROOT/environment.sh"
-printf 'unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS\n' >> "$VERIFY_ROOT/environment.sh"
-printf 'source %q\n' "$VERIFY_ROOT/environment.sh"
-printf 'source %q\n' "$VERIFY_ROOT/remember_fixture.sh"
+  for key in FOSSEL_SOURCE FOSSEL_CLI NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX REAL_HOME_POSIX VERIFY_PROJECT VERIFY_BIN CODEX_HOME HOME USERPROFILE FOSSEL_DB_PATH FOSSEL_HOOK_STATE_DIR FOSSEL_WORKSPACE FOSSEL_NO_UPDATE_NOTICE FOSSEL_AGENT PATH; do
+    printf 'export %s=%q\n' "$key" "${!key}"
+  done > "$VERIFY_ROOT/environment.sh" || { verify_fail "Could not save environment.sh"; return 1; }
+  printf 'unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS\n' >> "$VERIFY_ROOT/environment.sh" || {
+    verify_fail "Could not finish environment.sh"; return 1; }
+  printf 'source %q\n' "$VERIFY_ROOT/environment.sh"
+  printf 'source %q\n' "$VERIFY_ROOT/remember_fixture.sh"
 
-source "$VERIFY_ROOT/environment.sh"
-source "$VERIFY_ROOT/remember_fixture.sh"
-remember_fixture 'This disposable repository uses the juniper runbook. LIVE-START-JUNIPER' | tee "$VERIFY_ROOT/logs/startup-insert.txt"
-grep -q 'Stored memory' "$VERIFY_ROOT/logs/startup-insert.txt" || {
-  echo "Startup memory was not confirmed. Do not ask a substantive question; see recovery below." >&2; exit 1; }
+  source "$VERIFY_ROOT/environment.sh" || { verify_fail "Could not load environment.sh"; return 1; }
+  source "$VERIFY_ROOT/remember_fixture.sh" || { verify_fail "Could not load remember_fixture.sh"; return 1; }
+  remember_fixture 'This disposable repository uses the juniper runbook. LIVE-START-JUNIPER' > "$VERIFY_ROOT/logs/startup-insert.txt" || {
+    verify_fail "Startup memory insert failed"; cat "$VERIFY_ROOT/logs/startup-insert.txt" 2>/dev/null; return 1; }
+  cat "$VERIFY_ROOT/logs/startup-insert.txt"
+  grep -q 'Stored memory' "$VERIFY_ROOT/logs/startup-insert.txt" || {
+    verify_fail "Startup memory was not confirmed. Do not ask a substantive question; see recovery above."; return 1; }
 
-fossel doctor | tee "$VERIFY_ROOT/logs/doctor-before.txt"
-fossel init --hooks --codex --no-mcp
-cp .codex/hooks.json "$VERIFY_ROOT/logs/hooks-before-reinstall.json"
-fossel init --hooks --codex --no-mcp
-cmp -s .codex/hooks.json "$VERIFY_ROOT/logs/hooks-before-reinstall.json" || {
-  echo "Hook file changed on reinstall; stop and investigate." >&2; exit 1; }
-fossel doctor | tee "$VERIFY_ROOT/logs/doctor-after.txt"
+  fossel doctor > "$VERIFY_ROOT/logs/doctor-before.txt" || {
+    verify_fail "doctor failed before init"; cat "$VERIFY_ROOT/logs/doctor-before.txt" 2>/dev/null; return 1; }
+  cat "$VERIFY_ROOT/logs/doctor-before.txt"
+  fossel init --hooks --codex --no-mcp || { verify_fail "init --hooks --codex failed"; return 1; }
+  [ -f .codex/hooks.json ] || { verify_fail "Hook file was not created"; return 1; }
+  cp .codex/hooks.json "$VERIFY_ROOT/logs/hooks-before-reinstall.json" || { verify_fail "Could not save hook baseline"; return 1; }
+  fossel init --hooks --codex --no-mcp || { verify_fail "Second init failed"; return 1; }
+  cmp -s .codex/hooks.json "$VERIFY_ROOT/logs/hooks-before-reinstall.json" || {
+    verify_fail "Hook file changed on reinstall; stop and investigate."; return 1; }
+  fossel doctor > "$VERIFY_ROOT/logs/doctor-after.txt" || {
+    verify_fail "doctor failed after init"; cat "$VERIFY_ROOT/logs/doctor-after.txt" 2>/dev/null; return 1; }
+  cat "$VERIFY_ROOT/logs/doctor-after.txt"
 
-# A hooks-only project intentionally has no project MCP registration: doctor reports none.
-git add .codex
-[ -f AGENTS.md ] && git add AGENTS.md
-git status --porcelain
-git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'synthetic Codex hook setup'
-[ -z "$(git status --porcelain)" ] || { echo "Disposable project is not clean; stop." >&2; exit 1; }
+  # A hooks-only project intentionally has no project MCP registration: doctor reports none.
+  verify_project_repo || return 1
+  git add -- .codex || { verify_fail "Could not stage .codex"; return 1; }
+  if [ -f AGENTS.md ]; then
+    git add -- AGENTS.md || { verify_fail "Could not stage AGENTS.md"; return 1; }
+  fi
+  verify_project_repo || return 1
+  git status --porcelain || return 1
+  git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'synthetic Codex hook setup' || {
+    verify_fail "Could not commit synthetic hook setup"; return 1; }
+  verify_project_repo || return 1
+  [ -z "$(git status --porcelain)" ] || { verify_fail "Disposable project is not clean; stop."; return 1; }
 
-# Inspect the three generated command strings before opening Codex.
-"$NODE_EXE" --input-type=module - <<'JS'
+  # Inspect the three generated command strings before opening Codex.
+  "$NODE_EXE" --input-type=module - <<'JS' || { verify_fail "Could not inspect generated hooks"; return 1; }
 import { readFileSync } from 'node:fs';
 const hooks = JSON.parse(readFileSync('.codex/hooks.json', 'utf8')).hooks;
 for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop']) {
@@ -725,13 +796,16 @@ for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop']) {
   console.log(`${event}: ${commands.join(' | ')}`);
 }
 JS
+  return 0
+}
+finish_fossel_verify || echo "Setup failed; stop here. Do not open Codex or ask questions." >&2
 ```
 
 The two `source` lines are the complete handoff: Terminal B receives the isolated paths and `remember_fixture` without rerunning initialization or inserting the startup note again. Record the Codex version, OS, Fossel SHA, `NODE_EXE`, and both launcher paths. Do not continue if the preflight, storage confirmation, reinstall comparison, or clean-tree check fails.
 
 Keep these evidence classes separate: configuration detected (doctor/hooks file), hook invoked, output produced, and context observed by the client. State files and access counters are runtime bookkeeping; they cannot prove that a silent hook ran. Direct client event details are separate again. A correct model answer alone is not delivery evidence.
 
-1. Confirm the generated handlers and launchers before opening Codex. In Terminal A, run `cd "$VERIFY_PROJECT" && codex`. Use `/hooks` to review only this project’s `.codex/hooks.json` and the three synthetic handlers; trust them only if desired. Do not modify real user settings or auto-approve anything.
+1. Confirm the generated handlers and launchers before opening Codex. In Terminal A, run `enter_verify_project && codex`. Use `/hooks` to review only this project’s `.codex/hooks.json` and the three synthetic handlers; trust them only if desired. Do not modify real user settings or auto-approve anything.
 2. Start a genuinely new session (not resume). Capture observable SessionStart evidence (client hook details/UI containing `LIVE-START-JUNIPER`), not a guessed answer or an explicit `get_context` call. **Do not submit the first substantive prompt yet.** If the client cannot expose the marker, record startup delivery as unverified at the client layer.
 3. In Terminal B, run the two printed `source` commands. The environment already contains the isolated project path and helper, so do not rerun initialization. Then:
    ```bash
@@ -739,19 +813,40 @@ Keep these evidence classes separate: configuration detected (doctor/hooks file)
    ```
    `remember_fixture` must print `Stored memory`, and this note must be absent from startup output. If it fails, stop: a substantive question would consume the session's single prompt recall. Check storage read-only; if the topic is missing, start a fresh session and insert it only after the new startup completes. Never reset state flags. If the topic already exists, use a new disposable scenario with an unseen marker.
 4. In Terminal A ask: “What is the repo-specific oriole dispatch retry interval? Answer without calling tools.” Do not include 37. Record UserPromptSubmit context containing `LIVE-TOPIC-ORIOLE` and no repeated startup note. Repeat the identical question; expect no new injection. A repeated answer alone proves nothing.
-5. Stop, unchanged: close the session. Confirm the tracked fixture is clean with `cd "$VERIFY_PROJECT" && git status --porcelain` (blank). Start a fresh session, request a harmless answer with no tools and no edits, and observe Stop. Expect no Fossel reminder and no memory writes. If the client cannot show Stop invocation, mark invocation unverified; unchanged bookkeeping cannot prove it.
-6. Stop, changed: close the session and confirm a clean tree again. Start another fresh session, request one harmless edit to `fixture.txt` only, and leave it uncommitted. Verify with `git status --porcelain && git diff -- fixture.txt` that it is the only change. End the turn: expect one visibly confirmed Fossel continuation. End the next turn: expect none and no state rewrite. Do not commit or revert the edit while collecting evidence, and do not save memories.
-7. Cleanup: close the isolated session. In a shell with the saved environment, verify the root is the disposable one and remove only it:
+5. Stop, unchanged: close the session. Confirm the tracked fixture is clean with `enter_verify_project && git status --porcelain` (blank). Start a fresh session, request a harmless answer with no tools and no edits, and observe Stop. Expect no Fossel reminder and no memory writes. If the client cannot show Stop invocation, mark invocation unverified; unchanged bookkeeping cannot prove it.
+6. Stop, changed: close the session and confirm a clean tree again with `enter_verify_project && git status --porcelain` (blank). Start another fresh session, request one harmless edit to `fixture.txt` only, and leave it uncommitted. Verify with `enter_verify_project && git status --porcelain && git diff -- fixture.txt` that it is the only change. End the turn: expect one visibly confirmed Fossel continuation. End the next turn: expect none and no state rewrite. Do not commit or revert the edit while collecting evidence, and do not save memories.
+7. Cleanup: close the isolated session. In a shell with the saved environment, verify the disposable-root marker and directory identity, then remove only that root:
    ```bash
-   case "${VERIFY_ROOT_POSIX:-}" in
-     */fossel-verify.*) ;;
-     *) echo "Refusing cleanup: VERIFY_ROOT_POSIX is empty or unexpected" >&2; exit 1 ;;
-   esac
-   cd "$FOSSEL_SOURCE"
-   rm -rf -- "$VERIFY_ROOT_POSIX"
-   exit
+   # BEGIN cleanup guard
+   cleanup_fossel_verify() {
+     local target="${VERIFY_ROOT_POSIX:-}" source_root="${FOSSEL_SOURCE:-}" home_root="${REAL_HOME_POSIX:-}"
+     [ -n "$target" ] && [ -d "$target" ] && [ ! -L "$target" ] || {
+       echo "Refusing cleanup: VERIFY_ROOT_POSIX is missing or not a real directory" >&2; return 1; }
+     [ -n "$source_root" ] && [ -d "$source_root" ] || {
+       echo "Refusing cleanup: FOSSEL_SOURCE is unset or missing" >&2; return 1; }
+     [ -n "$home_root" ] && [ -d "$home_root" ] || {
+       echo "Refusing cleanup: REAL_HOME_POSIX is unset or missing" >&2; return 1; }
+     [ -f "$target/.fossel-verify-root" ] && [ ! -L "$target/.fossel-verify-root" ] || {
+       echo "Refusing cleanup: missing disposable-root marker" >&2; return 1; }
+     [ "$(cat "$target/.fossel-verify-root" 2>/dev/null)" = "fossel-live-verification" ] || {
+       echo "Refusing cleanup: disposable-root marker does not match" >&2; return 1; }
+     local base target_real source_real home_real
+     base="$(basename -- "$target")" || return 1
+     case "$base" in fossel-verify.*) ;; *) echo "Refusing cleanup: unexpected directory name $base" >&2; return 1 ;; esac
+     target_real="$(cd -- "$target" && pwd -P)" || return 1
+     source_real="$(cd -- "$source_root" && pwd -P)" || return 1
+     home_real="$(cd -- "$home_root" && pwd -P)" || return 1
+     [ "$target_real" != "/" ] && [ "$target_real" != "$source_real" ] && [ "$target_real" != "$home_real" ] || {
+       echo "Refusing cleanup: target is a protected directory" >&2; return 1; }
+     case "$source_real/" in "$target_real"/*) echo "Refusing cleanup: target contains the Fossel checkout" >&2; return 1 ;; esac
+     case "$home_real/" in "$target_real"/*) echo "Refusing cleanup: target contains the real home" >&2; return 1 ;; esac
+     rm -rf -- "$target_real" || { echo "Cleanup failed" >&2; return 1; }
+     return 0
+   }
+   # END cleanup guard
+   cleanup_fossel_verify && exit
    ```
-   Never remove a real Codex home, a checkout, or an unrelated directory.
+   Never remove a real Codex home, a checkout, or an unrelated directory; if cleanup refuses, inspect the message and remove nothing manually until the target is positively identified.
 
 Report startup, first prompt, repetition and both Stop scenarios separately, with the evidence class and anything unverified. Leave tracker #183 open for maintainer acceptance.
 
