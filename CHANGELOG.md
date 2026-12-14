@@ -22,8 +22,13 @@ All notable changes to Fossel are recorded in this file.
   decided proposal while allowing the same note in a later session. Active
   Stop captures silently without weakening the one-shot reminder or
   `stop_hook_active` recursion guards; failures fail open with no diagnostics.
-  Approval keeps #202's no-file-ref behavior because capture-checkout
-  provenance is still not stored.
+  For opted-in Claude Code and Codex sessions the one-shot Stop reminder also
+  explains durable-fact selection, marker syntax (including when MCP `remember`
+  is unavailable) and the no-marker skip for one-off work; default-off and
+  unsupported-client reminders stay unchanged. The parser ignores
+  `fossel-memory` examples inside outer Markdown fences indented 1-3 spaces
+  while keeping the proposal fence strict and top-level. Approval keeps #202's
+  no-file-ref behavior because capture-checkout provenance is still not stored.
 
 - **Review and decide pending memory proposals in `fossel inspect` (#201).**
   M2.2 adds `proposals`, `proposal <id>`, `approve <id>` and `reject <id>` with

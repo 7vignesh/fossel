@@ -270,6 +270,14 @@ test("Stop candidate parser accepts only one exact standalone fossel-memory fenc
     "x".repeat(MAX_STOP_MESSAGE_LENGTH + 1),
     ["```fossel-memory", JSON.stringify({ note: "x".repeat(MAX_PROPOSAL_BLOCK_LENGTH + 1) }), "```"].join("\n"),
   ];
+  for (const indent of [1, 2, 3]) {
+    const pad = " ".repeat(indent);
+    rejected.push(
+      [pad + "```markdown", "```fossel-memory", body, "```", pad + "```"].join("\n"),
+      [pad + "````markdown", "```fossel-memory", body, "```", pad + "````"].join("\n"),
+      [pad + "```markdown", pad + "```fossel-memory", pad + body, pad + "```", pad + "```"].join("\n"),
+    );
+  }
   for (const message of rejected) {
     assert.equal(extractStopProposalCandidate(message), null, JSON.stringify(message)?.slice(0, 120));
   }
@@ -335,6 +343,7 @@ test("malformed, quoted, oversized, and field-smuggling Stop candidates queue no
         ["```fossel-memory", `{"note":"Broken ${marker}"`, "```"].join("\n"),
         ["> ```fossel-memory", `> ${JSON.stringify({ note: `Quoted ${marker}.` })}`, "> ```"].join("\n"),
         ["```text", "```fossel-memory", JSON.stringify({ note: `Nested ${marker}.` }), "```", "```"].join("\n"),
+        ["  ```markdown", "```fossel-memory", JSON.stringify({ note: `Indented outer ${marker}.` }), "```", "  ```"].join("\n"),
         [fence({ note: `First ${marker}.` }), fence({ note: `Second ${marker}.` })].join("\n"),
         fence(good),
         fence({ type: "convention" }),
@@ -534,6 +543,58 @@ test("active Stop after a one-shot reminder captures silently without emitting a
   }
 });
 
+test("opted-in Stop reminder includes proposal guidance only for supported clients and stays one-shot", () => {
+  for (const client of ["claude", "codex"] as const) {
+    const off = makeHarness(client, { enabled: false });
+    try {
+      off.sendStart(client, `${client}-off-guidance`);
+      writeFileSync(join(off.repo, "a.ts"), "export const a = 20;\n");
+      const reminder = off.sendStop(client, `${client}-off-guidance`, "I made a one-off edit.");
+      assert.equal(reminder.status, 0, String(reminder.stderr));
+      const result = JSON.parse(String(reminder.stdout)) as { decision?: string; reason?: string };
+      assert.equal(result.decision, "block");
+      assert.match(String(result.reason), /Consider whether the work established a reusable convention/);
+      assert.doesNotMatch(
+        String(result.reason),
+        /Proposal capture is enabled|fossel-memory|MCP `remember`|one-off task work/,
+      );
+      const again = off.sendStop(client, `${client}-off-guidance`, "Nothing durable happened.");
+      assert.equal(again.status, 0, String(again.stderr));
+      assert.equal(again.stdout, expectedStopOutput(client), "guidance does not change the one-shot guard");
+    } finally {
+      cleanup(off);
+    }
+
+    const on = makeHarness(client);
+    try {
+      on.sendStart(client, `${client}-on-guidance`);
+      writeFileSync(join(on.repo, "a.ts"), "export const a = 21;\n");
+      const reminder = on.sendStop(client, `${client}-on-guidance`, "I made a change.");
+      assert.equal(reminder.status, 0, String(reminder.stderr));
+      const result = JSON.parse(String(reminder.stdout)) as { decision?: string; reason?: string };
+      assert.equal(result.decision, "block");
+      const reason = String(result.reason);
+      assert.match(reason, /Proposal capture is enabled for this repository/);
+      assert.match(reason, /durable repo fact/);
+      assert.match(reason, /MCP `remember` tool is available/);
+      assert.match(reason, /when it is unavailable/);
+      assert.match(reason, /one-off task work/);
+      assert.match(reason, /skip it/);
+      assert.match(reason, /emit no fossel-memory block/);
+      assert.match(reason, /```fossel-memory/);
+      const example = extractStopProposalCandidate(reason);
+      assert.ok(example, "the reminder embeds a marker example the strict parser accepts");
+      assert.equal(typeof example.note, "string");
+      assert.equal(proposals(on.dbPath).length, 0, "the reminder itself queues nothing");
+      const again = on.sendStop(client, `${client}-on-guidance`, "No durable fact; one-off.");
+      assert.equal(again.status, 0, String(again.stderr));
+      assert.equal(again.stdout, expectedStopOutput(client), "guidance appears at most once per session");
+    } finally {
+      cleanup(on);
+    }
+  }
+});
+
 test("same-session Stop replays cannot re-queue a decided proposal while a later session can", () => {
   for (const client of ["claude", "codex"] as const) {
     const h = makeHarness(client);
@@ -646,6 +707,7 @@ test("capture opt-in leaves Cursor and Kiro Stop behavior and outputs unchanged"
       input: JSON.stringify({ session_id: "kiro-1", cwd: h.repo }),
     });
     assert.equal(kiroStart.status, 0, String(kiroStart.stderr));
+    writeFileSync(join(h.repo, "a.ts"), "export const a = 22;\n");
     const kiroStop = h.runCli(["hook", "kiro:Stop"], {
       input: JSON.stringify({
         session_id: "kiro-1",
@@ -655,7 +717,10 @@ test("capture opt-in leaves Cursor and Kiro Stop behavior and outputs unchanged"
       }),
     });
     assert.equal(kiroStop.status, 0, String(kiroStop.stderr));
-    assert.equal(kiroStop.stdout, "");
+    const kiroReminder = JSON.parse(String(kiroStop.stdout)) as { decision?: string; reason?: string };
+    assert.equal(kiroReminder.decision, "block");
+    assert.match(String(kiroReminder.reason), /repository changes/);
+    assert.doesNotMatch(String(kiroReminder.reason), /Proposal capture is enabled|fossel-memory/);
     assert.equal(proposals(h.dbPath).length, 0);
     assert.doesNotMatch(stateText(h), new RegExp(marker));
   } finally {

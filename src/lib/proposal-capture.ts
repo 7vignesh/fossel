@@ -72,9 +72,22 @@ export function proposalCaptureEnabled(checkoutCwd: string): boolean {
 
 /**
  * Extract at most one top-level, standalone ```fossel-memory fenced JSON
- * object. Quoted, indented, nested, multiple, malformed, unclosed or oversized
- * candidates are ignored.
+ * object. The proposal fence itself must start at column 0; ordinary Markdown
+ * fences indented 0-3 spaces hide nested examples. Quoted, indented, nested,
+ * multiple, malformed, unclosed or oversized candidates are ignored.
  */
+/** Guidance appended to the one-shot Stop reminder when capture is opted in for Claude Code or Codex. */
+export function stopProposalGuidance(): string {
+  return [
+    "Proposal capture is enabled for this repository. If this work established a durable repo fact (a convention, decision, correction, non-obvious root cause/fix or constraint likely to matter again), propose one for explicit user review in `fossel inspect`:",
+    "If the MCP `remember` tool is available, use it as usual; when it is unavailable (for example a hooks-only session), include exactly one standalone block at column 0 in your final message (opening fence line: three backticks followed immediately by fossel-memory; closing line: three backticks):",
+    "```fossel-memory",
+    '{"note": "One self-contained fact with the reason and relevant file paths.", "type": "convention", "tags": ["topic"]}',
+    "```",
+    "Type and tags are optional; never include secrets. If this was one-off task work, progress, a plan or has nothing durable to save, skip it: say it was one-off if useful and emit no fossel-memory block.",
+  ].join("\n");
+}
+
 export function extractStopProposalCandidate(message: unknown): Record<string, unknown> | null {
   if (typeof message !== "string" || message.length === 0 || message.length > MAX_STOP_MESSAGE_LENGTH) {
     return null;
@@ -98,29 +111,35 @@ export function extractStopProposalCandidate(message: unknown): Record<string, u
         fence.body.push(line);
         continue;
       }
-      const close = new RegExp(`^${fence.char === "`" ? "`" : "~"}{${fence.ticks},}[ \\t]*$`);
+      const close = new RegExp(`^ {0,3}${fence.char === "`" ? "`" : "~"}{${fence.ticks},}[ \\t]*$`);
       if (close.test(line)) {
         fence = null;
       }
       continue;
     }
 
-    const backtick = /^(`{3,})(.*)$/.exec(line);
-    if (backtick) {
-      const ticks = backtick[1].length;
-      const info = backtick[2].trim();
+    const opening = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+    if (opening) {
+      const indent = opening[1].length;
+      const marker = opening[2];
+      const char = marker[0] as "`" | "~";
+      const ticks = marker.length;
+      const info = opening[3].trim();
       if (info === "fossel-memory") {
-        if (line !== "```fossel-memory" || candidateBody !== null) return null;
+        if (
+          indent !== 0 ||
+          char !== "`" ||
+          ticks !== 3 ||
+          line !== "```fossel-memory" ||
+          candidateBody !== null
+        ) {
+          return null;
+        }
         fence = { char: "`", ticks: 3, proposal: true, body: [], size: 0 };
       } else {
         if (/(?:^|\s)fossel-memory(?:\s|$)/.test(info)) return null;
-        fence = { char: "`", ticks, proposal: false, body: [], size: 0 };
+        fence = { char, ticks, proposal: false, body: [], size: 0 };
       }
-      continue;
-    }
-    const tilde = /^(~{3,})(.*)$/.exec(line);
-    if (tilde) {
-      fence = { char: "~", ticks: tilde[1].length, proposal: false, body: [], size: 0 };
     }
   }
 

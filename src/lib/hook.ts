@@ -18,6 +18,8 @@ import {
 import {
   commitStopProposalCapture,
   prepareStopProposalCapture,
+  proposalCaptureEnabled,
+  stopProposalGuidance,
   type StopProposalCaptureRequest,
 } from "./proposal-capture.js";
 import { resolveRepo } from "./repo.js";
@@ -503,9 +505,13 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       // Observed facts only: Git cannot say which agent made a change. Claude
       // continues the turn with this reason; Kiro uses the same shape.
+      const guidance =
+        (client === "claude" || client === "codex") && proposalCaptureEnabled(cwd)
+          ? `\n\n${stopProposalGuidance()}`
+          : "";
       return JSON.stringify({
         decision: "block",
-        reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.`,
+        reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`,
       });
     }
 
