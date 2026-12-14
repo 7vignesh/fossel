@@ -499,7 +499,7 @@ npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
 npx -y fossel explain "how do we deploy"  # why a query matched, or missed
 npx -y fossel hook SessionStart  # client hook entry point (JSON on stdin)
-npx -y fossel inspect  # browse, search and delete memories in the terminal
+npx -y fossel inspect  # browse, search, review proposals and delete memories in the terminal
 ```
 
 ### `fossel init`
@@ -936,7 +936,7 @@ The highlight comes from a short list shipped inside the package, so nothing is 
 
 ### `fossel inspect`
 
-A small interactive inspector for the terminal. It uses only Node's `readline` and plain ANSI colour, and starts on the current repo (or on all repos when this repo has no memories yet).
+A small interactive inspector for the terminal. It uses only Node's `readline` and plain ANSI colour, and starts on the current repo (or on all repos when this repo has no memories or pending proposals yet).
 
 | Command | What it does |
 |---------|--------------|
@@ -947,17 +947,22 @@ A small interactive inspector for the terminal. It uses only Node's `readline` a
 | `search <query>` | Run a live query and show the `explain` report. Needs a single repo. |
 | `stale [days]` | Unpinned memories never returned by a query and older than N days (default 90). |
 | `delete <id>` | Ask, then delete only if the next line is `y` or `yes`. |
+| `proposals` | List pending memory proposals for the current repo. Needs a single repo. |
+| `proposal <id>` | Show one proposal in full: sanitized note, tags, source, repository and decision state. |
+| `approve <id>` | Ask, then approve only if the next line is `y` or `yes`. |
+| `reject <id>` | Ask, then reject only if the next line is `y` or `yes`. |
 | `help`, `quit` | Show commands. Leave with `quit`, `exit`, `q` or Ctrl-D. |
 
-Ids are the numbers in the `id` column. Lookups are limited to the current scope and to live memories, so an id from another repo is refused until you switch with `repo`.
+Ids are the numbers in the `id` column. Lookups are limited to the current scope and to live memories, so an id from another repo is refused until you switch with `repo`. Proposal ids are the strings in the `proposals` list; decisions require a single repo scope and the same confirmation as `delete`. Pending proposals stay out of recall, search, access counts and exports. Approval writes one live memory through the normal `remember` pipeline; if the proposal matches an existing live memory, that memory is left unchanged and the proposal is marked `duplicate`. Approvals and rejections are terminal and retries return the prior outcome; rejection never creates a memory. Use `delete` or `supersede_memory` to undo an approved memory. Proposal output is terminal-safe (control characters are neutralized).
 
 It also works with piped input. The prompt and colour appear only on a terminal, so a script gets plain text:
 
 ```bash
 printf 'list\nshow 2\nsearch pnpm workspaces\nquit\n' | npx -y fossel inspect
+printf 'proposals\nproposal <proposal-id>\napprove <proposal-id>\ny\nquit\n' | npx -y fossel inspect
 ```
 
-Anything other than `y` or `yes` after `delete` cancels, and so does the input ending, so a script cannot delete by accident. Set `NO_COLOR` to turn colour off on a terminal.
+Anything other than `y` or `yes` after `delete`, `approve` or `reject` cancels, and so does the input ending, so a script cannot change anything by accident. Set `NO_COLOR` to turn colour off on a terminal.
 
 ---
 

@@ -501,6 +501,36 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    name: "018_add_memory_proposal_decisions",
+    apply: (db) => {
+      // M2.2 adds terminal decision state and the live memory reference.
+      // Existing M2.1 rows become pending. The dedupe index applies only to
+      // pending rows, so a rejected/handled note can be proposed again later.
+      if (!hasColumn(db, "memory_proposals", "status")) {
+        db.exec(`
+          ALTER TABLE memory_proposals
+          ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN ('pending', 'approved', 'rejected', 'duplicate'));
+        `);
+      }
+      if (!hasColumn(db, "memory_proposals", "decided_at")) {
+        db.exec("ALTER TABLE memory_proposals ADD COLUMN decided_at INTEGER;");
+      }
+      if (!hasColumn(db, "memory_proposals", "memory_row_id")) {
+        db.exec("ALTER TABLE memory_proposals ADD COLUMN memory_row_id INTEGER;");
+      }
+      if (!hasColumn(db, "memory_proposals", "memory_id")) {
+        db.exec("ALTER TABLE memory_proposals ADD COLUMN memory_id TEXT;");
+      }
+      db.exec(`
+        DROP INDEX IF EXISTS idx_memory_proposals_repo_dedupe;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_proposals_repo_dedupe
+          ON memory_proposals (repo, dedupe_key)
+          WHERE status = 'pending';
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

@@ -42,7 +42,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - `fossel compact [--dry-run] [--purge-superseded]`: dedupe and SQLite/FTS5 compaction.
 - `fossel explain "<query>"`: show the FTS tier, BM25/RRF scores and latency for a query.
 - `fossel hook <event>`: entry point for client hooks; always exits 0.
-- `fossel inspect`: interactive terminal inspector.
+- `fossel inspect`: interactive terminal inspector, including `proposals`, `proposal <id>`, `approve <id>` and `reject <id>` with y/N confirmation for pending memory proposals.
 - `fossel update`: update the way Fossel was installed (`npm install -g fossel@latest`, or `npx -y fossel@latest --version` for npx installs), then restart the agent.
 
 ## Updates

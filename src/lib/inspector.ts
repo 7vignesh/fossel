@@ -21,19 +21,36 @@ import type Database from "better-sqlite3";
 import { findMemoryByAnyId } from "./memory.js";
 import { explainQuery, formatExplainReport } from "./explain.js";
 import { parseMetadata } from "./merge.js";
+import {
+  approvePendingProposal,
+  getProposal,
+  listPendingProposals,
+  rejectPendingProposal,
+  type ProposalDecisionResult,
+} from "./proposals.js";
 import { listRepos } from "./repo.js";
 import { parseTags } from "./context.js";
+
+export interface PendingProposalDecision {
+  action: "approve" | "reject";
+  id: string;
+  repo: string;
+}
 
 export interface InspectorState {
   /** Repo key the commands are limited to; null means every repo. */
   scope: string | null;
   /** row_id waiting for a `y` on the next line, or null. */
   pendingDelete: number | null;
+  /** Proposal decision waiting for a `y` on the next line, or null. */
+  pendingProposal: PendingProposalDecision | null;
 }
 
 export interface InspectorOptions {
   /** Emit ANSI colour. Callers turn this on only for a TTY without NO_COLOR. */
   color?: boolean;
+  /** Workspace path used for approved memory file references. */
+  workspace?: string;
 }
 
 export interface InspectorResult {
@@ -42,7 +59,7 @@ export interface InspectorResult {
 }
 
 export function createInspectorState(scope: string | null): InspectorState {
-  return { scope, pendingDelete: null };
+  return { scope, pendingDelete: null, pendingProposal: null };
 }
 
 const DEFAULT_LIST_LIMIT = 20;
@@ -58,6 +75,10 @@ export const INSPECTOR_HELP = [
   "  search <query>      run a live query and show how it was matched (like `fossel explain`)",
   `  stale [days]        memories never returned by a query and older than N days (default ${DEFAULT_STALE_DAYS})`,
   "  delete <id>         delete a memory after a y/N confirmation",
+  "  proposals           list pending memory proposals in scope",
+  "  proposal <id>       show one proposal in full",
+  "  approve <id>        approve a pending proposal after a y/N confirmation",
+  "  reject <id>         reject a pending proposal after a y/N confirmation",
   "  help                show this list",
   "  quit                leave (also: exit, q, Ctrl-D)",
 ];
@@ -77,6 +98,23 @@ function painter(color: boolean): Painter {
 function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat;
+}
+
+const TERMINAL_UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+
+/** Strip terminal control sequences from untrusted proposal fields. */
+function terminalSafe(text: string): string {
+  return text.replace(TERMINAL_UNSAFE, "?");
+}
+
+function safeOneLine(text: string, max: number): string {
+  return oneLine(terminalSafe(text), max);
+}
+
+function safeMultiline(text: string): string[] {
+  return text.replace(/\r\n?/g, "\n").split("\n").map((line) =>
+    terminalSafe(line).replace(/\t/g, "  "),
+  );
 }
 
 function isoDate(seconds: number): string {
@@ -194,6 +232,13 @@ function cmdRepo(db: Database.Database, state: InspectorState, arg: string): str
   }
   const match = listRepos(db).find((repo) => repo.repo === arg);
   if (!match) {
+    const pendingRepo = db
+      .prepare("SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1")
+      .get(arg);
+    if (pendingRepo) {
+      state.scope = arg;
+      return [`Scope: ${safeOneLine(arg, 120)} (0 live).`];
+    }
     return [`No repo "${arg}". Run \`repos\` to see the keys.`];
   }
   state.scope = match.repo;
@@ -350,6 +395,150 @@ function confirmDelete(db: Database.Database, state: InspectorState, answer: str
   return result.changes > 0 ? [`Deleted memory ${rowId}.`] : [`Memory ${rowId} was already gone.`];
 }
 
+const PROPOSAL_SCOPE_MESSAGE =
+  "Proposal review needs one repo. Run `repo <key>` first (see `repos`).";
+
+function cmdProposals(
+  db: Database.Database,
+  state: InspectorState,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
+  const proposals = listPendingProposals(db, state.scope);
+  if (proposals.length === 0) {
+    return [`No pending proposals in ${safeOneLine(state.scope, 120)}.`];
+  }
+  return table(
+    ["id", "type", "source", "created", "tags", "note"],
+    proposals.map((proposal) => [
+      safeOneLine(proposal.id, 80),
+      proposal.type ? safeOneLine(proposal.type, 40) : "-",
+      safeOneLine(proposal.sourceClient, 40),
+      isoDate(proposal.createdAt),
+      proposal.tags.length > 0 ? safeOneLine(proposal.tags.join(", "), 60) : "-",
+      safeOneLine(proposal.note, 60),
+    ]),
+    paint,
+  );
+}
+
+function cmdProposal(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
+  if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
+  const proposal = getProposal(db, state.scope, arg);
+  if (!proposal) return ["Proposal not found."];
+  const memory =
+    proposal.memoryRowId !== null
+      ? `${proposal.memoryRowId}${
+          proposal.memoryId ? ` (legacy: ${safeOneLine(proposal.memoryId, 120)})` : ""
+        }`
+      : "-";
+  return [
+    paint.bold(`Proposal ${safeOneLine(proposal.id, 120)}`),
+    `Status:   ${safeOneLine(proposal.status, 40)}`,
+    `Repo:     ${safeOneLine(proposal.repo, 120)}`,
+    `Type:     ${proposal.type ? safeOneLine(proposal.type, 40) : "-"}`,
+    `Tags:     ${
+      proposal.tags.length > 0
+        ? proposal.tags.map((tag) => safeOneLine(tag, 120)).join(", ")
+        : "-"
+    }`,
+    `Source:   ${safeOneLine(proposal.sourceClient, 120)}`,
+    `Created:  ${isoDate(proposal.createdAt)}`,
+    `Decided:  ${proposal.decidedAt !== null ? isoDate(proposal.decidedAt) : "-"}`,
+    `Memory:   ${memory}`,
+    paint.dim("-".repeat(40)),
+    ...safeMultiline(proposal.note),
+  ];
+}
+
+function cmdProposalDecision(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  action: "approve" | "reject",
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
+  if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
+  const proposal = getProposal(db, state.scope, arg);
+  if (!proposal) return ["Proposal not found."];
+  state.pendingProposal = { action, id: proposal.id, repo: proposal.repo };
+  const verb = action === "approve" ? "Approve" : "Reject";
+  return [
+    paint.bold(
+      `${verb} proposal ${safeOneLine(proposal.id, 80)} in ${safeOneLine(proposal.repo, 120)}?`,
+    ) + ` "${safeOneLine(proposal.note, 80)}"`,
+    `Type y to ${action}, anything else to cancel:`,
+  ];
+}
+
+function memoryReference(rowId: number, memoryId: string): string {
+  return `${rowId} (legacy: ${safeOneLine(memoryId, 120)})`;
+}
+
+function formatProposalDecision(
+  action: "approve" | "reject",
+  result: ProposalDecisionResult,
+): string[] {
+  switch (result.status) {
+    case "approved":
+      return [
+        result.repeated
+          ? `Proposal was already approved; memory ${memoryReference(result.memoryRowId, result.memoryId)} is unchanged.`
+          : `Approved proposal; saved memory ${memoryReference(result.memoryRowId, result.memoryId)}.`,
+      ];
+    case "duplicate":
+      return [
+        result.repeated
+          ? `Proposal was already marked duplicate; existing memory ${memoryReference(result.memoryRowId, result.memoryId)} is unchanged.`
+          : `Proposal matches existing live memory ${memoryReference(result.memoryRowId, result.memoryId)}; existing memory was left unchanged. Proposal marked duplicate.`,
+      ];
+    case "rejected":
+      if (action === "reject") {
+        return [
+          result.repeated
+            ? "Proposal was already rejected; nothing changed."
+            : "Rejected proposal; no memory was created.",
+        ];
+      }
+      return ["Proposal was already rejected; nothing was approved."];
+    case "not_found":
+    case "failed":
+      return [result.message];
+  }
+}
+
+function confirmProposalDecision(
+  db: Database.Database,
+  state: InspectorState,
+  answer: string,
+  options: InspectorOptions,
+): string[] {
+  const pending = state.pendingProposal;
+  state.pendingProposal = null;
+  if (!pending) return [];
+  if (!/^(y|yes)$/i.test(answer.trim())) {
+    const verb = pending.action === "approve" ? "approved" : "rejected";
+    return [`Cancelled. Nothing was ${verb}.`];
+  }
+  const result =
+    pending.action === "approve"
+      ? approvePendingProposal(
+          db,
+          pending.repo,
+          pending.id,
+          options.workspace ?? process.cwd(),
+        )
+      : rejectPendingProposal(db, pending.repo, pending.id);
+  return formatProposalDecision(pending.action, result);
+}
+
 /** Handle one line of input. Never throws on bad input; errors come back as text. */
 export function runInspectorCommand(
   db: Database.Database,
@@ -361,6 +550,9 @@ export function runInspectorCommand(
 
   if (state.pendingDelete !== null) {
     return { lines: confirmDelete(db, state, line), quit: false };
+  }
+  if (state.pendingProposal !== null) {
+    return { lines: confirmProposalDecision(db, state, line, options), quit: false };
   }
 
   const trimmed = line.trim();
@@ -395,6 +587,15 @@ export function runInspectorCommand(
       case "delete":
       case "rm":
         return { lines: cmdDelete(db, state, arg, paint), quit: false };
+      case "proposals":
+      case "pending":
+        return { lines: cmdProposals(db, state, paint), quit: false };
+      case "proposal":
+        return { lines: cmdProposal(db, state, arg, paint), quit: false };
+      case "approve":
+        return { lines: cmdProposalDecision(db, state, arg, "approve", paint), quit: false };
+      case "reject":
+        return { lines: cmdProposalDecision(db, state, arg, "reject", paint), quit: false };
       default:
         return { lines: [`Unknown command: ${command}. Type "help".`], quit: false };
     }
@@ -404,9 +605,16 @@ export function runInspectorCommand(
   }
 }
 
-/** Call when input ends. Reports a delete that was still waiting for an answer. */
+/** Call when input ends. Reports a decision that was still waiting for an answer. */
 export function finishInspector(state: InspectorState): string[] {
-  if (state.pendingDelete === null) return [];
-  state.pendingDelete = null;
-  return ["Input ended before confirmation. Nothing was deleted."];
+  if (state.pendingDelete !== null) {
+    state.pendingDelete = null;
+    return ["Input ended before confirmation. Nothing was deleted."];
+  }
+  if (state.pendingProposal !== null) {
+    const verb = state.pendingProposal.action === "approve" ? "approved" : "rejected";
+    state.pendingProposal = null;
+    return [`Input ended before confirmation. Nothing was ${verb}.`];
+  }
+  return [];
 }
