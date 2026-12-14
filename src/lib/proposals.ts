@@ -45,6 +45,8 @@ interface StoredRow {
 const CANDIDATE_KEYS = new Set(["note", "type", "tags"]);
 const SCOPE_KEYS = new Set(["repo", "sourceClient"]);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+// Notes may be multiline and contain tabs; other control characters are rejected.
+const DISALLOWED_NOTE_CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -135,14 +137,22 @@ function validateCandidate(candidate: unknown): ValidatedCandidate {
   if (trimmedNote.length > MAX_PROPOSAL_NOTE_LENGTH) {
     return { ok: false, result: rejected("invalid", "candidate.note is too long.") };
   }
-  const secret = findSecretPattern(trimmedNote);
+  // Normalize line endings for storage and the exact-content deduplication key.
+  const unixNote = trimmedNote.replace(/\r\n?/g, "\n");
+  if (DISALLOWED_NOTE_CONTROL_CHARS.test(unixNote)) {
+    return {
+      ok: false,
+      result: rejected("invalid", "candidate.note contains disallowed control characters."),
+    };
+  }
+  const secret = findSecretPattern(unixNote);
   if (secret) {
     return {
       ok: false,
       result: rejected("secret", `note appears to contain ${secret.label}; not stored.`),
     };
   }
-  const injection = findInjectionPattern(trimmedNote);
+  const injection = findInjectionPattern(unixNote);
   if (injection) {
     return {
       ok: false,
@@ -150,12 +160,11 @@ function validateCandidate(candidate: unknown): ValidatedCandidate {
     };
   }
   // Only the scrubbed text is stored and used for the deduplication key.
-  const note = scrubSecrets(trimmedNote).text;
+  const note = scrubSecrets(unixNote).text;
   if (note.length > MAX_PROPOSAL_NOTE_LENGTH) {
     return { ok: false, result: rejected("invalid", "candidate.note is too long.") };
   }
-  const normalized = normalizeText(note);
-  if (!normalized) {
+  if (!normalizeText(note)) {
     return {
       ok: false,
       result: rejected("invalid", "candidate.note has no searchable content."),
@@ -219,7 +228,9 @@ function validateCandidate(candidate: unknown): ValidatedCandidate {
     }
   }
 
-  const dedupeKey = createHash("sha256").update(normalized).digest("hex");
+  // The key covers the exact sanitized note (outer-trimmed, LF line endings,
+  // credentials redacted): punctuation, case and internal whitespace matter.
+  const dedupeKey = createHash("sha256").update(note).digest("hex");
   return { ok: true, note, type, tags, dedupeKey };
 }
 

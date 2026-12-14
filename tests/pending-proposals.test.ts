@@ -298,7 +298,7 @@ test("repeated identical submissions are idempotent and repositories stay isolat
 
     const second = submit(
       ctx.db,
-      { note: "  use pnpm in this repository  ", type: "convention", tags: ["TOOLING"] },
+      { note: "  Use pnpm in this repository.  ", type: "convention", tags: ["TOOLING"] },
       { repo: ` ${REPO} `, sourceClient: "claude-code" },
     );
     assert.equal(second.status, "existing");
@@ -325,6 +325,143 @@ test("repeated identical submissions are idempotent and repositories stay isolat
     );
     assert.equal(third.status, "stored");
     assert.equal(listPendingProposals(ctx.db, REPO).length, 2);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("proposal dedupe keys preserve comparison operators, signs, case and internal whitespace", () => {
+  const ctx = createTestDb();
+  try {
+    const less = submit(
+      ctx.db,
+      { note: "Reject requests when latency < 100ms." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    const greater = submit(
+      ctx.db,
+      { note: "Reject requests when latency > 100ms." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    assert.equal(less.status, "stored");
+    assert.equal(greater.status, "stored");
+    if (less.status === "rejected" || greater.status === "rejected") return;
+    assert.notEqual(less.proposal.id, greater.proposal.id);
+    assert.notEqual(less.proposal.dedupeKey, greater.proposal.dedupeKey);
+    assert.equal(countProposals(ctx.db), 2);
+
+    const signed = submit(
+      ctx.db,
+      { note: "Set the retry offset to -5 seconds." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    const unsigned = submit(
+      ctx.db,
+      { note: "Set the retry offset to 5 seconds." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    assert.equal(signed.status, "stored");
+    assert.equal(unsigned.status, "stored");
+    if (signed.status === "rejected" || unsigned.status === "rejected") return;
+    assert.notEqual(signed.proposal.id, unsigned.proposal.id);
+    assert.notEqual(signed.proposal.dedupeKey, unsigned.proposal.dedupeKey);
+
+    const cased = submit(
+      ctx.db,
+      { note: "Always use pnpm." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    const lower = submit(
+      ctx.db,
+      { note: "always use pnpm." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    const spaced = submit(
+      ctx.db,
+      { note: "Always  use pnpm." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    for (const result of [cased, lower, spaced]) {
+      assert.equal(result.status, "stored");
+    }
+    if (
+      cased.status === "rejected" ||
+      lower.status === "rejected" ||
+      spaced.status === "rejected"
+    ) {
+      return;
+    }
+    assert.equal(new Set([cased.proposal.id, lower.proposal.id, spaced.proposal.id]).size, 3);
+    assert.equal(new Set([cased.proposal.dedupeKey, lower.proposal.dedupeKey, spaced.proposal.dedupeKey]).size, 3);
+    assert.equal(countProposals(ctx.db), 7);
+
+    const retry = submit(
+      ctx.db,
+      { note: "  Reject requests when latency < 100ms.  " },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    assert.equal(retry.status, "existing");
+    if (retry.status === "rejected") return;
+    assert.equal(retry.proposal.id, less.proposal.id);
+    assert.equal(retry.proposal.dedupeKey, less.proposal.dedupeKey);
+    assert.equal(countProposals(ctx.db), 7);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("disallowed control characters are rejected while multiline text and tabs are allowed", () => {
+  const ctx = createTestDb();
+  try {
+    const marker = "SENSITIVE-NOTE-MARKER";
+    const badValues = [
+      `Valid text${marker}\u0000hidden`,
+      `Valid text${marker}\u0007hidden`,
+      `Valid text${marker}\u0008hidden`,
+      `Valid text${marker}\u000bhidden`,
+      `Valid text${marker}\u000chidden`,
+      `Valid text${marker}\u001bhidden`,
+      `Valid text${marker}\u007fhidden`,
+      `Valid text${marker}\u0085hidden`,
+    ];
+    for (const note of badValues) {
+      const result = submit(
+        ctx.db,
+        { note },
+        { repo: REPO, sourceClient: "codex" },
+      );
+      assert.equal(result.status, "rejected");
+      if (result.status === "rejected") {
+        assert.equal(result.reason, "invalid");
+        assert.doesNotMatch(JSON.stringify(result), new RegExp(marker));
+      }
+    }
+    assert.equal(countProposals(ctx.db), 0);
+    assert.deepEqual(listPendingProposals(ctx.db, REPO), []);
+
+    const multiline = "Line one uses a tab.\tLine two\r\nLine three\nLine four.";
+    const stored = submit(
+      ctx.db,
+      { note: multiline, tags: ["multiline"] },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    assert.equal(stored.status, "stored");
+    if (stored.status === "rejected") return;
+    assert.equal(
+      stored.proposal.note,
+      "Line one uses a tab.\tLine two\nLine three\nLine four.",
+    );
+    assert.equal(listPendingProposals(ctx.db, REPO)[0].note, stored.proposal.note);
+
+    const sameSanitized = submit(
+      ctx.db,
+      { note: "Line one uses a tab.\tLine two\nLine three\nLine four." },
+      { repo: REPO, sourceClient: "codex" },
+    );
+    assert.equal(sameSanitized.status, "existing");
+    if (sameSanitized.status === "rejected") return;
+    assert.equal(sameSanitized.proposal.id, stored.proposal.id);
+    assert.equal(countProposals(ctx.db), 1);
   } finally {
     ctx.cleanup();
   }
