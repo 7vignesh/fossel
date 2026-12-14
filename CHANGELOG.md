@@ -46,6 +46,21 @@ All notable changes to Fossel are recorded in this file.
   must review through Codex `/hooks`; installation is not proof of execution,
   especially with an older PATH runtime or the existing npx fallback.
 
+### Changed
+
+- **Live Codex verification is reproducible on Windows Git Bash (#196).** The
+  manual procedure uses POSIX paths for Bash `PATH` entries and native paths for
+  Windows clients, creates the disposable root outside the system temp directory
+  (Codex CLI 0.177.1 rejected `CODEX_HOME` there), resolves and invokes the real
+  Node executable for every heredoc, and adds a stdin preflight, storage
+  confirmation, fresh-session recovery guidance and guarded cleanup. The README
+  heading and CLI link no longer describe live verification as pending; a
+  maintainer Windows x64 session with Codex CLI 0.177.1 is recorded with its
+  evidence limits. Linux/macOS live runs were not performed. Setup and cleanup
+  now fail before dependent writes when a prerequisite, directory change or
+  repository identity check fails, and cleanup requires the disposable-root
+  marker and refuses protected paths.
+
 ### Fixed
 
 - **Doctor client diagnostics no longer overstate registrations (#189 follow-up).**

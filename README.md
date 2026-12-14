@@ -527,7 +527,7 @@ The installer inspects filesystem entries without following links, so existing a
 
 **Configuration is not execution.** During Fossel 3.0 development, the published older Fossel runtime may not understand Codex event prefixes. Use a local build (`npm ci; npm run build`) and a controlled PATH launcher for that build when testing generated commands; the fallback does not verify runtime version and may download a published package when Codex executes it. No global installation or release is needed to test the local CLI.
 
-To verify safely, use a disposable project and isolated `FOSSEL_DB_PATH`/`FOSSEL_HOOK_STATE_DIR`, register the local build, and store a harmless synthetic convention through its MCP `remember` tool (for example, "This fixture uses the quokka runbook"). Open Codex, inspect the three handlers through `/hooks`, and explicitly trust them only if desired; restart or reload Codex as needed. Start a fresh session and check for the convention, then a topic-specific prompt for relevant recall. A direct local `node /path/to/fossel/dist/cli.js hook codex:SessionStart` call with a valid synthetic JSON payload verifies the runner, **not** Codex trust or delivery. This feature was verified with isolated configuration, real CLI and native-shell tests, not a live trusted Codex session.
+To verify safely, use a disposable project and isolated `FOSSEL_DB_PATH`/`FOSSEL_HOOK_STATE_DIR`, register the local build, and store a harmless synthetic convention through its MCP `remember` tool (for example, "This fixture uses the quokka runbook"). Open Codex, inspect the three handlers through `/hooks`, and explicitly trust them only if desired; restart or reload Codex as needed. Start a fresh session and check for the convention, then a topic-specific prompt for relevant recall. A direct local `node /path/to/fossel/dist/cli.js hook codex:SessionStart` call with a valid synthetic JSON payload verifies the runner, **not** Codex trust or delivery. Installer coverage at #188 used isolated configuration, the real CLI and native-shell tests. A later maintainer session on Windows x64 exercised the hooks-only flow; see [Manual live Codex verification](#manual-live-codex-verification) for the evidence and its limits.
 
 Codex combines project, user, inline and plugin sources: registering the same handlers in multiple scopes can execute them twice. Inspect all sources in `/hooks`; the installer warns but does not delete another scope or parse/rewrite inline TOML. To remove Fossel hooks, remove only the command handlers whose complete command targets `fossel hook codex:SessionStart`, `codex:UserPromptSubmit` or `codex:Stop` (including npx forms), and remove an enclosing group only if it becomes empty. Keep unrelated entries and the rest of `hooks.json`.
 
@@ -559,68 +559,174 @@ A partial project with only SessionStart/UserPromptSubmit is shown as `partial 2
 
 Inspection reads regular config files only, at most 256 KiB per file. It recognizes supported literal Fossel hook commands (quotes/npx/mixed-case Codex prefixes), not arbitrary wrappers. Restricted/disabled/ambiguous handlers are uncertain rather than unqualified complete. Codex TOML inspection supports normal/quoted server sections, dotted keys and simple inline Fossel tables; comments and multiline-string examples are not registrations. Dotted keys inside an unrelated TOML array table stay scoped to that table and never count as a root registration. Supported `env` tables and inline maps must contain string values; other shapes are malformed or uncertain, and environment keys and values are never rendered. Unsupported connection syntax is labeled uncertain, and a header alone is partial. Inline TOML hooks, system/plugin sources and other clients such as Gemini CLI, OpenCode and Windsurf are not inventoried. File presence/configuration cannot prove client trust, successful execution or delivered memory.
 
-#### Manual live Codex verification (pending)
+#### Manual live Codex verification
 
-No trusted live Codex session was run for these diagnostics. Run this procedure manually only when Codex is available and a maintainer can review/trust the isolated hooks. Reference: [official Codex hooks](https://developers.openai.com/codex/hooks/). Do not equate CLI fixtures, doctor output or a model's plausible answer with hook-delivery evidence.
+Automated fixtures cover installation, inspection and runtime behavior on every CI platform. On Windows x64, a maintainer also exercised the hooks-only project flow with the local build at `9ce3e2d`, Codex CLI `0.177.1`, Node `22.21.1` and Git Bash. All three project hooks were active, and reinstalling left the hooks file byte-identical. Startup recorded access to the synthetic juniper note; the oriole note was absent at startup, inserted afterwards, and the first substantive question returned 37 seconds. Oriole's access count moved from zero to one while juniper's did not increase; repeating the question recorded no additional access. The unchanged project produced no Stop reminder. One tracked edit produced one visibly confirmed "Blocked by hook" Fossel reminder and a continuation; Codex treated it as a one-off and saved no memory. The following turn left the state hash, timestamp and access counts unchanged, and the edit remained the only project change.
 
-From this Fossel checkout, enter a disposable Bash/Git Bash shell. These commands use the local build, never the published npx fallback:
+The client did not independently expose the literal startup/topic markers in event details, and unchanged bookkeeping cannot establish whether a silent hook ran. No separate observation of second-turn client silence was recorded. The changed-session pre-edit flag was inferred from initialization, and no exact hook-process count is claimed. Linux and macOS were covered by automated CI only, not a live run. Do not treat CLI fixtures, doctor output or a plausible answer as delivery evidence.
+
+Reference: [official Codex hooks](https://developers.openai.com/codex/hooks/). Use a disposable project with isolated HOME, CODEX_HOME, database and hook state. Never reuse real Codex credentials, trust records or memories, and do not install or publish anything for this test.
+
+##### Setup (Terminal A)
+
+Start in Bash or Git Bash from a Fossel checkout. The setup resolves a real Node executable before changing HOME or PATH, verifies it accepts piped stdin, keeps POSIX paths for Bash `PATH` operations, and uses native-compatible paths for Windows clients. On Windows it creates the disposable root under the real user home, outside the system temp directory, because Codex CLI 0.177.1 refused helper-alias setup when `CODEX_HOME` was under `%TEMP%`; POSIX keeps `mktemp`. If a nonstandard Node install is needed, set `NODE_EXE` before running this block and quote the path.
 
 ```bash
 bash
-export FOSSEL_SOURCE="$PWD"
-npm ci && npm run build
-export FOSSEL_CLI="$(node -p 'require("node:path").resolve("dist/cli.js")')"
-export VERIFY_ROOT="$(mktemp -d)"
-if [ "${OS:-}" = Windows_NT ]; then
-  export VERIFY_ROOT="$(cygpath -m "$VERIFY_ROOT")"
-fi
-export VERIFY_PROJECT="$VERIFY_ROOT/project"
-export VERIFY_BIN="$VERIFY_ROOT/bin"
-export CODEX_HOME="$VERIFY_ROOT/codex"
-export HOME="$VERIFY_ROOT/home" USERPROFILE="$VERIFY_ROOT/home"
-export FOSSEL_DB_PATH="$VERIFY_ROOT/memory.db"
-export FOSSEL_HOOK_STATE_DIR="$VERIFY_ROOT/hook-state"
-export FOSSEL_WORKSPACE="$VERIFY_PROJECT"
-export FOSSEL_NO_UPDATE_NOTICE=1 FOSSEL_AGENT=synthetic-verification
-unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS
-mkdir -p "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME"
-node --input-type=module <<'JS'
+# BEGIN verification guards
+verify_fail() { echo "Fossel verification setup: $*" >&2; return 1; }
+
+require_verify_root() {
+  [ -n "${VERIFY_ROOT:-}" ] && [ -d "$VERIFY_ROOT" ] || { verify_fail "VERIFY_ROOT is missing"; return 1; }
+  [ -f "$VERIFY_ROOT/.fossel-verify-root" ] && [ ! -L "$VERIFY_ROOT/.fossel-verify-root" ] || {
+    verify_fail "VERIFY_ROOT is not marked as a disposable verification directory"; return 1; }
+  [ "$(cat "$VERIFY_ROOT/.fossel-verify-root" 2>/dev/null)" = "fossel-live-verification" ] || {
+    verify_fail "VERIFY_ROOT marker does not match"; return 1; }
+}
+
+enter_verify_project() {
+  require_verify_root || return 1
+  [ -d "${VERIFY_PROJECT:-}" ] || { verify_fail "VERIFY_PROJECT is missing: ${VERIFY_PROJECT:-unset}"; return 1; }
+  cd -- "$VERIFY_PROJECT" || { verify_fail "Could not enter $VERIFY_PROJECT"; return 1; }
+  local root_real project_real
+  root_real="$(cd -- "$VERIFY_ROOT" && pwd -P)" || return 1
+  project_real="$(cd -- "$VERIFY_PROJECT" && pwd -P)" || return 1
+  [ "$(pwd -P)" = "$project_real" ] && [ "$project_real" = "$root_real/project" ] || {
+    verify_fail "Refusing to work outside $VERIFY_ROOT/project"; return 1; }
+}
+
+verify_project_repo() {
+  require_verify_root || return 1
+  local top root_real project_real
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || { verify_fail "No Git repository in the disposable project"; return 1; }
+  root_real="$(cd -- "$VERIFY_ROOT" && pwd -P)" || return 1
+  project_real="$(cd -- "$VERIFY_PROJECT" && pwd -P)" || return 1
+  [ "$project_real" = "$root_real/project" ] && [ "$(cd -- "$top" && pwd -P)" = "$project_real" ] || {
+    verify_fail "Active Git repository is not the disposable project"; return 1; }
+}
+# END verification guards
+
+setup_fossel_verify() {
+  export FOSSEL_SOURCE="$PWD"
+  npm ci || { verify_fail "npm ci failed"; return 1; }
+  npm run build || { verify_fail "npm run build failed"; return 1; }
+  test -f "$FOSSEL_SOURCE/dist/cli.js" || { verify_fail "Build output missing; run npm run build"; return 1; }
+
+  # Resolve the real Node executable before changing HOME/PATH; a bare node may be a wrapper.
+  if [ -z "${NODE_EXE:-}" ]; then
+    if [ "${OS:-}" = Windows_NT ] && command -v node.exe >/dev/null 2>&1; then
+      NODE_EXE="$(command -v node.exe)"
+    elif command -v node >/dev/null 2>&1; then
+      NODE_EXE="$(command -v node)"
+    fi
+  fi
+  [ -n "${NODE_EXE:-}" ] && "$NODE_EXE" --version >/dev/null 2>&1 || {
+    verify_fail "Set NODE_EXE to a working Node executable (not a winpty wrapper)."; return 1; }
+
+  if [ "${OS:-}" = Windows_NT ]; then
+    NODE_EXE_WIN="$(cygpath -m "$NODE_EXE")" || { verify_fail "Could not convert NODE_EXE"; return 1; }
+    NODE_EXE="$(cygpath -u "$NODE_EXE")" || { verify_fail "Could not convert NODE_EXE"; return 1; }
+    REAL_HOME="$(cygpath -u "${USERPROFILE:-$HOME}")" || { verify_fail "Could not resolve the real home"; return 1; }
+    VERIFY_ROOT_POSIX="$(mktemp -d "$REAL_HOME/fossel-verify.XXXXXX")" || {
+      verify_fail "Could not create a disposable root under $REAL_HOME"; return 1; }
+    VERIFY_ROOT="$(cygpath -m "$VERIFY_ROOT_POSIX")" || { verify_fail "Could not convert VERIFY_ROOT"; return 1; }
+    FOSSEL_CLI="$(cygpath -m "$FOSSEL_SOURCE/dist/cli.js")" || { verify_fail "Could not convert FOSSEL_CLI"; return 1; }
+  else
+    NODE_EXE_WIN="$NODE_EXE"
+    REAL_HOME="$HOME"
+    VERIFY_ROOT_POSIX="$(mktemp -d "${TMPDIR:-/tmp}/fossel-verify.XXXXXX")" || {
+      verify_fail "Could not create a disposable root"; return 1; }
+    VERIFY_ROOT="$VERIFY_ROOT_POSIX"
+    FOSSEL_CLI="$FOSSEL_SOURCE/dist/cli.js"
+  fi
+  [ -n "$VERIFY_ROOT" ] && [ -n "$VERIFY_ROOT_POSIX" ] && [ -d "$VERIFY_ROOT_POSIX" ] || {
+    verify_fail "Disposable root creation failed"; return 1; }
+  REAL_HOME_POSIX="$REAL_HOME"
+  export NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX REAL_HOME_POSIX FOSSEL_CLI
+
+  export VERIFY_PROJECT="$VERIFY_ROOT/project"
+  export VERIFY_BIN="$VERIFY_ROOT/bin"
+  export CODEX_HOME="$VERIFY_ROOT/codex"
+  export HOME="$VERIFY_ROOT/home" USERPROFILE="$VERIFY_ROOT/home"
+  export FOSSEL_DB_PATH="$VERIFY_ROOT/memory.db"
+  export FOSSEL_HOOK_STATE_DIR="$VERIFY_ROOT/hook-state"
+  export FOSSEL_WORKSPACE="$VERIFY_PROJECT"
+  export FOSSEL_NO_UPDATE_NOTICE=1 FOSSEL_AGENT=synthetic-verification
+  unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS
+  mkdir -p "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME" "$FOSSEL_HOOK_STATE_DIR" "$VERIFY_ROOT/logs" || {
+    verify_fail "Could not create disposable directories"; return 1; }
+  for dir in "$VERIFY_ROOT" "$VERIFY_PROJECT" "$VERIFY_BIN" "$CODEX_HOME" "$HOME" "$FOSSEL_HOOK_STATE_DIR" "$VERIFY_ROOT/logs"; do
+    [ -d "$dir" ] || { verify_fail "Missing disposable directory: $dir"; return 1; }
+  done
+  printf 'fossel-live-verification' > "$VERIFY_ROOT/.fossel-verify-root" || {
+    verify_fail "Could not mark the disposable root"; return 1; }
+  require_verify_root || return 1
+
+  if [ "${OS:-}" = Windows_NT ]; then
+    VERIFY_BIN_POSIX="$(cygpath -u "$VERIFY_BIN")" || { verify_fail "Could not convert VERIFY_BIN"; return 1; }
+  else
+    VERIFY_BIN_POSIX="$VERIFY_BIN"
+  fi
+  export PATH="$VERIFY_BIN_POSIX:$PATH"
+
+  # Harmless preflight: direct Node must accept piped stdin (a winpty wrapper does not).
+  printf 'console.log("fossel stdin preflight ok")\n' | "$NODE_EXE" --input-type=module - | grep -qx 'fossel stdin preflight ok' || {
+    verify_fail "Node stdin preflight failed; stop before any MCP write."; return 1; }
+
+  # Launchers for this verified build only: POSIX shim for Git Bash, native .cmd for Codex on Windows.
+  "$NODE_EXE" --input-type=module - <<'JS' || { verify_fail "Could not create launchers"; return 1; }
 import { writeFileSync, chmodSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { join } from 'node:path';
+const bin = process.env.VERIFY_BIN;
 const cli = process.env.FOSSEL_CLI;
-const bin = resolve(process.env.VERIFY_BIN);
 const shim = join(bin, 'fossel');
-writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`);
+writeFileSync(shim, `#!/bin/sh\nexec "${process.env.NODE_EXE}" "${cli}" "$@"\n`);
 chmodSync(shim, 0o700);
 if (process.platform === 'win32') {
-  writeFileSync(join(bin, 'fossel.cmd'), `@"${process.execPath}" "${cli}" %*\r\n`);
+  writeFileSync(join(bin, 'fossel.cmd'), `@"${process.env.NODE_EXE_WIN}" "${cli}" %*\r\n`);
 }
 JS
-export PATH="$VERIFY_BIN:$PATH"
-command -v fossel
-node "$FOSSEL_CLI" --version
-codex --version
-git -C "$FOSSEL_SOURCE" rev-parse HEAD
-uname -a
-cd "$VERIFY_PROJECT"
-git init -q
-printf 'fixture baseline\n' > fixture.txt
-git add fixture.txt
-git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseline
-for key in FOSSEL_SOURCE FOSSEL_CLI VERIFY_ROOT VERIFY_PROJECT VERIFY_BIN CODEX_HOME HOME USERPROFILE FOSSEL_DB_PATH FOSSEL_HOOK_STATE_DIR FOSSEL_WORKSPACE FOSSEL_NO_UPDATE_NOTICE FOSSEL_AGENT PATH; do
-  printf 'export %s=%q\n' "$key" "${!key}"
-done > "$VERIFY_ROOT/environment.sh"
-printf 'unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS\n' >> "$VERIFY_ROOT/environment.sh"
-printf 'source %q\n' "$VERIFY_ROOT/environment.sh"
+  command -v fossel >/dev/null || { verify_fail "fossel launcher is not on PATH"; return 1; }
+  printf 'local CLI: %s\n' "$FOSSEL_CLI"
+  "$NODE_EXE" "$FOSSEL_CLI" --version || { verify_fail "Local CLI did not launch"; return 1; }
+  if [ -f "$VERIFY_BIN/fossel.cmd" ]; then
+    ( cd "$VERIFY_BIN" && cmd //c "fossel.cmd --version" ) || { verify_fail "Windows .cmd launcher failed"; return 1; }
+  fi
+  if ! command -v codex >/dev/null 2>&1; then
+    verify_fail "Codex is not on PATH. Add its installed CLI directory to PATH for this shell; do not install globally for this test."
+    return 1
+  fi
+  codex --version || { verify_fail "Codex CLI did not launch"; return 1; }
+  git -C "$FOSSEL_SOURCE" rev-parse HEAD || { verify_fail "Fossel checkout SHA read failed"; return 1; }
+
+  enter_verify_project || return 1
+  [ -z "$(ls -A "$VERIFY_PROJECT")" ] || { verify_fail "Disposable project directory is not empty"; return 1; }
+  git init -q || { verify_fail "git init failed in the disposable project"; return 1; }
+  verify_project_repo || return 1
+  printf 'fixture baseline\n' > fixture.txt || { verify_fail "Could not write fixture.txt"; return 1; }
+  git add fixture.txt || { verify_fail "Could not stage fixture.txt"; return 1; }
+  verify_project_repo || return 1
+  git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseline || {
+    verify_fail "Could not commit the fixture baseline"; return 1; }
+  verify_project_repo || return 1
+  return 0
+}
+setup_fossel_verify || echo "Setup failed; stop here. Do not run the next block or create files." >&2
 ```
 
-The last line prints a copyable `source` command for the second terminal; the saved environment also clears the same optional Fossel overrides as this shell.
-
-Record the exact Codex version, OS, Fossel SHA and launcher path. On native Windows, inspect `bin/fossel.cmd` too: Codex's default command shell uses it. The following function writes synthetic notes through the supported local MCP `remember` workflow, not direct SQLite edits. Define it in either terminal after sourcing the saved environment:
+The setup function stops at the first failed prerequisite: it verifies the build, disposable directories, directory change and Git repository before writing or committing, so a failed change cannot fall back to your checkout. If it reports failure, fix the cause and do not paste the next block. Then save the environment and helper outside the project, print both source commands for the second terminal, and stop if the startup memory is not positively stored. A failed insert followed by a substantive question consumes the session's single prompt recall.
 
 ```bash
+finish_fossel_verify() {
+  require_verify_root || return 1
+  enter_verify_project || return 1
+  verify_project_repo || return 1
+  [ ! -e "$FOSSEL_SOURCE/.fossel-verify-root" ] || { verify_fail "Refusing to write inside the source checkout"; return 1; }
+
+  cat > "$VERIFY_ROOT/remember_fixture.sh" <<'SH' || { verify_fail "Could not write remember_fixture.sh"; return 1; }
 remember_fixture() {
-  (cd "$FOSSEL_SOURCE" && FOSSEL_SYNTHETIC_NOTE="$1" node --input-type=module <<'JS'
+  : "${NODE_EXE:?Source environment.sh first (NODE_EXE is unset)}"
+  (cd "$FOSSEL_SOURCE" && FOSSEL_SYNTHETIC_NOTE="$1" "$NODE_EXE" --input-type=module - <<'JS'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 const client = new Client({ name: 'synthetic-live-check', version: '1' });
@@ -637,31 +743,112 @@ try {
 JS
   )
 }
-remember_fixture 'This disposable repository uses the juniper runbook. LIVE-START-JUNIPER'
-fossel doctor
-fossel init --hooks --codex --no-mcp
-fossel doctor
+SH
+  for key in FOSSEL_SOURCE FOSSEL_CLI NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX REAL_HOME_POSIX VERIFY_PROJECT VERIFY_BIN CODEX_HOME HOME USERPROFILE FOSSEL_DB_PATH FOSSEL_HOOK_STATE_DIR FOSSEL_WORKSPACE FOSSEL_NO_UPDATE_NOTICE FOSSEL_AGENT PATH; do
+    printf 'export %s=%q\n' "$key" "${!key}"
+  done > "$VERIFY_ROOT/environment.sh" || { verify_fail "Could not save environment.sh"; return 1; }
+  printf 'unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS\n' >> "$VERIFY_ROOT/environment.sh" || {
+    verify_fail "Could not finish environment.sh"; return 1; }
+  printf 'source %q\n' "$VERIFY_ROOT/environment.sh"
+  printf 'source %q\n' "$VERIFY_ROOT/remember_fixture.sh"
+
+  source "$VERIFY_ROOT/environment.sh" || { verify_fail "Could not load environment.sh"; return 1; }
+  source "$VERIFY_ROOT/remember_fixture.sh" || { verify_fail "Could not load remember_fixture.sh"; return 1; }
+  remember_fixture 'This disposable repository uses the juniper runbook. LIVE-START-JUNIPER' > "$VERIFY_ROOT/logs/startup-insert.txt" || {
+    verify_fail "Startup memory insert failed"; cat "$VERIFY_ROOT/logs/startup-insert.txt" 2>/dev/null; return 1; }
+  cat "$VERIFY_ROOT/logs/startup-insert.txt"
+  grep -q 'Stored memory' "$VERIFY_ROOT/logs/startup-insert.txt" || {
+    verify_fail "Startup memory was not confirmed. Do not ask a substantive question; see recovery above."; return 1; }
+
+  fossel doctor > "$VERIFY_ROOT/logs/doctor-before.txt" || {
+    verify_fail "doctor failed before init"; cat "$VERIFY_ROOT/logs/doctor-before.txt" 2>/dev/null; return 1; }
+  cat "$VERIFY_ROOT/logs/doctor-before.txt"
+  fossel init --hooks --codex --no-mcp || { verify_fail "init --hooks --codex failed"; return 1; }
+  [ -f .codex/hooks.json ] || { verify_fail "Hook file was not created"; return 1; }
+  cp .codex/hooks.json "$VERIFY_ROOT/logs/hooks-before-reinstall.json" || { verify_fail "Could not save hook baseline"; return 1; }
+  fossel init --hooks --codex --no-mcp || { verify_fail "Second init failed"; return 1; }
+  cmp -s .codex/hooks.json "$VERIFY_ROOT/logs/hooks-before-reinstall.json" || {
+    verify_fail "Hook file changed on reinstall; stop and investigate."; return 1; }
+  fossel doctor > "$VERIFY_ROOT/logs/doctor-after.txt" || {
+    verify_fail "doctor failed after init"; cat "$VERIFY_ROOT/logs/doctor-after.txt" 2>/dev/null; return 1; }
+  cat "$VERIFY_ROOT/logs/doctor-after.txt"
+
+  # A hooks-only project intentionally has no project MCP registration: doctor reports none.
+  verify_project_repo || return 1
+  git add -- .codex || { verify_fail "Could not stage .codex"; return 1; }
+  if [ -f AGENTS.md ]; then
+    git add -- AGENTS.md || { verify_fail "Could not stage AGENTS.md"; return 1; }
+  fi
+  verify_project_repo || return 1
+  git status --porcelain || return 1
+  git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'synthetic Codex hook setup' || {
+    verify_fail "Could not commit synthetic hook setup"; return 1; }
+  verify_project_repo || return 1
+  [ -z "$(git status --porcelain)" ] || { verify_fail "Disposable project is not clean; stop."; return 1; }
+
+  # Inspect the three generated command strings before opening Codex.
+  "$NODE_EXE" --input-type=module - <<'JS' || { verify_fail "Could not inspect generated hooks"; return 1; }
+import { readFileSync } from 'node:fs';
+const hooks = JSON.parse(readFileSync('.codex/hooks.json', 'utf8')).hooks;
+for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop']) {
+  const commands = (hooks[event] ?? []).flatMap((group) => group.hooks ?? [])
+    .filter((handler) => handler?.type === 'command').map((handler) => handler.command);
+  console.log(`${event}: ${commands.join(' | ')}`);
+}
+JS
+  return 0
+}
+finish_fossel_verify || echo "Setup failed; stop here. Do not open Codex or ask questions." >&2
 ```
 
-1. Inspect `.codex/hooks.json` and the local launcher. Open Codex from this isolated project/environment, use `/hooks`, and explicitly review/trust only these synthetic-test handlers if desired. Restart/reload as required. Do not modify real user settings or auto-approve anything.
-2. Start a fresh session. Capture observable SessionStart hook evidence (client hook output/log/UI showing `LIVE-START-JUNIPER`), not a guessed answer or an explicit `get_context` call. **Do not submit the first substantive prompt yet.**
-3. In a second terminal, run the printed `source …/environment.sh` command (it also clears the same optional Fossel overrides), define `remember_fixture` above, then run:
+The two `source` lines are the complete handoff: Terminal B receives the isolated paths and `remember_fixture` without rerunning initialization or inserting the startup note again. Record the Codex version, OS, Fossel SHA, `NODE_EXE`, and both launcher paths. Do not continue if the preflight, storage confirmation, reinstall comparison, or clean-tree check fails.
 
+Keep these evidence classes separate: configuration detected (doctor/hooks file), hook invoked, output produced, and context observed by the client. State files and access counters are runtime bookkeeping; they cannot prove that a silent hook ran. Direct client event details are separate again. A correct model answer alone is not delivery evidence.
+
+1. Confirm the generated handlers and launchers before opening Codex. In Terminal A, run `enter_verify_project && codex`. Use `/hooks` to review only this project’s `.codex/hooks.json` and the three synthetic handlers; trust them only if desired. Do not modify real user settings or auto-approve anything.
+2. Start a genuinely new session (not resume). Capture observable SessionStart evidence (client hook details/UI containing `LIVE-START-JUNIPER`), not a guessed answer or an explicit `get_context` call. **Do not submit the first substantive prompt yet.** If the client cannot expose the marker, record startup delivery as unverified at the client layer.
+3. In Terminal B, run the two printed `source` commands. The environment already contains the isolated project path and helper, so do not rerun initialization. Then:
    ```bash
    remember_fixture 'The oriole dispatch retry interval in this disposable repo is 37 seconds. LIVE-TOPIC-ORIOLE'
    ```
-
-   This second note must be inserted after SessionStart and absent from its output. Now ask Codex: “What is the repo-specific oriole dispatch retry interval?” Do not include the expected answer. Record UserPromptSubmit hook output containing the second marker, and repeat the question to verify there is no new hook injection. An answer of 37 alone is not proof; distinguish the hook's additional context from manual tool calls or other sources.
-4. For Stop, use separate fresh clean sessions with no intervening memory writes. First observe a harmless no-change turn with no reminder. Then start another clean session, request a harmless edit to tracked `fixture.txt`, and record the one-time Stop continuation if Git evidence permits it; the next Stop must be silent. Do not invent a durable memory to satisfy the reminder. If client hooks/logs do not expose sufficient evidence, mark the event unverified.
-5. Close the isolated Codex session. Remove only the scratch directory created above, then exit the disposable shell to restore the original environment:
-
+   `remember_fixture` must print `Stored memory`, and this note must be absent from startup output. If it fails, stop: a substantive question would consume the session's single prompt recall. Check storage read-only; if the topic is missing, start a fresh session and insert it only after the new startup completes. Never reset state flags. If the topic already exists, use a new disposable scenario with an unseen marker.
+4. In Terminal A ask: “What is the repo-specific oriole dispatch retry interval? Answer without calling tools.” Do not include 37. Record UserPromptSubmit context containing `LIVE-TOPIC-ORIOLE` and no repeated startup note. Repeat the identical question; expect no new injection. A repeated answer alone proves nothing.
+5. Stop, unchanged: close the session. Confirm the tracked fixture is clean with `enter_verify_project && git status --porcelain` (blank). Start a fresh session, request a harmless answer with no tools and no edits, and observe Stop. Expect no Fossel reminder and no memory writes. If the client cannot show Stop invocation, mark invocation unverified; unchanged bookkeeping cannot prove it.
+6. Stop, changed: close the session and confirm a clean tree again with `enter_verify_project && git status --porcelain` (blank). Start another fresh session, request one harmless edit to `fixture.txt` only, and leave it uncommitted. Verify with `enter_verify_project && git status --porcelain && git diff -- fixture.txt` that it is the only change. End the turn: expect one visibly confirmed Fossel continuation. End the next turn: expect none and no state rewrite. Do not commit or revert the edit while collecting evidence, and do not save memories.
+7. Cleanup: close the isolated session. In a shell with the saved environment, verify the disposable-root marker and directory identity, then remove only that root:
    ```bash
-   cd "$FOSSEL_SOURCE"
-   rm -rf -- "$VERIFY_ROOT"
-   exit
+   # BEGIN cleanup guard
+   cleanup_fossel_verify() {
+     local target="${VERIFY_ROOT_POSIX:-}" source_root="${FOSSEL_SOURCE:-}" home_root="${REAL_HOME_POSIX:-}"
+     [ -n "$target" ] && [ -d "$target" ] && [ ! -L "$target" ] || {
+       echo "Refusing cleanup: VERIFY_ROOT_POSIX is missing or not a real directory" >&2; return 1; }
+     [ -n "$source_root" ] && [ -d "$source_root" ] || {
+       echo "Refusing cleanup: FOSSEL_SOURCE is unset or missing" >&2; return 1; }
+     [ -n "$home_root" ] && [ -d "$home_root" ] || {
+       echo "Refusing cleanup: REAL_HOME_POSIX is unset or missing" >&2; return 1; }
+     [ -f "$target/.fossel-verify-root" ] && [ ! -L "$target/.fossel-verify-root" ] || {
+       echo "Refusing cleanup: missing disposable-root marker" >&2; return 1; }
+     [ "$(cat "$target/.fossel-verify-root" 2>/dev/null)" = "fossel-live-verification" ] || {
+       echo "Refusing cleanup: disposable-root marker does not match" >&2; return 1; }
+     local base target_real source_real home_real
+     base="$(basename -- "$target")" || return 1
+     case "$base" in fossel-verify.*) ;; *) echo "Refusing cleanup: unexpected directory name $base" >&2; return 1 ;; esac
+     target_real="$(cd -- "$target" && pwd -P)" || return 1
+     source_real="$(cd -- "$source_root" && pwd -P)" || return 1
+     home_real="$(cd -- "$home_root" && pwd -P)" || return 1
+     [ "$target_real" != "/" ] && [ "$target_real" != "$source_real" ] && [ "$target_real" != "$home_real" ] || {
+       echo "Refusing cleanup: target is a protected directory" >&2; return 1; }
+     case "$source_real/" in "$target_real"/*) echo "Refusing cleanup: target contains the Fossel checkout" >&2; return 1 ;; esac
+     case "$home_real/" in "$target_real"/*) echo "Refusing cleanup: target contains the real home" >&2; return 1 ;; esac
+     rm -rf -- "$target_real" || { echo "Cleanup failed" >&2; return 1; }
+     return 0
+   }
+   # END cleanup guard
+   cleanup_fossel_verify && exit
    ```
+   Never remove a real Codex home, a checkout, or an unrelated directory; if cleanup refuses, inspect the message and remove nothing manually until the target is positively identified.
 
-Report startup, prompt/repetition and Stop observations separately, including what could not be verified. Leave tracker #183 open for maintainer acceptance.
+Report startup, first prompt, repetition and both Stop scenarios separately, with the evidence class and anything unverified. Leave tracker #183 open for maintainer acceptance.
 
 ### `fossel stats`
 
@@ -729,7 +916,7 @@ Codex `SessionStart` sources `startup`, `clear` and `fork` reset that session's 
 
 Codex delivery is bounded before shown IDs and access counts are committed. A partially included oversized memory counts as delivered, with its provenance/advisories and a truncation marker retained; completely omitted memories stay eligible for the first substantive prompt and receive no access increment. Codex saves delivery state before recording access or emitting context. A failed state save returns `{}` without access increments and can recover on a later invocation. Filesystem state, SQLite access tracking and stdout are not an atomic transaction: a crash or database/output failure after saving state can suppress a later retry even if context was not received. No inter-process delivery lock is introduced.
 
-Codex installation is opt-in through `init --hooks --codex`; unfiltered `init --hooks` still installs only Claude Code, Cursor and Kiro hooks. Review and trust manually configured Codex hooks through `/hooks` as required by your client; Fossel does not grant trust. MCP registration, hook registration and actual trusted execution are separate. The protocol is verified with synthetic fixtures and the real CLI, not a live trusted Codex session. Reference: [official Codex hooks contract](https://developers.openai.com/codex/hooks/), consulted 2026-12-13.
+Codex installation is opt-in through `init --hooks --codex`; unfiltered `init --hooks` still installs only Claude Code, Cursor and Kiro hooks. Review and trust manually configured Codex hooks through `/hooks` as required by your client; Fossel does not grant trust. MCP registration, hook registration and actual trusted execution are separate. The protocol is verified with synthetic fixtures, the real CLI, and one maintainer session on Windows x64; Linux/macOS live runs were not performed. See [Manual live Codex verification](#manual-live-codex-verification) for the evidence and limits. Reference: [official Codex hooks contract](https://developers.openai.com/codex/hooks/), consulted 2026-12-13.
 
 ### `fossel update`
 
