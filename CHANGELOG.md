@@ -6,6 +6,22 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Review and decide pending memory proposals in `fossel inspect` (#201).**
+  M2.2 adds `proposals`, `proposal <id>`, `approve <id>` and `reject <id>` with
+  the existing y/N confirmation convention and repository-scoped lookups.
+  Migration 018 adds terminal decision state and memory references while
+  preserving M2.1 pending rows. Approval reuses `rememberNote` in the same
+  transaction as its recorded decision; an existing live duplicate is reported
+  without changing the live row, and the proposal is marked `duplicate`.
+  Retries and concurrent decisions return the recorded outcome; failed writes
+  roll back and leave the proposal pending; rejection never creates a memory.
+  Proposals do not store capture-checkout provenance yet, so approval records no
+  checkout-dependent file references (a canonical repo key alone cannot
+  disambiguate colliding folder names or hosts); ordinary MCP remember behavior
+  is unchanged. Pending and rejected proposals remain excluded from recall,
+  search, access counts and exports, and proposal output neutralizes terminal
+  control characters.
+
 - **Project and user client diagnostics in doctor (#189).** MCP and standalone
   hook files are reported per client and scope, including CODEX_HOME. Missing,
   partial, disabled, malformed/unreadable and uncertain setups are distinguished;

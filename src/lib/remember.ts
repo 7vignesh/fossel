@@ -33,6 +33,11 @@ export interface RememberNoteInput {
   supersedesId?: MemoryIdInput;
   /** Harness that wrote the note (see lib/source-agent.ts). */
   sourceAgent?: string | null;
+  /**
+   * Set false when the workspace path is not verified to be this repository,
+   * so checkout-dependent file-reference enrichment is skipped. Defaults true.
+   */
+  trackFileRefs?: boolean;
 }
 
 export interface RememberSaved {
@@ -246,7 +251,9 @@ export function rememberNote(
       // Re-index: the merged note text changed, so its vector must too.
       indexMemoryEmbedding(db, existing.row_id, longerNote);
       // Re-record git file refs against the merged note.
-      recordFileRefs(db, existing.row_id, longerNote, workspace);
+      if (input.trackFileRefs !== false) {
+        recordFileRefs(db, existing.row_id, longerNote, workspace);
+      }
       // Re-record extracted entities for the merged note.
       recordEntities(db, existing.row_id, longerNote);
 
@@ -316,7 +323,9 @@ export function rememberNote(
     }
 
     indexMemoryEmbedding(db, inserted.row_id, note);
-    recordFileRefs(db, inserted.row_id, note, workspace);
+    if (input.trackFileRefs !== false) {
+      recordFileRefs(db, inserted.row_id, note, workspace);
+    }
     recordEntities(db, inserted.row_id, note);
 
     // Conflict-review hint: surface related-but-not-duplicate memories so the

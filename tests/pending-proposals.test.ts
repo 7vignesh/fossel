@@ -54,7 +54,11 @@ test("migration 017 creates the proposals table on fresh and existing databases 
     try {
       existing.pragma("journal_mode = WAL");
       runMigrations(existing);
-      existing.prepare("DELETE FROM migrations WHERE name = '017_add_memory_proposals'").run();
+      existing
+        .prepare(
+          "DELETE FROM migrations WHERE name IN ('017_add_memory_proposals', '018_add_memory_proposal_decisions')",
+        )
+        .run();
       existing.exec("DROP TABLE memory_proposals");
       insertMemory(existing, REPO, "Existing memory survives migration 017.", { updatedAt: 123 });
     } finally {

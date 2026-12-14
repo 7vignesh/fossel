@@ -2,16 +2,21 @@ import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { nanoid } from "nanoid";
 import { MEMORY_TYPES, type MemoryType } from "../db/client.js";
-import { normalizeText } from "./dedupe.js";
+import { findDuplicate, normalizeText } from "./dedupe.js";
 import { findInjectionPattern, injectionMessage } from "./injection.js";
+import { rememberNote } from "./remember.js";
+import { upsertAlias } from "./repo.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { normalizeSourceAgent } from "./source-agent.js";
+import { groundTemporalReferences } from "./temporal.js";
 
 export const MAX_PROPOSAL_NOTE_LENGTH = 4000;
 export const MAX_PROPOSAL_TAGS = 5;
 export const MAX_PROPOSAL_TAG_LENGTH = 64;
 const MAX_REPOSITORY_LENGTH = 256;
 const MAX_SOURCE_CLIENT_LENGTH = 64;
+
+export type ProposalStatus = "pending" | "approved" | "rejected" | "duplicate";
 
 export interface PendingProposal {
   id: string;
@@ -22,6 +27,10 @@ export interface PendingProposal {
   sourceClient: string;
   createdAt: number;
   dedupeKey: string;
+  status: ProposalStatus;
+  decidedAt: number | null;
+  memoryRowId: number | null;
+  memoryId: string | null;
 }
 
 export type PendingProposalRejectionReason = "invalid" | "secret" | "injection";
@@ -30,6 +39,25 @@ export type SubmitPendingProposalResult =
   | { status: "stored"; proposal: PendingProposal }
   | { status: "existing"; proposal: PendingProposal }
   | { status: "rejected"; reason: PendingProposalRejectionReason; message: string };
+
+export type ProposalDecisionResult =
+  | {
+      status: "approved";
+      proposal: PendingProposal;
+      memoryRowId: number;
+      memoryId: string;
+      repeated: boolean;
+    }
+  | {
+      status: "duplicate";
+      proposal: PendingProposal;
+      memoryRowId: number;
+      memoryId: string;
+      repeated: boolean;
+    }
+  | { status: "rejected"; proposal: PendingProposal; repeated: boolean }
+  | { status: "not_found"; message: string }
+  | { status: "failed"; message: string };
 
 interface StoredRow {
   id: string;
@@ -40,7 +68,14 @@ interface StoredRow {
   source_client: string;
   created_at: number;
   dedupe_key: string;
+  status: string;
+  decided_at: number | null;
+  memory_row_id: number | null;
+  memory_id: string | null;
 }
+
+const PROPOSAL_COLUMNS =
+  "id, repo, note, type, tags, source_client, created_at, dedupe_key, status, decided_at, memory_row_id, memory_id";
 
 const CANDIDATE_KEYS = new Set(["note", "type", "tags"]);
 const SCOPE_KEYS = new Set(["repo", "sourceClient"]);
@@ -255,7 +290,52 @@ function toPendingProposal(row: StoredRow): PendingProposal {
     sourceClient: row.source_client,
     createdAt: row.created_at,
     dedupeKey: row.dedupe_key,
+    status: row.status as ProposalStatus,
+    decidedAt: row.decided_at,
+    memoryRowId: row.memory_row_id,
+    memoryId: row.memory_id,
   };
+}
+
+function selectProposalRow(
+  db: Database.Database,
+  repo: string,
+  id: string,
+): StoredRow | undefined {
+  return db
+    .prepare(
+      `SELECT ${PROPOSAL_COLUMNS} FROM memory_proposals WHERE id = ? AND repo = ?`,
+    )
+    .get(id, repo) as StoredRow | undefined;
+}
+
+function notFound(): ProposalDecisionResult {
+  return { status: "not_found", message: "Proposal not found." };
+}
+
+function priorOutcome(row: StoredRow): ProposalDecisionResult {
+  const proposal = toPendingProposal(row);
+  if (row.status === "approved" || row.status === "duplicate") {
+    if (row.memory_row_id === null || row.memory_id === null) {
+      throw new Error("Stored proposal decision is incomplete.");
+    }
+    return {
+      status: row.status,
+      proposal,
+      memoryRowId: row.memory_row_id,
+      memoryId: row.memory_id,
+      repeated: true,
+    };
+  }
+  if (row.status === "rejected") {
+    return { status: "rejected", proposal, repeated: true };
+  }
+  throw new Error("Unknown proposal status.");
+}
+
+function validProposalId(id: unknown): string | null {
+  if (typeof id !== "string" || !id.trim()) return null;
+  return id.trim();
 }
 
 /**
@@ -283,9 +363,9 @@ export function submitPendingProposal(
     const inserted = db
       .prepare(
         `
-          INSERT INTO memory_proposals (id, repo, note, type, tags, source_client, created_at, dedupe_key)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(repo, dedupe_key) DO NOTHING
+          INSERT INTO memory_proposals (id, repo, note, type, tags, source_client, created_at, dedupe_key, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+          ON CONFLICT(repo, dedupe_key) WHERE status = 'pending' DO NOTHING
         `,
       )
       .run(id, repo, note, type, JSON.stringify(tags), sourceClient, createdAt, dedupeKey);
@@ -293,9 +373,9 @@ export function submitPendingProposal(
     const row = db
       .prepare(
         `
-          SELECT id, repo, note, type, tags, source_client, created_at, dedupe_key
+          SELECT ${PROPOSAL_COLUMNS}
           FROM memory_proposals
-          WHERE repo = ? AND dedupe_key = ?
+          WHERE repo = ? AND dedupe_key = ? AND status = 'pending'
         `,
       )
       .get(repo, dedupeKey) as StoredRow | undefined;
@@ -320,12 +400,186 @@ export function listPendingProposals(
   const rows = db
     .prepare(
       `
-        SELECT id, repo, note, type, tags, source_client, created_at, dedupe_key
+        SELECT ${PROPOSAL_COLUMNS}
         FROM memory_proposals
-        WHERE repo = ?
+        WHERE repo = ? AND status = 'pending'
         ORDER BY created_at ASC, rowid ASC
       `,
     )
     .all(repo) as StoredRow[];
   return rows.map(toPendingProposal);
+}
+
+/** Return one proposal in the repository scope, regardless of decision state. */
+export function getProposal(
+  db: Database.Database,
+  repository: unknown,
+  id: unknown,
+): PendingProposal | null {
+  const repo = normalizeRepository(repository);
+  const proposalId = validProposalId(id);
+  if (!repo || !proposalId) return null;
+  const row = selectProposalRow(db, repo, proposalId);
+  return row ? toPendingProposal(row) : null;
+}
+
+/**
+ * Approve one pending proposal atomically. A proposal that matches an existing
+ * live memory is marked duplicate with a reference to that memory and the live
+ * row is left untouched; nothing is merged, updated or superseded. Repeated or
+ * concurrent decisions return the recorded terminal outcome without writing.
+ */
+export function approvePendingProposal(
+  db: Database.Database,
+  repository: unknown,
+  id: unknown,
+  workspace: unknown,
+): ProposalDecisionResult {
+  const repo = normalizeRepository(repository);
+  const proposalId = validProposalId(id);
+  if (!repo || !proposalId) return notFound();
+  const workspacePath =
+    typeof workspace === "string" && workspace.trim() ? workspace.trim() : null;
+  if (!workspacePath) {
+    return { status: "failed", message: "Approval failed; proposal remains pending." };
+  }
+
+  try {
+    const run = db.transaction((): ProposalDecisionResult => {
+      const row = selectProposalRow(db, repo, proposalId);
+      if (!row) return notFound();
+      if (row.status !== "pending") return priorOutcome(row);
+
+      const proposal = toPendingProposal(row);
+      const prepared = groundTemporalReferences(scrubSecrets(proposal.note).text);
+      const duplicate = findDuplicate(db, proposal.repo, prepared);
+      const now = Math.floor(Date.now() / 1000);
+
+      if (duplicate) {
+        const changed = db
+          .prepare(
+            `
+              UPDATE memory_proposals
+              SET status = 'duplicate', decided_at = ?, memory_row_id = ?, memory_id = ?
+              WHERE id = ? AND repo = ? AND status = 'pending'
+            `,
+          )
+          .run(now, duplicate.memory.row_id, duplicate.memory.id, proposalId, repo);
+        if (changed.changes !== 1) {
+          throw new Error("Proposal decision changed concurrently.");
+        }
+        const updated = selectProposalRow(db, repo, proposalId);
+        if (!updated) throw new Error("Updated proposal not found.");
+        return {
+          status: "duplicate",
+          proposal: toPendingProposal(updated),
+          memoryRowId: duplicate.memory.row_id,
+          memoryId: duplicate.memory.id,
+          repeated: false,
+        };
+      }
+
+      const storedAlias = db
+        .prepare("SELECT canonical FROM repo_aliases WHERE alias = ?")
+        .get(proposal.repo) as { canonical: string } | undefined;
+      if (storedAlias && storedAlias.canonical !== proposal.repo) {
+        throw new Error("Stored repository mapping changed.");
+      }
+      if (!storedAlias) upsertAlias(db, proposal.repo, proposal.repo);
+      const saved = rememberNote(db, workspacePath, {
+        note: proposal.note,
+        repo: proposal.repo,
+        type: proposal.type ?? undefined,
+        tags: proposal.tags,
+        sourceAgent: proposal.sourceClient,
+        // M2.2 proposals have no capture-checkout provenance. A matching
+        // canonical repo key is insufficient (remote-less folder names can
+        // collide, and remote normalization drops the host), so approval must
+        // not inherit file refs from the review checkout. M2.3 adds provenance.
+        trackFileRefs: false,
+      });
+      if (saved.status === "rejected") {
+        throw new Error("Approval save rejected.");
+      }
+      if (saved.status !== "stored" || saved.repo !== proposal.repo) {
+        // A merge or repository remap would violate the approval contract.
+        throw new Error("Approval did not create one new memory in the stored repository.");
+      }
+      const memory = db
+        .prepare("SELECT rowid AS row_id, id FROM memories WHERE rowid = ?")
+        .get(saved.rowId) as { row_id: number; id: string } | undefined;
+      if (!memory) throw new Error("Approved memory not found.");
+
+      const changed = db
+        .prepare(
+          `
+            UPDATE memory_proposals
+            SET status = 'approved', decided_at = ?, memory_row_id = ?, memory_id = ?
+            WHERE id = ? AND repo = ? AND status = 'pending'
+          `,
+        )
+        .run(now, memory.row_id, memory.id, proposalId, repo);
+      if (changed.changes !== 1) {
+        throw new Error("Proposal decision changed concurrently.");
+      }
+      const updated = selectProposalRow(db, repo, proposalId);
+      if (!updated) throw new Error("Updated proposal not found.");
+      return {
+        status: "approved",
+        proposal: toPendingProposal(updated),
+        memoryRowId: memory.row_id,
+        memoryId: memory.id,
+        repeated: false,
+      };
+    });
+    return run.immediate();
+  } catch {
+    return { status: "failed", message: "Approval failed; proposal remains pending." };
+  }
+}
+
+/**
+ * Reject one pending proposal atomically. Rejection never creates a memory;
+ * repeated or concurrent attempts return the recorded terminal outcome.
+ */
+export function rejectPendingProposal(
+  db: Database.Database,
+  repository: unknown,
+  id: unknown,
+): ProposalDecisionResult {
+  const repo = normalizeRepository(repository);
+  const proposalId = validProposalId(id);
+  if (!repo || !proposalId) return notFound();
+
+  try {
+    const run = db.transaction((): ProposalDecisionResult => {
+      const row = selectProposalRow(db, repo, proposalId);
+      if (!row) return notFound();
+      if (row.status !== "pending") return priorOutcome(row);
+
+      const now = Math.floor(Date.now() / 1000);
+      const changed = db
+        .prepare(
+          `
+            UPDATE memory_proposals
+            SET status = 'rejected', decided_at = ?
+            WHERE id = ? AND repo = ? AND status = 'pending'
+          `,
+        )
+        .run(now, proposalId, repo);
+      if (changed.changes !== 1) {
+        throw new Error("Proposal decision changed concurrently.");
+      }
+      const updated = selectProposalRow(db, repo, proposalId);
+      if (!updated) throw new Error("Updated proposal not found.");
+      return {
+        status: "rejected",
+        proposal: toPendingProposal(updated),
+        repeated: false,
+      };
+    });
+    return run.immediate();
+  } catch {
+    return { status: "failed", message: "Rejection failed; proposal remains pending." };
+  }
 }

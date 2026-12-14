@@ -674,7 +674,11 @@ async function runInspect(): Promise<void> {
   initDb(resolveDbPath());
   const db = getDb();
   const resolved = resolveRepo(process.cwd(), db);
-  const known = db.prepare("SELECT 1 FROM memories WHERE repo = ? LIMIT 1").get(resolved.canonical);
+  const known = db
+    .prepare(
+      "SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1",
+    )
+    .get(resolved.canonical, resolved.canonical);
   const state = createInspectorState(known ? resolved.canonical : null);
 
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -686,14 +690,21 @@ async function runInspect(): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive });
   const prompt = (): void => {
     if (!interactive) return;
-    rl.setPrompt(state.pendingDelete !== null ? "confirm [y/N]> " : "fossel> ");
+    rl.setPrompt(
+      state.pendingDelete !== null || state.pendingProposal !== null
+        ? "confirm [y/N]> "
+        : "fossel> ",
+    );
     rl.prompt();
   };
 
   print(inspectorBanner(db, state));
   prompt();
   for await (const line of rl) {
-    const result = runInspectorCommand(db, state, line, { color });
+    const result = runInspectorCommand(db, state, line, {
+      color,
+      workspace: process.cwd(),
+    });
     print(result.lines);
     if (result.quit) break;
     prompt();
