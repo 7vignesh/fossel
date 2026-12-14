@@ -15,9 +15,11 @@ All notable changes to Fossel are recorded in this file.
   without changing the live row, and the proposal is marked `duplicate`.
   Retries and concurrent decisions return the recorded outcome; failed writes
   roll back and leave the proposal pending; rejection never creates a memory.
-  Pending and rejected proposals remain excluded from recall, search, access
-  counts and exports, and proposal output neutralizes terminal control
-  characters.
+  File references are enriched only when the review workspace verifies as the
+  proposal's repository, so approving a proposal from another checkout never
+  records that checkout's file shas. Pending and rejected proposals remain
+  excluded from recall, search, access counts and exports, and proposal output
+  neutralizes terminal control characters.
 
 - **Project and user client diagnostics in doctor (#189).** MCP and standalone
   hook files are reported per client and scope, including CODEX_HOME. Missing,

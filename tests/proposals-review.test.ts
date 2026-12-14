@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -636,6 +636,193 @@ test("real CLI confirms, cancels, approves, rejects and retries proposals safely
       pendingProj: listPendingProposals(db, "proj").length,
     }));
     assert.deepEqual(finalState, { memoryCount: 1, status: "rejected", pendingProj: 0 });
+  } finally {
+    s.cleanup();
+  }
+});
+
+function gitIn(cwd: string, ...args: string[]): string {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+function makeTrackedRepo(root: string, name: string, content: string) {
+  const dir = join(root, name);
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src", "config.ts"), content);
+  gitIn(dir, "init", "-q");
+  gitIn(dir, "add", "src/config.ts");
+  gitIn(dir, "commit", "-qm", "init");
+  return { dir, blob: gitIn(dir, "rev-parse", "HEAD:src/config.ts") };
+}
+
+function reviewCliSetup() {
+  const dir = mkdtempSync(join(tmpdir(), "fossel-proposal-checkout-"));
+  const repoA = makeTrackedRepo(dir, "repo-a", "export const deployColor = 'red';\n");
+  const repoB = makeTrackedRepo(dir, "repo-b", "export const deployColor = 'blue';\n");
+  const dbPath = join(dir, "memory.db");
+  const db = new Database(dbPath);
+  runMigrations(db);
+  const proposalA = expectStored(
+    submitPendingProposal(
+      db,
+      { note: "Repo A pending proposal for initial scope." },
+      { repo: "repo-a", sourceClient: "codex" },
+    ),
+  ).id;
+  const proposalB = expectStored(
+    submitPendingProposal(
+      db,
+      { note: "Deploy color is configured in src/config.ts for this service." },
+      { repo: "repo-b", sourceClient: "codex" },
+    ),
+  ).id;
+  const proposalB2 = expectStored(
+    submitPendingProposal(
+      db,
+      { note: "Deployment settings live in src/config.ts for the blue service." },
+      { repo: "repo-b", sourceClient: "codex" },
+    ),
+  ).id;
+  db.close();
+  const run = (cwd: string, input: string) =>
+    spawnSync(process.execPath, [tsxCli, join(ROOT, "src", "cli.ts"), "inspect"], {
+      cwd,
+      env: { ...process.env, FOSSEL_DB_PATH: dbPath },
+      input,
+      encoding: "utf8",
+    });
+  const withDb = <T>(fn: (db: Database.Database) => T): T => {
+    const opened = new Database(dbPath);
+    try {
+      return fn(opened);
+    } finally {
+      opened.close();
+    }
+  };
+  return {
+    dir,
+    repoA,
+    repoB,
+    dbPath,
+    ids: { proposalA, proposalB, proposalB2 },
+    run,
+    withDb,
+    cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+  };
+}
+
+test("real CLI cross-checkout approval never records file refs from the review checkout", () => {
+  const s = reviewCliSetup();
+  try {
+    const result = s.run(
+      s.repoA.dir,
+      `repo repo-b\napprove ${s.ids.proposalB}\ny\nquit\n`,
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Approved proposal; saved memory/);
+    const state = s.withDb((db) => {
+      const memory = db
+        .prepare("SELECT rowid AS row_id, repo, note FROM memories WHERE repo = 'repo-b'")
+        .get() as { row_id: number; repo: string; note: string } | undefined;
+      const refs = memory
+        ? db
+            .prepare(
+              "SELECT path, blob_sha, tracked FROM memory_file_refs WHERE memory_rowid = ?",
+            )
+            .all(memory.row_id)
+        : [];
+      return { memory, refs, proposalStatus: getProposal(db, "repo-b", s.ids.proposalB)?.status };
+    });
+    assert.equal(state.proposalStatus, "approved");
+    assert.equal(state.memory?.repo, "repo-b");
+    assert.match(state.memory?.note ?? "", /src\/config\.ts/);
+    assert.deepEqual(state.refs, [], "different checkout must not contribute file refs");
+    assert.ok(
+      !state.refs.some((ref) => (ref as { blob_sha: string }).blob_sha === s.repoA.blob),
+      "repo A blob sha must never be attached to repo B",
+    );
+
+    const unverifiable = s.withDb((db) => {
+      const pending = expectStored(
+        submitPendingProposal(
+          db,
+          { note: "Unverifiable checkout fact mentions src/config.ts." },
+          { repo: "repo-b", sourceClient: "codex" },
+        ),
+      );
+      const approved = approvePendingProposal(
+        db,
+        "repo-b",
+        pending.id,
+        join(s.dir, "does-not-exist"),
+      );
+      assert.equal(approved.status, "approved");
+      if (approved.status !== "approved") return null;
+      const refs = db
+        .prepare("SELECT path FROM memory_file_refs WHERE memory_rowid = ?")
+        .all(approved.memoryRowId);
+      return { refs, repo: (db.prepare("SELECT repo FROM memories WHERE rowid = ?").get(approved.memoryRowId) as { repo: string }).repo };
+    });
+    assert.deepEqual(unverifiable, { refs: [], repo: "repo-b" });
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("real CLI same-repo approval still records valid file refs from its own checkout", () => {
+  const s = reviewCliSetup();
+  try {
+    const result = s.run(
+      s.repoB.dir,
+      `approve ${s.ids.proposalB2}\ny\nquit\n`,
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Approved proposal; saved memory/);
+    const state = s.withDb((db) => {
+      const memory = db
+        .prepare(
+          "SELECT rowid AS row_id, repo FROM memories WHERE repo = 'repo-b' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get() as { row_id: number; repo: string } | undefined;
+      const refs = memory
+        ? db
+            .prepare(
+              "SELECT path, blob_sha, tracked FROM memory_file_refs WHERE memory_rowid = ? ORDER BY path",
+            )
+            .all(memory.row_id)
+        : [];
+      return { memory, refs };
+    });
+    assert.equal(state.memory?.repo, "repo-b");
+    assert.deepEqual(state.refs, [
+      { path: "src/config.ts", blob_sha: s.repoB.blob, tracked: 1 },
+    ]);
+    assert.ok(
+      !state.refs.some((ref) => (ref as { blob_sha: string }).blob_sha === s.repoA.blob),
+    );
+
+    const defaultRememberRefs = s.withDb((db) => {
+      const result = rememberNote(db, s.repoB.dir, {
+        repo: "repo-b",
+        note: "Ordinary remember still tracks src/config.ts.",
+        infer: false,
+        sourceAgent: "codex",
+      });
+      assert.equal(result.status, "stored");
+      if (result.status !== "stored") return [];
+      return db
+        .prepare("SELECT path, blob_sha, tracked FROM memory_file_refs WHERE memory_rowid = ?")
+        .all(result.rowId);
+    });
+    assert.deepEqual(defaultRememberRefs, [
+      { path: "src/config.ts", blob_sha: s.repoB.blob, tracked: 1 },
+    ]);
   } finally {
     s.cleanup();
   }
