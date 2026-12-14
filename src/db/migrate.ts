@@ -475,6 +475,32 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    name: "017_add_memory_proposals",
+    apply: (db) => {
+      // Pending agent-proposed memories live outside `memories` so they never
+      // enter recall, FTS, access tracking or export until reviewed. M2.1
+      // stores only the pending record; decision fields arrive later.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memory_proposals (
+          id TEXT PRIMARY KEY,
+          repo TEXT NOT NULL,
+          note TEXT NOT NULL,
+          type TEXT CHECK (type IS NULL OR type IN ('convention', 'bug_fix', 'reviewer_pattern', 'decision', 'issue', 'general')),
+          tags TEXT NOT NULL DEFAULT '[]',
+          source_client TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          dedupe_key TEXT NOT NULL
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_proposals_repo_dedupe
+          ON memory_proposals (repo, dedupe_key);
+
+        CREATE INDEX IF NOT EXISTS idx_memory_proposals_repo_created
+          ON memory_proposals (repo, created_at);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

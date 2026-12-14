@@ -20,6 +20,26 @@ CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories (created_at DESC)
 CREATE INDEX IF NOT EXISTS idx_memories_note_normalized
   ON memories (repo, note_normalized);
 
+-- Pending agent-proposed memories. Kept separate from `memories` so they never
+-- appear in recall, FTS, access counts or existing exports before review.
+-- M2.1 stores only the pending record; decision fields arrive in M2.2.
+CREATE TABLE IF NOT EXISTS memory_proposals (
+  id TEXT PRIMARY KEY,
+  repo TEXT NOT NULL,
+  note TEXT NOT NULL,
+  type TEXT CHECK (type IS NULL OR type IN ('convention', 'bug_fix', 'reviewer_pattern', 'decision', 'issue', 'general')),
+  tags TEXT NOT NULL DEFAULT '[]',
+  source_client TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  dedupe_key TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_proposals_repo_dedupe
+  ON memory_proposals (repo, dedupe_key);
+
+CREATE INDEX IF NOT EXISTS idx_memory_proposals_repo_created
+  ON memory_proposals (repo, created_at);
+
 CREATE TABLE IF NOT EXISTS repo_aliases (
   alias TEXT PRIMARY KEY,
   canonical TEXT NOT NULL,
