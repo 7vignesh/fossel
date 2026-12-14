@@ -775,7 +775,7 @@ test("real CLI cross-checkout approval never records file refs from the review c
   }
 });
 
-test("real CLI same-repo approval still records valid file refs from its own checkout", () => {
+test("real CLI approval without capture-checkout provenance records no file refs while ordinary remember still tracks refs", () => {
   const s = reviewCliSetup();
   try {
     const result = s.run(
@@ -800,9 +800,9 @@ test("real CLI same-repo approval still records valid file refs from its own che
       return { memory, refs };
     });
     assert.equal(state.memory?.repo, "repo-b");
-    assert.deepEqual(state.refs, [
-      { path: "src/config.ts", blob_sha: s.repoB.blob, tracked: 1 },
-    ]);
+    // M2.2 cannot verify the capture checkout, even when reviewing from the
+    // same path, so approval records no checkout-dependent refs.
+    assert.deepEqual(state.refs, []);
     assert.ok(
       !state.refs.some((ref) => (ref as { blob_sha: string }).blob_sha === s.repoA.blob),
     );
@@ -825,6 +825,61 @@ test("real CLI same-repo approval still records valid file refs from its own che
     ]);
   } finally {
     s.cleanup();
+  }
+});
+
+test("real CLI approval from a same-basename remote-less checkout does not inherit its file refs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fossel-proposal-same-basename-"));
+  try {
+    const repoA = makeTrackedRepo(join(dir, "a"), "project", "export const deployColor = 'red';\n");
+    const repoB = makeTrackedRepo(join(dir, "b"), "project", "export const deployColor = 'blue';\n");
+    const dbPath = join(dir, "memory.db");
+    const db = new Database(dbPath);
+    let proposalId: string;
+    try {
+      runMigrations(db);
+      proposalId = expectStored(
+        submitPendingProposal(
+          db,
+          { note: "Deploy color settings are in src/config.ts for the blue service." },
+          { repo: "project", sourceClient: "codex" },
+        ),
+      ).id;
+    } finally {
+      db.close();
+    }
+
+    const result = spawnSync(
+      process.execPath,
+      [tsxCli, join(ROOT, "src", "cli.ts"), "inspect"],
+      {
+        cwd: repoA.dir,
+        env: { ...process.env, FOSSEL_DB_PATH: dbPath },
+        input: `approve ${proposalId}\ny\nquit\n`,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Approved proposal; saved memory/);
+
+    const reopened = new Database(dbPath);
+    try {
+      const memory = reopened
+        .prepare("SELECT rowid AS row_id, repo FROM memories WHERE repo = 'project'")
+        .get() as { row_id: number; repo: string } | undefined;
+      assert.equal(memory?.repo, "project");
+      const refs = reopened
+        .prepare("SELECT path, blob_sha FROM memory_file_refs WHERE memory_rowid = ?")
+        .all(memory!.row_id) as Array<{ path: string; blob_sha: string }>;
+      assert.deepEqual(refs, [], "same-basename checkout A must not contribute file refs");
+      assert.ok(!refs.some((ref) => ref.blob_sha === repoA.blob));
+      assert.ok(!refs.some((ref) => ref.blob_sha === repoB.blob));
+      assert.equal(getProposal(reopened, "project", proposalId)?.status, "approved");
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

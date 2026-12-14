@@ -5,7 +5,7 @@ import { MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { findDuplicate, normalizeText } from "./dedupe.js";
 import { findInjectionPattern, injectionMessage } from "./injection.js";
 import { rememberNote } from "./remember.js";
-import { upsertAlias, workspaceRepoKey } from "./repo.js";
+import { upsertAlias } from "./repo.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { normalizeSourceAgent } from "./source-agent.js";
 import { groundTemporalReferences } from "./temporal.js";
@@ -443,9 +443,6 @@ export function approvePendingProposal(
   if (!workspacePath) {
     return { status: "failed", message: "Approval failed; proposal remains pending." };
   }
-  // Only enrich file references when the review checkout is verifiably the
-  // proposal's repository; another or unverifiable checkout contributes none.
-  const trackFileRefs = workspaceRepoKey(workspacePath) === repo;
 
   try {
     const run = db.transaction((): ProposalDecisionResult => {
@@ -495,7 +492,11 @@ export function approvePendingProposal(
         type: proposal.type ?? undefined,
         tags: proposal.tags,
         sourceAgent: proposal.sourceClient,
-        trackFileRefs,
+        // M2.2 proposals have no capture-checkout provenance. A matching
+        // canonical repo key is insufficient (remote-less folder names can
+        // collide, and remote normalization drops the host), so approval must
+        // not inherit file refs from the review checkout. M2.3 adds provenance.
+        trackFileRefs: false,
       });
       if (saved.status === "rejected") {
         throw new Error("Approval save rejected.");

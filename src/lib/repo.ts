@@ -1,5 +1,4 @@
 import type Database from "better-sqlite3";
-import { statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { basename, dirname, resolve } from "node:path";
 import { normalizeText } from "./dedupe.js";
@@ -161,56 +160,41 @@ function lookupAlias(db: Database.Database, alias: string): AliasRow | null {
  * The result is recorded as an alias entry so future lookups by either form
  * (folder name or owner/repo) collapse to the same canonical key.
  */
-function detectRepo(cwd: string): {
-  canonical: string;
-  gitRemote: string | null;
-  source: "git-remote" | "folder";
-} {
+export function resolveRepo(cwd: string, db: Database.Database): ResolvedRepo {
   const gitRemote = readGitRemote(cwd);
   const fromRemote = gitRemote ? normalizeGitRemote(gitRemote) : null;
   const folder = detectFolderName(cwd);
-  return fromRemote
-    ? { canonical: fromRemote, gitRemote, source: "git-remote" }
-    : { canonical: detectMainCheckoutName(cwd) ?? folder, gitRemote, source: "folder" };
-}
 
-/**
- * Canonical repo key the workspace directory resolves to, without writing any
- * alias rows. Returns null when the path is not an existing directory, so callers
- * can treat the checkout as unverifiable.
- */
-export function workspaceRepoKey(cwd: string): string | null {
-  try {
-    if (!statSync(cwd).isDirectory()) return null;
-  } catch {
-    return null;
+  let canonical: string;
+  let source: ResolvedRepo["source"];
+
+  if (fromRemote) {
+    canonical = fromRemote;
+    source = "git-remote";
+  } else {
+    canonical = detectMainCheckoutName(cwd) ?? folder;
+    source = "folder";
   }
-  return detectRepo(cwd).canonical;
-}
-
-export function resolveRepo(cwd: string, db: Database.Database): ResolvedRepo {
-  const detected = detectRepo(cwd);
-  const folder = detectFolderName(cwd);
 
   // Persist self-alias and folder-name alias so subsequent lookups by either
   // form resolve to the same canonical id without re-shelling to git.
-  upsertAlias(db, detected.canonical, detected.canonical);
-  if (folder && folder !== detected.canonical) {
+  upsertAlias(db, canonical, canonical);
+  if (folder && folder !== canonical) {
     const existing = lookupAlias(db, folder);
     // Avoid clobbering a folder alias that was already mapped elsewhere by the
     // user (defensive — same folder name across different canonicals is rare
     // but possible when working in monorepos).
     if (!existing) {
-      upsertAlias(db, folder, detected.canonical);
+      upsertAlias(db, folder, canonical);
     }
   }
 
   return {
-    canonical: detected.canonical,
+    canonical,
     cwd,
-    gitRemote: detected.gitRemote,
-    source: detected.source,
-    aliases: fetchAliases(db, detected.canonical),
+    gitRemote,
+    source,
+    aliases: fetchAliases(db, canonical),
   };
 }
 
