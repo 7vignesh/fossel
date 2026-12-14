@@ -338,6 +338,13 @@ function validProposalId(id: unknown): string | null {
   return id.trim();
 }
 
+/** Dedupe key matching submitPendingProposal after trimming, LF normalization and secret scrubbing. */
+export function proposalContentKey(rawNote: string): string {
+  const unixNote = rawNote.trim().replace(/\r\n?/g, "\n");
+  const note = scrubSecrets(unixNote).text;
+  return createHash("sha256").update(note).digest("hex");
+}
+
 /**
  * Store a validated pending memory proposal. Repository and source metadata
  * are supplied separately and cannot be overridden by candidate content.
@@ -492,10 +499,10 @@ export function approvePendingProposal(
         type: proposal.type ?? undefined,
         tags: proposal.tags,
         sourceAgent: proposal.sourceClient,
-        // M2.2 proposals have no capture-checkout provenance. A matching
+        // Proposals do not store capture-checkout provenance. A matching
         // canonical repo key is insufficient (remote-less folder names can
         // collide, and remote normalization drops the host), so approval must
-        // not inherit file refs from the review checkout. M2.3 adds provenance.
+        // not inherit file refs from the review checkout.
         trackFileRefs: false,
       });
       if (saved.status === "rejected") {

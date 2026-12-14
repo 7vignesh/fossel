@@ -24,6 +24,9 @@ export interface HookSessionState {
   /** Taken only on a real SessionStart, for clients with a Stop reminder.
    * States without one (legacy, prompt-created, Cursor) never remind. */
   gitBaseline?: GitSnapshot;
+  /** SHA-256 proposal dedupe keys already queued from Stop capture in this
+   * session. Keeps same-session retries from re-queuing a decided proposal. */
+  proposalCaptureKeys?: string[];
 }
 
 /**
