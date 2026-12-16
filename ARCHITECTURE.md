@@ -149,7 +149,14 @@ layers tell it how, and each works without the others:
   and JSON context output, with the same recall and Stop domain paths. Codex
   transient state is isolated in `hook-state/codex/`; resume/compact preserve
   valid state, while startup/clear/fork reset it. Codex no-action output is `{}`
-  and an active Stop exits before database/Git work. `init --hooks --codex`
+  and an active Stop without an eligible opt-in proposal candidate exits before
+  database/Git work; an opted-in candidate is captured silently without
+  emitting a continuation. `proposal-capture.ts` reads only
+  `.fossel/config.json` plus Stop `last_assistant_message`, requires exact
+  session/checkout scope, and records hashed per-session replay keys before
+  queueing through the pending proposal store. Opted-in Claude/Codex Stop
+  reminders add durable-fact/marker guidance without changing the one-shot
+  guard. `init --hooks --codex`
   installs standalone project/user hooks atomically without changing inline
   TOML or granting trust. Codex is not added to unfiltered `--hooks` defaults;
   hook-client filters remain independent of MCP detection. Installer matching

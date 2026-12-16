@@ -6,6 +6,30 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Opt-in Stop-hook proposal capture for Claude Code and Codex (#203).**
+  M2.3 lets repository-opted-in hooks-only sessions queue a pending memory
+  proposal from the documented Stop `last_assistant_message` field, reusing the
+  M2.1/M2.2 pending store and explicit `fossel inspect` approval workflow.
+  Opt-in is a default-off `.fossel/config.json` with `"captureProposals": true`
+  at the repository root; installed hooks, trust decisions and Cursor/Kiro
+  behavior are unchanged. Only one exact standalone `fossel-memory` fenced JSON
+  block is parsed, bounded and limited to `note` plus optional `type`/`tags`;
+  quoted, nested, malformed, ambiguous or oversized candidates are ignored.
+  Candidate metadata cannot supply repository, source client or checkout path.
+  Capture requires an existing session record and exact validated checkout
+  path, reads no transcript or diff, and writes only hashed content keys to
+  hook state. A per-session replay guard prevents retries from re-queuing a
+  decided proposal while allowing the same note in a later session. Active
+  Stop captures silently without weakening the one-shot reminder or
+  `stop_hook_active` recursion guards; failures fail open with no diagnostics.
+  For opted-in Claude Code and Codex sessions the one-shot Stop reminder also
+  explains durable-fact selection, marker syntax (including when MCP `remember`
+  is unavailable) and the no-marker skip for one-off work; default-off and
+  unsupported-client reminders stay unchanged. The parser ignores
+  `fossel-memory` examples inside outer Markdown fences indented 1-3 spaces
+  while keeping the proposal fence strict and top-level. Approval keeps #202's
+  no-file-ref behavior because capture-checkout provenance is still not stored.
+
 - **Review and decide pending memory proposals in `fossel inspect` (#201).**
   M2.2 adds `proposals`, `proposal <id>`, `approve <id>` and `reject <id>` with
   the existing y/N confirmation convention and repository-scoped lookups.

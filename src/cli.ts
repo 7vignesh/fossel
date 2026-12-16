@@ -17,6 +17,7 @@ import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
+  hasCapturableStopProposal,
   isStopHookActive,
   isSupportedHookEvent,
   parseHookPayload,
@@ -652,8 +653,12 @@ async function runHookCommand(eventArg: string): Promise<void> {
   try {
     const raw = await readStdin();
     const payload = parseHookPayload(raw);
-    // Reject unusable input and active Stop before opening the DB or touching state.
-    if (!payload || isStopHookActive(payload) || (codex && !validCodexHookPayload(eventArg, payload))) {
+    // Reject unusable input before opening the DB. Active Stop exits before
+    // storage unless an opt-in Stop proposal candidate is actually present.
+    if (!payload || (codex && !validCodexHookPayload(eventArg, payload))) {
+      return;
+    }
+    if (isStopHookActive(payload) && !hasCapturableStopProposal(eventArg, payload)) {
       return;
     }
     initDb(resolveDbPath());

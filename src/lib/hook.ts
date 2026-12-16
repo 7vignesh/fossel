@@ -15,6 +15,13 @@ import {
   saveHookState,
   type HookSessionState,
 } from "./hook-state.js";
+import {
+  commitStopProposalCapture,
+  prepareStopProposalCapture,
+  proposalCaptureEnabled,
+  stopProposalGuidance,
+  type StopProposalCaptureRequest,
+} from "./proposal-capture.js";
 import { resolveRepo } from "./repo.js";
 import { fetchSourceAgents } from "./source-agent.js";
 import { MEMORY_CONTEXT_CLOSE } from "./untrusted.js";
@@ -398,6 +405,32 @@ export function runHook(options: RunHookOptions): string | null {
   return runHookEvent(isolated) ?? (codex ? "{}" : null);
 }
 
+/**
+ * True when an active Stop payload has an opt-in, well-scoped proposal
+ * candidate. Lets the CLI open the database only for capture; active Stops
+ * without capture still return before database or Git access.
+ */
+export function hasCapturableStopProposal(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    const codex = isCodexHookArg(eventArg);
+    if (codex && !validCodexHookPayload(eventArg, payload)) return false;
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    if (resolveHookEventKind(client, eventName) !== "stop") return false;
+    const cwd = payloadCwd(payload);
+    if (!cwd) return false;
+    const stateDir = codex
+      ? join(defaultHookStateDir(), "codex")
+      : defaultHookStateDir();
+    return prepareStopProposalCapture({ client, payload, cwd, stateDir }) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function runHookEvent(options: RunHookOptions): string | null {
   try {
     const payload = options.payload;
@@ -411,15 +444,36 @@ function runHookEvent(options: RunHookOptions): string | null {
       env,
     );
     const kind = resolveHookEventKind(client, eventName);
+    const stopActive = kind === "stop" && client !== "cursor" && isStopHookActive(payload);
 
-    // Claude sets stop_hook_active when a Stop hook already forced another
-    // turn. Exit immediately so the nudge can never loop.
-    if (kind === "stop" && client !== "cursor" && isStopHookActive(payload)) {
+    // Prepare capture before opening storage: no-candidate/off Stops keep
+    // their original early-exit behavior, including active Stops.
+    let captureRequest: StopProposalCaptureRequest | null = null;
+    if (kind === "stop") {
+      captureRequest = prepareStopProposalCapture({
+        client,
+        payload,
+        cwd,
+        stateDir: options.stateDir,
+      });
+    }
+
+    // Claude/Codex set stop_hook_active when a Stop hook already forced another
+    // turn. Capture may observe that final message silently, but never emit
+    // another continuation or nudge from an active Stop.
+    if (stopActive && !captureRequest) {
       return null;
     }
 
     const db = options.db ?? getDb();
     if (!db) {
+      return null;
+    }
+
+    if (captureRequest) {
+      commitStopProposalCapture(db, captureRequest);
+    }
+    if (stopActive) {
       return null;
     }
 
@@ -451,9 +505,13 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       // Observed facts only: Git cannot say which agent made a change. Claude
       // continues the turn with this reason; Kiro uses the same shape.
+      const guidance =
+        (client === "claude" || client === "codex") && proposalCaptureEnabled(cwd)
+          ? `\n\n${stopProposalGuidance()}`
+          : "";
       return JSON.stringify({
         decision: "block",
-        reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.`,
+        reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`,
       });
     }
 
