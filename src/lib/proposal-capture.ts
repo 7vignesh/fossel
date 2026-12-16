@@ -1,7 +1,8 @@
 import type Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { accessSync, constants, lstatSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { readConfigFile } from "./config-inspection.js";
 import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
@@ -54,6 +55,86 @@ function repositoryRoot(cwd: string): string {
     // Fall back to the validated checkout directory for non-Git workspaces.
   }
   return cwd;
+}
+
+export type ProposalCaptureConfigResult =
+  | { status: "written"; path: string }
+  | { status: "unchanged"; path: string }
+  | { status: "skipped"; path: string; message: string };
+
+function writeProposalCaptureConfig(path: string, value: Record<string, unknown>, mode: number): void {
+  const temp = `${path}.fossel-${randomUUID()}.tmp`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+/**
+ * Write/merge the repository-root capture opt-in. Preserves unrelated config
+ * keys and refuses to overwrite malformed, non-regular or symlinked files.
+ */
+export function installProposalCaptureConfig(cwd: string): ProposalCaptureConfigResult {
+  const root = repositoryRoot(cwd);
+  const path = join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH);
+  const configDir = dirname(path);
+  try {
+    const parent = lstatSync(configDir);
+    if (parent.isSymbolicLink() || !parent.isDirectory()) {
+      return { status: "skipped", path, message: `${configDir} is not a regular directory; left unchanged.` };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { status: "skipped", path, message: `${configDir} could not be inspected; left unchanged.` };
+    }
+  }
+  let entry;
+  try {
+    entry = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { status: "skipped", path, message: `${path} could not be inspected; left unchanged.` };
+    }
+  }
+  if (entry) {
+    if (entry.isSymbolicLink()) {
+      return { status: "skipped", path, message: `${path} is a symbolic link; left unchanged.` };
+    }
+    if (!entry.isFile()) {
+      return { status: "skipped", path, message: `${path} is not a regular file; left unchanged.` };
+    }
+    const read = readConfigFile(path);
+    if (read.status !== "read" || !read.text) {
+      return { status: "skipped", path, message: `${path} could not be read; left unchanged.` };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(read.text);
+    } catch {
+      return { status: "skipped", path, message: `${path} is not valid JSON; left unchanged.` };
+    }
+    if (!isPlainObject(parsed)) {
+      return { status: "skipped", path, message: `${path} must contain a JSON object; left unchanged.` };
+    }
+    if (parsed.captureProposals === true) {
+      return { status: "unchanged", path };
+    }
+    try {
+      writeProposalCaptureConfig(path, { ...parsed, captureProposals: true }, (entry.mode & 0o777) || 0o600);
+    } catch {
+      return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
+    }
+    return { status: "written", path };
+  }
+  try {
+    writeProposalCaptureConfig(path, { captureProposals: true }, 0o600);
+  } catch {
+    return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
+  }
+  return { status: "written", path };
 }
 
 /** Repository-scoped, default-off opt-in from <repo root>/.fossel/config.json. */

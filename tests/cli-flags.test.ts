@@ -19,6 +19,7 @@ test("known options are accepted", () => {
   assert.deepEqual(checkCommandArgs("init", []), { ok: true, help: false });
   assert.deepEqual(checkCommandArgs("init", ["--no-dedupe"]), { ok: true, help: false });
   assert.deepEqual(checkCommandArgs("init", ["--hooks"]), { ok: true, help: false });
+  assert.deepEqual(checkCommandArgs("init", ["--capture-proposals"]), { ok: true, help: false });
   assert.deepEqual(
     checkCommandArgs("init", ["--hooks", "--global", "--claude", "--cursor", "--kiro"]),
     { ok: true, help: false },

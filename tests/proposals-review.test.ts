@@ -519,7 +519,7 @@ test("real CLI lists and shows scoped proposals and refuses unknown or out-of-sc
   try {
     const initial = s.run("proposals\nquit\n");
     assert.equal(initial.status, 0, initial.stderr);
-    assert.match(initial.stdout, /Fossel inspector - proj \(0 live\)/);
+    assert.match(initial.stdout, /Fossel inspector - proj \(0 live, 2 pending proposals; run "proposals"\)/);
     assert.match(initial.stdout, /CLIAPPROVEMARKER/);
     const listed = s.run(
       `repo all\nproposals\nrepo proj\nproposals\nproposal ${s.ids.p1}\nquit\n`,

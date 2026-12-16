@@ -6,6 +6,16 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Make proposal capture and review discoverable from `init` and `inspect` (#208).**
+  `fossel init --capture-proposals` writes or merges `captureProposals: true` in
+  the repository-root `.fossel/config.json` without clobbering unrelated keys;
+  it is idempotent and leaves malformed, symlinked or non-regular config
+  untouched with a warning. Plain `init` stays default-off and no global capture
+  setting is added. The `fossel inspect` banner now includes the pending
+  proposal count for the current scope and points to `proposals` (or to
+  `repo <key>` in all-repos scope) when proposals are waiting. Explicit approval
+  remains the only path from a pending proposal to live memory.
+
 - **Opt-in Stop-hook proposal capture for Claude Code and Codex (#203).**
   M2.3 lets repository-opted-in hooks-only sessions queue a pending memory
   proposal from the documented Stop `last_assistant_message` field, reusing the
