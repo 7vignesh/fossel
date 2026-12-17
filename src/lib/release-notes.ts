@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "3.0.0": {
+    highlight:
+      "opt-in Stop-hook memory proposals reviewed in fossel inspect, plus reliable Codex/Claude Code hooks and setup diagnostics",
+    refreshConfigs: false,
+  },
   "2.3.2": {
     highlight:
       "recalled memories are framed as untrusted data, writes reject injection payloads, and ~/.fossel is private (0700/0600)",

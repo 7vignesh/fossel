@@ -4,6 +4,32 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-17 - Opt-in memory proposals and inspect review
+
+Fossel 3.0 adds **opt-in memory proposals** for hooks-only Claude Code and Codex sessions. An agent can propose durable repository knowledge from its Stop message, and you review, approve or reject it in `fossel inspect`. Nothing becomes a live memory until you explicitly approve it.
+
+### Quick start
+
+Proposal capture requires Claude Code or Codex Stop hooks to be installed and trusted in your client. Existing projects and existing hook installations stay default-off: capture does not run until you explicitly enable it for that repository.
+
+```bash
+# 1. Install Stop hooks for your client (Codex hooks are opt-in)
+npx -y fossel init --hooks --codex --no-mcp    # Codex only
+# or: npx -y fossel init --hooks --claude --no-mcp  # Claude Code only
+# Plain `npx -y fossel init --hooks` keeps the Claude Code, Cursor and Kiro defaults.
+
+# 2. Enable proposal capture for this repository (writes .fossel/config.json)
+npx -y fossel init --capture-proposals
+
+# 3. Review pending proposals from the terminal
+npx -y fossel inspect
+# Then use: proposals / proposal <id> / approve <id> / reject <id>
+```
+
+Commit `.fossel/config.json` if you want the repository opt-in shared with your team. Review and trust installed hooks in your client (Codex `/hooks`; Claude Code's hook approval) before relying on capture; installation never grants trust.
+
+Proposal capture was live-verified with Codex CLI 0.177.1 on Windows x64 in a disposable hooks-only project. Claude Code proposal capture is fixture-tested only; no live Claude Code run was performed.
+
 ### Added
 
 - **Make proposal capture and review discoverable from `init` and `inspect` (#208).**
@@ -62,8 +88,8 @@ All notable changes to Fossel are recorded in this file.
   overlapping same-client events in different physical files are flagged. A
   healthy project-only install no longer recommends global initialization.
   Inspection is bounded and read-only, including with --fix; optional client
-  setup does not change the existing database exit/repair behavior. Configuration
-  is not proof of trust, execution or delivery; live Codex verification is pending.
+  setup does not change the existing database exit/repair behavior.
+  Configuration is not proof of trust, execution or delivery.
 
 - **Native Codex hook runtime events (#187).** Explicit `codex:SessionStart`,
   `codex:UserPromptSubmit` and `codex:Stop` share the existing recall and guarded
