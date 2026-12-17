@@ -35,6 +35,7 @@ import {
   validateProposalNote,
   type PendingProposal,
   type ProposalDecisionResult,
+  type ProposalHistoryStatus,
   type ProposalRevisionResult,
 } from "./proposals.js";
 import { listRepos } from "./repo.js";
@@ -97,7 +98,7 @@ export const INSPECTOR_HELP = [
   "  delete <id>         delete a memory after a y/N confirmation",
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
-  `  proposal-history [n] recent decided proposals in scope (default ${DEFAULT_LIST_LIMIT})`,
+  `  proposal-history [n] recent decided proposals; --status approved|rejected|duplicate (default ${DEFAULT_LIST_LIMIT})`,
   "  revise <id> <note>  revise a pending proposal after a y/N confirmation",
   "  approve <id>        approve a pending proposal after a y/N confirmation",
   "  reject <id>         reject a pending proposal after a y/N confirmation",
@@ -573,6 +574,53 @@ function proposalHistoryMemory(proposal: PendingProposal): string {
     : String(proposal.memoryRowId);
 }
 
+const PROPOSAL_HISTORY_USAGE =
+  "Usage: proposal-history [n] or proposal-history --status approved|rejected|duplicate [n].";
+const PROPOSAL_HISTORY_STATUS_VALUES: readonly ProposalHistoryStatus[] = [
+  "approved",
+  "rejected",
+  "duplicate",
+];
+
+function parseProposalHistoryArg(
+  arg: string,
+): { limitRaw: string; status?: ProposalHistoryStatus } | string {
+  if (!arg) return { limitRaw: "" };
+  const tokens = arg.split(/\s+/);
+  if (!tokens[0].startsWith("--")) {
+    if (tokens.length !== 1) return PROPOSAL_HISTORY_USAGE;
+    return { limitRaw: tokens[0] };
+  }
+
+  let statusToken: string;
+  let nextIndex: number;
+  if (tokens[0] === "--status") {
+    if (tokens.length < 2) {
+      return "Missing value for --status. Use --status approved, rejected or duplicate.";
+    }
+    statusToken = tokens[1];
+    nextIndex = 2;
+  } else if (tokens[0].startsWith("--status=")) {
+    statusToken = tokens[0].slice("--status=".length);
+    if (!statusToken) {
+      return "Missing value for --status. Use --status approved, rejected or duplicate.";
+    }
+    nextIndex = 1;
+  } else {
+    return PROPOSAL_HISTORY_USAGE;
+  }
+
+  const normalized = statusToken.toLowerCase();
+  if (!PROPOSAL_HISTORY_STATUS_VALUES.includes(normalized as ProposalHistoryStatus)) {
+    return `Expected --status approved, rejected or duplicate, got "${safeOneLine(statusToken, 40)}".`;
+  }
+  if (tokens.length > nextIndex + 1) return PROPOSAL_HISTORY_USAGE;
+  return {
+    status: normalized as ProposalHistoryStatus,
+    limitRaw: tokens[nextIndex] ?? "",
+  };
+}
+
 function cmdProposalHistory(
   db: Database.Database,
   state: InspectorState,
@@ -580,12 +628,18 @@ function cmdProposalHistory(
   paint: Painter,
 ): string[] {
   if (!state.scope) return [PROPOSAL_HISTORY_SCOPE_MESSAGE];
-  const requested = positiveInt(arg, DEFAULT_LIST_LIMIT);
+  const parsed = parseProposalHistoryArg(arg);
+  if (typeof parsed === "string") return [parsed];
+  const requested = positiveInt(parsed.limitRaw, DEFAULT_LIST_LIMIT);
   if (typeof requested === "string") return [requested];
   const limit = Math.min(requested, MAX_LIST_LIMIT);
-  const proposals = listProposalHistory(db, state.scope, limit);
+  const proposals = listProposalHistory(db, state.scope, limit, parsed.status);
   if (proposals.length === 0) {
-    return [`No proposal history in ${safeOneLine(state.scope, 120)}.`];
+    return [
+      parsed.status
+        ? `No ${parsed.status} proposals in ${safeOneLine(state.scope, 120)}.`
+        : `No proposal history in ${safeOneLine(state.scope, 120)}.`,
+    ];
   }
   return [
     ...table(
