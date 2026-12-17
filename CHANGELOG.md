@@ -2,6 +2,8 @@
 
 ### Added
 
+- **Historical memory status on decided proposal details (#227).** `fossel inspect`'s `proposal <id>` now labels the recorded historical memory reference on approved and duplicate decisions as `live`, `superseded` or `missing` using existing memory lifecycle semantics, resolved by proposal repository and stable memory ID. A live match includes an `open with \`show <id>\`` hint using the openable live row ID; stale or reused row IDs and cross-repo references never identify another memory, while the recorded decision and historical reference stay intact. Pending and rejected proposal detail is unchanged, and viewing remains read-only with no access-count, record, schema, export, ranking or MCP changes.
+
 - **Approved-proposal provenance on live memory detail (#225).** `fossel inspect`'s `show <id>` now labels a live memory created by an approved proposal with `Proposal: <id>` (open with `proposal <id>`), `Proposer: <source client>` and `Approved: <date>`. Matching uses the stable memory ID and repository, so reused numeric row IDs, stale references and cross-repo records are ignored, and duplicate proposals never appear as origins. Ordinary `remember` writes stay unchanged; detail output is read-only, terminal-safe, and leaves access counts, retrieval ranking, exports and MCP responses unchanged. No schema migration.
 
 ## [3.3.0] - 2026-12-18 - Proposal history and pending-note revision in fossel inspect

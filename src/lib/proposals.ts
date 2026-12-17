@@ -525,6 +525,43 @@ export function findApprovedProposalForMemory(
   return row ? toPendingProposal(row) : null;
 }
 
+export type ProposalMemoryReferenceStatus = "live" | "superseded" | "missing";
+
+export interface ProposalMemoryReference {
+  status: ProposalMemoryReferenceStatus;
+  rowId: number | null;
+}
+
+/**
+ * Resolve a proposal's historical memory reference by repository and stable
+ * memory id using the existing live/superseded lifecycle. Numeric row ids are
+ * never used, so a reused row id cannot point at another memory.
+ */
+export function getProposalMemoryReferenceStatus(
+  db: Database.Database,
+  repository: unknown,
+  memoryId: unknown,
+): ProposalMemoryReference {
+  const repo = normalizeRepository(repository);
+  const stableId = typeof memoryId === "string" ? memoryId.trim() : "";
+  if (!repo || !stableId) return { status: "missing", rowId: null };
+  const row = db
+    .prepare(
+      `
+        SELECT rowid AS row_id, valid_to
+        FROM memories
+        WHERE repo = ? AND id = ?
+        LIMIT 1
+      `,
+    )
+    .get(repo, stableId) as { row_id: number; valid_to: number | null } | undefined;
+  if (!row) return { status: "missing", rowId: null };
+  return {
+    status: row.valid_to === null ? "live" : "superseded",
+    rowId: row.row_id,
+  };
+}
+
 /**
  * Revise one pending proposal's note in place. Preserves the id, repo, type,
  * tags, source client and creation time. Only pending rows whose note still

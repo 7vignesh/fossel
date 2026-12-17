@@ -27,6 +27,7 @@ import {
   findApprovedProposalForMemory,
   findPendingProposalConflict,
   getProposal,
+  getProposalMemoryReferenceStatus,
   listPendingProposals,
   listProposalHistory,
   rejectPendingProposal,
@@ -505,6 +506,35 @@ function proposalLiveMatchLines(
   return lines;
 }
 
+function proposalMemoryLine(
+  db: Database.Database,
+  state: InspectorState,
+  proposal: PendingProposal,
+): string {
+  const recorded =
+    proposal.memoryRowId !== null
+      ? `${proposal.memoryRowId}${
+          proposal.memoryId ? ` (legacy: ${safeOneLine(proposal.memoryId, 120)})` : ""
+        }`
+      : "-";
+  if (proposal.status !== "approved" && proposal.status !== "duplicate") {
+    return recorded;
+  }
+  const reference = getProposalMemoryReferenceStatus(
+    db,
+    proposal.repo,
+    proposal.memoryId,
+  );
+  const canShow =
+    reference.status === "live" &&
+    reference.rowId !== null &&
+    state.scope === proposal.repo;
+  const suffix = `${reference.status}${
+    canShow ? `; open with \`show ${reference.rowId}\`` : ""
+  }`;
+  return recorded === "-" ? `- (${suffix})` : `${recorded} - ${suffix}`;
+}
+
 function cmdProposal(
   db: Database.Database,
   state: InspectorState,
@@ -515,12 +545,7 @@ function cmdProposal(
   if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
   const proposal = getProposal(db, state.scope, arg);
   if (!proposal) return ["Proposal not found."];
-  const memory =
-    proposal.memoryRowId !== null
-      ? `${proposal.memoryRowId}${
-          proposal.memoryId ? ` (legacy: ${safeOneLine(proposal.memoryId, 120)})` : ""
-        }`
-      : "-";
+  const memory = proposalMemoryLine(db, state, proposal);
   return [
     paint.bold(`Proposal ${safeOneLine(proposal.id, 120)}`),
     `Status:   ${safeOneLine(proposal.status, 40)}`,
