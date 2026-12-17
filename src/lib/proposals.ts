@@ -59,6 +59,21 @@ export type ProposalDecisionResult =
   | { status: "not_found"; message: string }
   | { status: "failed"; message: string };
 
+export type ProposalNoteValidation =
+  | { ok: true; note: string; dedupeKey: string }
+  | { ok: false; reason: PendingProposalRejectionReason; message: string };
+
+export type ProposalRevisionResult =
+  | { status: "revised"; proposal: PendingProposal }
+  | { status: "rejected"; reason: PendingProposalRejectionReason; message: string }
+  | { status: "conflict"; conflictId: string }
+  | {
+      status: "stale";
+      reason: "changed" | "decided" | "not_found";
+      currentStatus?: ProposalStatus;
+    }
+  | { status: "failed"; message: string };
+
 interface StoredRow {
   id: string;
   repo: string;
@@ -345,6 +360,48 @@ export function proposalContentKey(rawNote: string): string {
   return createHash("sha256").update(note).digest("hex");
 }
 
+/** Validate and sanitize replacement note text with the pending-proposal rules. */
+export function validateProposalNote(rawNote: unknown): ProposalNoteValidation {
+  const validated = validateCandidate({ note: rawNote });
+  if (!validated.ok) {
+    const result = validated.result;
+    if (result.status !== "rejected") throw new Error("Unexpected proposal validation result.");
+    return { ok: false, reason: result.reason, message: result.message };
+  }
+  return { ok: true, note: validated.note, dedupeKey: validated.dedupeKey };
+}
+
+function pendingProposalConflictId(
+  db: Database.Database,
+  repo: string,
+  dedupeKey: string,
+  excludeId: string,
+): string | null {
+  const conflict = db
+    .prepare(
+      `
+        SELECT id
+        FROM memory_proposals
+        WHERE repo = ? AND dedupe_key = ? AND status = 'pending' AND id <> ?
+        LIMIT 1
+      `,
+    )
+    .get(repo, dedupeKey, excludeId) as { id: string } | undefined;
+  return conflict?.id ?? null;
+}
+
+/** Return a different pending proposal in the same repository with the same content key. */
+export function findPendingProposalConflict(
+  db: Database.Database,
+  repository: unknown,
+  dedupeKey: string,
+  excludeId: string,
+): string | null {
+  const repo = normalizeRepository(repository);
+  if (!repo) throw new Error("Invalid repository scope.");
+  return pendingProposalConflictId(db, repo, dedupeKey, excludeId);
+}
+
 /**
  * Store a validated pending memory proposal. Repository and source metadata
  * are supplied separately and cannot be overridden by candidate content.
@@ -438,6 +495,80 @@ export function listProposalHistory(
     )
     .all(repo, limit) as StoredRow[];
   return rows.map(toPendingProposal);
+}
+
+/**
+ * Revise one pending proposal's note in place. Preserves the id, repo, type,
+ * tags, source client and creation time. Only pending rows whose note still
+ * matches the previewed text can be revised. The proposal remains pending.
+ */
+export function revisePendingProposal(
+  db: Database.Database,
+  repository: unknown,
+  id: unknown,
+  rawNote: unknown,
+  expectedNote: unknown,
+): ProposalRevisionResult {
+  const repo = normalizeRepository(repository);
+  const proposalId = validProposalId(id);
+  if (!repo || !proposalId) return { status: "stale", reason: "not_found" };
+  if (typeof expectedNote !== "string") return { status: "stale", reason: "changed" };
+  const validated = validateProposalNote(rawNote);
+  if (!validated.ok) {
+    return { status: "rejected", reason: validated.reason, message: validated.message };
+  }
+
+  try {
+    const run = db.transaction((): ProposalRevisionResult => {
+      const row = selectProposalRow(db, repo, proposalId);
+      if (!row) return { status: "stale", reason: "not_found" };
+      if (row.status !== "pending") {
+        return {
+          status: "stale",
+          reason: "decided",
+          currentStatus: row.status as ProposalStatus,
+        };
+      }
+      if (row.note !== expectedNote) return { status: "stale", reason: "changed" };
+
+      const conflictId = pendingProposalConflictId(
+        db,
+        repo,
+        validated.dedupeKey,
+        proposalId,
+      );
+      if (conflictId) return { status: "conflict", conflictId };
+
+      const changed = db
+        .prepare(
+          `
+            UPDATE memory_proposals
+            SET note = ?, dedupe_key = ?
+            WHERE id = ? AND repo = ? AND status = 'pending' AND note = ?
+          `,
+        )
+        .run(validated.note, validated.dedupeKey, proposalId, repo, expectedNote);
+      if (changed.changes !== 1) {
+        const latest = selectProposalRow(db, repo, proposalId);
+        if (!latest) return { status: "stale", reason: "not_found" };
+        if (latest.status !== "pending") {
+          return {
+            status: "stale",
+            reason: "decided",
+            currentStatus: latest.status as ProposalStatus,
+          };
+        }
+        return { status: "stale", reason: "changed" };
+      }
+
+      const updated = selectProposalRow(db, repo, proposalId);
+      if (!updated) throw new Error("Updated proposal not found.");
+      return { status: "revised", proposal: toPendingProposal(updated) };
+    });
+    return run.immediate();
+  } catch {
+    return { status: "failed", message: "Revision failed; proposal remains pending." };
+  }
 }
 
 /** Return one proposal in the repository scope, regardless of decision state. */

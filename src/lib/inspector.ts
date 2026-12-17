@@ -24,23 +24,35 @@ import { explainQuery, formatExplainReport } from "./explain.js";
 import { parseMetadata } from "./merge.js";
 import {
   approvePendingProposal,
+  findPendingProposalConflict,
   getProposal,
   listPendingProposals,
   listProposalHistory,
   rejectPendingProposal,
+  revisePendingProposal,
+  validateProposalNote,
   type PendingProposal,
   type ProposalDecisionResult,
+  type ProposalRevisionResult,
 } from "./proposals.js";
 import { listRepos } from "./repo.js";
 import { parseTags } from "./context.js";
 import { scrubSecrets } from "./secrets.js";
 import { groundTemporalReferences } from "./temporal.js";
 
-export interface PendingProposalDecision {
-  action: "approve" | "reject";
-  id: string;
-  repo: string;
-}
+export type PendingProposalDecision =
+  | {
+      action: "approve" | "reject";
+      id: string;
+      repo: string;
+    }
+  | {
+      action: "revise";
+      id: string;
+      repo: string;
+      expectedNote: string;
+      newNote: string;
+    };
 
 export interface InspectorState {
   /** Repo key the commands are limited to; null means every repo. */
@@ -83,6 +95,7 @@ export const INSPECTOR_HELP = [
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
   `  proposal-history [n] recent decided proposals in scope (default ${DEFAULT_LIST_LIMIT})`,
+  "  revise <id> <note>  revise a pending proposal after a y/N confirmation",
   "  approve <id>        approve a pending proposal after a y/N confirmation",
   "  reject <id>         reject a pending proposal after a y/N confirmation",
   "  help                show this list",
@@ -570,6 +583,76 @@ function cmdProposalDecision(
   ];
 }
 
+const REVISE_USAGE = "Usage: revise <id> <new note>";
+
+function parseRevisionArg(arg: string): { id: string; note: string } | string {
+  if (!arg) return REVISE_USAGE;
+  const space = arg.search(/\s/);
+  if (space === -1) return REVISE_USAGE;
+  const id = arg.slice(0, space);
+  const note = arg.slice(space + 1).trim();
+  if (!id || !note) return REVISE_USAGE;
+  return { id, note };
+}
+
+function revisionConflictMessage(proposalId: string, conflictId: string, repo: string): string {
+  return (
+    `Cannot revise proposal ${safeOneLine(proposalId, 80)}: new note matches pending proposal ` +
+    `${safeOneLine(conflictId, 80)} in ${safeOneLine(repo, 120)}. Both proposals were left unchanged.`
+  );
+}
+
+function cmdProposalRevision(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
+  const parsed = parseRevisionArg(arg);
+  if (typeof parsed === "string") return [parsed];
+  const proposal = getProposal(db, state.scope, parsed.id);
+  if (!proposal) return ["Proposal not found."];
+  if (proposal.status !== "pending") {
+    return [
+      `Proposal ${safeOneLine(proposal.id, 80)} is no longer pending ` +
+        `(${safeOneLine(proposal.status, 40)}). Reload it with ` +
+        `\`proposal ${safeOneLine(proposal.id, 80)}\` and try again.`,
+    ];
+  }
+  const validated = validateProposalNote(parsed.note);
+  if (!validated.ok) {
+    return [
+      `Revision rejected: ${validated.message} ` +
+        `Proposal ${safeOneLine(proposal.id, 80)} is unchanged.`,
+    ];
+  }
+  const conflictId = findPendingProposalConflict(
+    db,
+    proposal.repo,
+    validated.dedupeKey,
+    proposal.id,
+  );
+  if (conflictId) {
+    return [revisionConflictMessage(proposal.id, conflictId, proposal.repo)];
+  }
+  state.pendingProposal = {
+    action: "revise",
+    id: proposal.id,
+    repo: proposal.repo,
+    expectedNote: proposal.note,
+    newNote: validated.note,
+  };
+  return [
+    paint.bold(
+      `Revise proposal ${safeOneLine(proposal.id, 80)} in ${safeOneLine(proposal.repo, 120)}?`,
+    ),
+    `Current note: "${safeOneLine(proposal.note, 80)}"`,
+    `New note:     "${safeOneLine(validated.note, 80)}"`,
+    "Type y to revise, anything else to cancel:",
+  ];
+}
+
 function memoryReference(rowId: number, memoryId: string): string {
   return `${rowId} (legacy: ${safeOneLine(memoryId, 120)})`;
 }
@@ -606,6 +689,61 @@ function formatProposalDecision(
   }
 }
 
+function proposalActionPast(action: PendingProposalDecision["action"]): string {
+  switch (action) {
+    case "approve":
+      return "approved";
+    case "reject":
+      return "rejected";
+    case "revise":
+      return "revised";
+  }
+}
+
+function formatProposalRevision(
+  id: string,
+  repo: string,
+  result: ProposalRevisionResult,
+): string[] {
+  switch (result.status) {
+    case "revised":
+      return [
+        `Revised proposal ${safeOneLine(result.proposal.id, 80)} in ` +
+          `${safeOneLine(result.proposal.repo, 120)}; it remains pending. Approval is a separate action.`,
+      ];
+    case "rejected":
+      return [
+        `Revision rejected: ${result.message} Proposal ${safeOneLine(id, 80)} is unchanged.`,
+      ];
+    case "conflict":
+      return [revisionConflictMessage(id, result.conflictId, repo)];
+    case "stale": {
+      const safeId = safeOneLine(id, 80);
+      if (result.reason === "changed") {
+        return [
+          `Proposal ${safeId} changed after the preview. Reload it with ` +
+            `\`proposal ${safeId}\` and try again.`,
+        ];
+      }
+      if (result.reason === "decided") {
+        const status = result.currentStatus
+          ? ` (${safeOneLine(result.currentStatus, 40)})`
+          : "";
+        return [
+          `Proposal ${safeId} is no longer pending${status}. Reload it with ` +
+            `\`proposal ${safeId}\` and try again.`,
+        ];
+      }
+      return [
+        `Proposal ${safeId} is no longer available. Reload it with ` +
+          `\`proposal ${safeId}\` and try again.`,
+      ];
+    }
+    case "failed":
+      return [result.message];
+  }
+}
+
 function confirmProposalDecision(
   db: Database.Database,
   state: InspectorState,
@@ -616,8 +754,17 @@ function confirmProposalDecision(
   state.pendingProposal = null;
   if (!pending) return [];
   if (!/^(y|yes)$/i.test(answer.trim())) {
-    const verb = pending.action === "approve" ? "approved" : "rejected";
-    return [`Cancelled. Nothing was ${verb}.`];
+    return [`Cancelled. Nothing was ${proposalActionPast(pending.action)}.`];
+  }
+  if (pending.action === "revise") {
+    const result = revisePendingProposal(
+      db,
+      pending.repo,
+      pending.id,
+      pending.newNote,
+      pending.expectedNote,
+    );
+    return formatProposalRevision(pending.id, pending.repo, result);
   }
   const result =
     pending.action === "approve"
@@ -686,6 +833,8 @@ export function runInspectorCommand(
         return { lines: cmdProposal(db, state, arg, paint), quit: false };
       case "proposal-history":
         return { lines: cmdProposalHistory(db, state, arg, paint), quit: false };
+      case "revise":
+        return { lines: cmdProposalRevision(db, state, arg, paint), quit: false };
       case "approve":
         return { lines: cmdProposalDecision(db, state, arg, "approve", paint), quit: false };
       case "reject":
@@ -706,7 +855,7 @@ export function finishInspector(state: InspectorState): string[] {
     return ["Input ended before confirmation. Nothing was deleted."];
   }
   if (state.pendingProposal !== null) {
-    const verb = state.pendingProposal.action === "approve" ? "approved" : "rejected";
+    const verb = proposalActionPast(state.pendingProposal.action);
     state.pendingProposal = null;
     return [`Input ended before confirmation. Nothing was ${verb}.`];
   }
