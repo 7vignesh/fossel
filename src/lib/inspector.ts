@@ -98,6 +98,7 @@ export const INSPECTOR_HELP = [
   "  delete <id>         delete a memory after a y/N confirmation",
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
+  "  proposal-next       open the oldest pending proposal and its next commands",
   `  proposal-history [n] recent decided proposals; --status approved|rejected|duplicate (default ${DEFAULT_LIST_LIMIT})`,
   "  revise <id> <note>  revise a pending proposal after a y/N confirmation",
   "  approve <id>        approve a pending proposal after a y/N confirmation",
@@ -536,16 +537,12 @@ function proposalMemoryLine(
   return recorded === "-" ? `- (${suffix})` : `${recorded} - ${suffix}`;
 }
 
-function cmdProposal(
+function renderProposalDetail(
   db: Database.Database,
   state: InspectorState,
-  arg: string,
+  proposal: PendingProposal,
   paint: Painter,
 ): string[] {
-  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
-  if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
-  const proposal = getProposal(db, state.scope, arg);
-  if (!proposal) return ["Proposal not found."];
   const memory = proposalMemoryLine(db, state, proposal);
   return [
     paint.bold(`Proposal ${safeOneLine(proposal.id, 120)}`),
@@ -564,6 +561,40 @@ function cmdProposal(
     paint.dim("-".repeat(40)),
     ...safeMultiline(proposal.note),
     ...proposalLiveMatchLines(db, proposal),
+  ];
+}
+
+function cmdProposal(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
+  if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
+  const proposal = getProposal(db, state.scope, arg);
+  if (!proposal) return ["Proposal not found."];
+  return renderProposalDetail(db, state, proposal, paint);
+}
+
+function cmdProposalNext(
+  db: Database.Database,
+  state: InspectorState,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_SCOPE_MESSAGE];
+  const proposal = listPendingProposals(db, state.scope)[0];
+  if (!proposal) {
+    return [`No pending proposals in ${safeOneLine(state.scope, 120)}.`];
+  }
+  const id = safeOneLine(proposal.id, 120);
+  return [
+    ...renderProposalDetail(db, state, proposal, paint),
+    "",
+    "Commands:",
+    `  approve ${id}`,
+    `  reject ${id}`,
+    `  revise ${id} <new note>`,
   ];
 }
 
@@ -945,6 +976,8 @@ export function runInspectorCommand(
         return { lines: cmdProposals(db, state, paint), quit: false };
       case "proposal":
         return { lines: cmdProposal(db, state, arg, paint), quit: false };
+      case "proposal-next":
+        return { lines: cmdProposalNext(db, state, paint), quit: false };
       case "proposal-history":
         return { lines: cmdProposalHistory(db, state, arg, paint), quit: false };
       case "revise":
