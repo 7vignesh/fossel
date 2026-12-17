@@ -1,10 +1,28 @@
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-18 - Proposal history and pending-note revision in fossel inspect
+
+Fossel 3.3 adds two terminal review tools to `fossel inspect`: `proposal-history [n]` shows recent approved, rejected and duplicate proposal decisions, and `revise <id> <new note>` corrects a pending proposal's note before you approve it separately. Approval and rejection confirmations are bound to the previewed note, so if the note changes after a preview the reviewer must reload and reconfirm instead of acting on stale text.
+
+### Quick start
+
+Open the inspector for the current repository:
+
+```bash
+npx -y fossel inspect
+# proposals
+# revise <id> <new note>   # previews the replacement; y saves it while leaving it pending
+# approve <id>             # separate y/N action saves the revised note as live memory
+# proposal-history         # recent decisions with status, dates and any recorded memory id
+```
+
+`revise` reuses pending-proposal validation, secret scrubbing and dedupe keys, preserves the proposal ID, type, tags, source and creation time, and refuses a note that collides with another pending proposal in the same repo. If the note changes or the proposal is decided after a revision preview, nothing is written and the inspector asks you to reload it with `proposal <id>` and try again. If the note changes after an approval or rejection preview, confirming the old prompt creates no memory, leaves the proposal pending, and asks you to reload and reconfirm. `proposal-history [n]` is read-only, requires one repository, and treats recorded memory IDs as historical references because an approved memory may later be deleted or superseded.
+
 ### Added
 
 - **Proposal decision history in `fossel inspect` (#219).** The read-only `proposal-history [n]` command lists recent approved, rejected and duplicate proposals for the selected repository, newest-first with deterministic tie-breaking and bounded output (default 20, at most 200). Each row shows status, decision date, proposal id, terminal-safe note preview and any recorded memory id, which is treated as a historical reference because the memory may have been deleted or superseded later. Use `proposal <id>` for full details. Reading history changes no stored records or access counts; all-repositories scope asks for a repo. No schema migration, export change or MCP tool change.
 
-- **Revise pending proposal notes in `fossel inspect` (#221).** The new `revise <id> <new note>` command previews a terminal-safe replacement and writes only after the existing y/N confirmation. It reuses proposal validation, secret scrubbing and dedupe-key generation while preserving the proposal ID, type, tags, original source attribution and creation time; the proposal stays pending and approval remains a separate action. A note matching another pending proposal in the same repo is refused with both left unchanged, writes are scoped to the current repo and pending status, and a note changed or proposal decided after preview stops with a reload prompt. Approve and reject confirmations are bound to the previewed note and stop with a reload/reconfirm prompt if it changes first. No schema migration, export change, MCP tool change, version bump or publish-state change.
+- **Revise pending proposal notes in `fossel inspect` (#221).** The new `revise <id> <new note>` command previews a terminal-safe replacement and writes only after the existing y/N confirmation. It reuses proposal validation, secret scrubbing and dedupe-key generation while preserving the proposal ID, type, tags, original source attribution and creation time; the proposal stays pending and approval remains a separate action. A note matching another pending proposal in the same repo is refused with both left unchanged, writes are scoped to the current repo and pending status, and a note changed or proposal decided after preview stops with a reload prompt. Approve and reject confirmations are bound to the previewed note and stop with a reload/reconfirm prompt if it changes first. No schema migration, export change or MCP tool change.
 
 ## [3.2.0] - 2026-12-18 - Selective propose_memory opt-in and proposal match previews
 
