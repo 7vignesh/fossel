@@ -494,6 +494,7 @@ Memories saved under any alias are reachable from the canonical key, and `npx fo
 npx -y fossel          # MCP server over stdio
 npx -y fossel init     # onboarding + canonical key + safe alias merge
 # add --hooks to install Claude/Cursor/Kiro hooks; --global for ~/
+# add --capture-proposals to opt this repo into Codex/Claude proposal capture
 npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
@@ -513,9 +514,10 @@ fossel init --hooks --codex                  # project .codex/hooks.json
 fossel init --hooks --codex --global         # user hooks.json
 fossel init --hooks --codex --no-mcp         # hooks only, no MCP registration
 fossel init --hooks --claude --codex         # additive hook-client filters
+fossel init --capture-proposals              # opt this repo into pending proposal capture
 ```
 
-Plain `init` installs no hooks, and unfiltered `--hooks` keeps the original Claude Code, Cursor and Kiro targets. `--codex` requires `--hooks` and selects hooks only: independent MCP client detection is unchanged. Mixed client flags are additive. Combine `--global --no-mcp` to install only user hooks.
+Plain `init` installs no hooks, and unfiltered `--hooks` keeps the original Claude Code, Cursor and Kiro targets. `--codex` requires `--hooks` and selects hooks only: independent MCP client detection is unchanged. Mixed client flags are additive. Combine `--global --no-mcp` to install only user hooks. `--capture-proposals` is an explicit, repository-scoped capture opt-in: it writes or merges `captureProposals: true` in the repository-root `.fossel/config.json`, preserves unrelated keys, is idempotent, and leaves malformed, symlinked, non-regular, or merge-overflowing (>256 KiB) config untouched with a warning. Plain `init` remains default-off. Capture still needs Claude Code or Codex Stop hooks; review queued proposals with `fossel inspect`.
 
 Project hooks go to `.codex/hooks.json`; user hooks go to `$CODEX_HOME/hooks.json` when set, otherwise `~/.codex/hooks.json` (`%USERPROFILE%\\.codex\\hooks.json` on Windows). Only the requested scope is changed; inline `config.toml` hooks and trust records are untouched.
 
@@ -922,7 +924,7 @@ Codex installation is opt-in through `init --hooks --codex`; unfiltered `init --
 
 Hooks-only Claude Code and Codex sessions can queue a **pending proposal** from the assistant's final message. The hook only queues; nothing becomes a live memory until an explicit `approve <id>` in `fossel inspect`. Pending proposals stay out of recall, search, access counts and exports. This is off by default, never changes installed hook entries or trust decisions, and does not affect Cursor or Kiro.
 
-Enable it per repository by creating `.fossel/config.json` at the repository root (the Git top-level, or the session directory outside Git) before starting the session:
+Enable it per repository with `fossel init --capture-proposals` (which writes/merges the file for you and prints the review command) or by creating `.fossel/config.json` at the repository root (the Git top-level, or the session directory outside Git) before starting the session:
 
 ````json
 {
@@ -930,7 +932,7 @@ Enable it per repository by creating `.fossel/config.json` at the repository roo
 }
 ````
 
-Only the literal boolean `true` enables capture; a missing, false, malformed or oversized config leaves it off. Commit the file if you do not want the new untracked config to count as a working-tree change for the existing Stop reminder. No `fossel init` flag or global setting is added.
+Only the literal boolean `true` enables capture; a missing, false, malformed or oversized config leaves it off. `fossel init --capture-proposals` merges the field without clobbering other config keys and refuses to overwrite malformed, symlinked or non-regular files, and checks that the merged UTF-8 output stays within the reader's 256 KiB limit. Commit the file if you do not want the new untracked config to count as a working-tree change for the existing Stop reminder. There is no global capture setting; each repository opts in separately.
 
 For Claude Code and Codex, Fossel reads only the documented Stop payload field `last_assistant_message`. When it contains one standalone fenced block with the exact info string `fossel-memory`:
 
@@ -975,7 +977,7 @@ The highlight comes from a short list shipped inside the package, so nothing is 
 
 ### `fossel inspect`
 
-A small interactive inspector for the terminal. It uses only Node's `readline` and plain ANSI colour, and starts on the current repo (or on all repos when this repo has no memories or pending proposals yet).
+A small interactive inspector for the terminal. It uses only Node's `readline` and plain ANSI colour, and starts on the current repo (or on all repos when this repo has no memories or pending proposals yet). The opening banner reports live memories plus the pending proposal count for the current scope; when proposals wait, it points to `proposals` (or asks you to choose a repo with `repo <key>` in all-repos scope).
 
 | Command | What it does |
 |---------|--------------|

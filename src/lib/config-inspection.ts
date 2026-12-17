@@ -1,5 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 
+/** Maximum config file size accepted by the bounded config reader and writers. */
+export const MAX_CONFIG_FILE_BYTES = 256 * 1024;
+
 export type ConfigStatus = "missing" | "missing-entry" | "partial" | "malformed" | "unreadable" | "uncertain" | "disabled" | "complete";
 /** Where a recognized event can run: the primary command on every platform, or only one platform via an override. */
 export type HookAvailability = "all" | "windows" | "non-windows";
@@ -44,7 +47,7 @@ export function readConfigFile(path: string): ConfigFileRead {
     try {
       const stat = fstatSync(fd);
       if (!stat.isFile()) return { status: "unreadable", reason: "not a regular file" };
-      const limit = 256 * 1024;
+      const limit = MAX_CONFIG_FILE_BYTES;
       if (stat.size > limit) return { status: "uncertain", reason: "file exceeds inspection limit" };
       const bytes = Buffer.alloc(limit + 1);
       let n = 0;

@@ -15,6 +15,7 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
+import { installProposalCaptureConfig } from "./lib/proposal-capture.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
   hasCapturableStopProposal,
@@ -133,6 +134,7 @@ function runInit(options: {
   hooks?: boolean;
   global?: boolean;
   clients?: HookClient[];
+  captureProposals?: boolean;
 }): void {
   const dbPath = resolveDbPath();
   initDb(dbPath);
@@ -247,6 +249,21 @@ function runInit(options: {
     if (options.clients?.includes("codex")) {
       console.log("Codex configuration is not trust or execution: open Codex, use /hooks to review the Fossel handlers, trust them only if desired, and restart or reload as needed.");
       console.log("Check project, user and inline TOML hook scopes: duplicate registrations can execute twice. Other scopes and trust settings were not changed.");
+    }
+  }
+
+  if (options.captureProposals) {
+    const capture = installProposalCaptureConfig(process.cwd());
+    console.log("");
+    if (capture.status === "written") {
+      console.log(`Enabled proposal capture in ${capture.path}.`);
+    } else if (capture.status === "unchanged") {
+      console.log(`Proposal capture is already enabled in ${capture.path}.`);
+    } else {
+      console.log(`Warning: ${capture.message}`);
+    }
+    if (capture.status !== "skipped") {
+      console.log("Capture works with Claude Code and Codex Stop hooks; review pending proposals with `fossel inspect`.");
     }
   }
 
@@ -435,6 +452,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--cursor",
     "--kiro",
     "--codex",
+    "--capture-proposals",
   ],
   doctor: ["--fix"],
   stats: [],
@@ -720,7 +738,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -764,6 +782,7 @@ async function main(): Promise<void> {
         hooks: parseFlag(args, "hooks"),
         global: parseFlag(args, "global"),
         clients: parseHookClients(args),
+        captureProposals: parseFlag(args, "capture-proposals"),
       });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });

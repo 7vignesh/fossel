@@ -170,7 +170,19 @@ export function inspectorBanner(db: Database.Database, state: InspectorState): s
       ? db.prepare("SELECT COUNT(*) AS n FROM memories WHERE valid_to IS NULL AND repo = ?").get(state.scope)
       : db.prepare("SELECT COUNT(*) AS n FROM memories WHERE valid_to IS NULL").get()
   ) as { n: number };
-  return [`Fossel inspector - ${scopeLabel(state)} (${live.n} live). Type "help" for commands.`];
+  const pending = (
+    state.scope
+      ? db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE status = 'pending' AND repo = ?").get(state.scope)
+      : db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE status = 'pending'").get()
+  ) as { n: number };
+  const pendingHint = state.scope
+    ? 'run "proposals"'
+    : 'choose a repo with "repo <key>"';
+  const pendingPart =
+    pending.n > 0
+      ? `, ${pending.n} pending proposal${pending.n === 1 ? "" : "s"}; ${pendingHint}`
+      : "";
+  return [`Fossel inspector - ${scopeLabel(state)} (${live.n} live${pendingPart}). Type "help" for commands.`];
 }
 
 /**

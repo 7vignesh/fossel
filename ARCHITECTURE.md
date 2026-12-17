@@ -154,7 +154,9 @@ layers tell it how, and each works without the others:
   emitting a continuation. `proposal-capture.ts` reads only
   `.fossel/config.json` plus Stop `last_assistant_message`, requires exact
   session/checkout scope, and records hashed per-session replay keys before
-  queueing through the pending proposal store. Opted-in Claude/Codex Stop
+  queueing through the pending proposal store; `init --capture-proposals`
+  writes the same repository-root opt-in safely and `fossel inspect` surfaces
+  pending counts in its banner. Opted-in Claude/Codex Stop
   reminders add durable-fact/marker guidance without changing the one-shot
   guard. `init --hooks --codex`
   installs standalone project/user hooks atomically without changing inline

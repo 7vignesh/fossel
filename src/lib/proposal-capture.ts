@@ -1,8 +1,9 @@
 import type Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { readConfigFile } from "./config-inspection.js";
+import { randomUUID } from "node:crypto";
+import { accessSync, constants, lstatSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { MAX_CONFIG_FILE_BYTES, readConfigFile } from "./config-inspection.js";
 import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
 import { resolveRepo } from "./repo.js";
@@ -54,6 +55,103 @@ function repositoryRoot(cwd: string): string {
     // Fall back to the validated checkout directory for non-Git workspaces.
   }
   return cwd;
+}
+
+export type ProposalCaptureConfigResult =
+  | { status: "written"; path: string }
+  | { status: "unchanged"; path: string }
+  | { status: "skipped"; path: string; message: string };
+
+function serializeProposalCaptureConfig(value: Record<string, unknown>): string | null {
+  const text = `${JSON.stringify(value, null, 2)}\n`;
+  return Buffer.byteLength(text, "utf8") <= MAX_CONFIG_FILE_BYTES ? text : null;
+}
+
+function captureConfigTooLarge(path: string): ProposalCaptureConfigResult {
+  return {
+    status: "skipped",
+    path,
+    message: `${path} would exceed the ${MAX_CONFIG_FILE_BYTES / 1024} KiB config limit after merge; left unchanged.`,
+  };
+}
+
+function writeProposalCaptureConfig(path: string, text: string, mode: number): void {
+  const temp = `${path}.fossel-${randomUUID()}.tmp`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(temp, text, { encoding: "utf8", flag: "wx", mode });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+/**
+ * Write/merge the repository-root capture opt-in. Preserves unrelated config
+ * keys and refuses to overwrite malformed, non-regular or symlinked files.
+ */
+export function installProposalCaptureConfig(cwd: string): ProposalCaptureConfigResult {
+  const root = repositoryRoot(cwd);
+  const path = join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH);
+  const configDir = dirname(path);
+  try {
+    const parent = lstatSync(configDir);
+    if (parent.isSymbolicLink() || !parent.isDirectory()) {
+      return { status: "skipped", path, message: `${configDir} is not a regular directory; left unchanged.` };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { status: "skipped", path, message: `${configDir} could not be inspected; left unchanged.` };
+    }
+  }
+  let entry;
+  try {
+    entry = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { status: "skipped", path, message: `${path} could not be inspected; left unchanged.` };
+    }
+  }
+  if (entry) {
+    if (entry.isSymbolicLink()) {
+      return { status: "skipped", path, message: `${path} is a symbolic link; left unchanged.` };
+    }
+    if (!entry.isFile()) {
+      return { status: "skipped", path, message: `${path} is not a regular file; left unchanged.` };
+    }
+    const read = readConfigFile(path);
+    if (read.status !== "read" || !read.text) {
+      return { status: "skipped", path, message: `${path} could not be read; left unchanged.` };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(read.text);
+    } catch {
+      return { status: "skipped", path, message: `${path} is not valid JSON; left unchanged.` };
+    }
+    if (!isPlainObject(parsed)) {
+      return { status: "skipped", path, message: `${path} must contain a JSON object; left unchanged.` };
+    }
+    if (parsed.captureProposals === true) {
+      return { status: "unchanged", path };
+    }
+    const merged = serializeProposalCaptureConfig({ ...parsed, captureProposals: true });
+    if (merged === null) return captureConfigTooLarge(path);
+    try {
+      writeProposalCaptureConfig(path, merged, (entry.mode & 0o777) || 0o600);
+    } catch {
+      return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
+    }
+    return { status: "written", path };
+  }
+  const created = serializeProposalCaptureConfig({ captureProposals: true });
+  if (created === null) return captureConfigTooLarge(path);
+  try {
+    writeProposalCaptureConfig(path, created, 0o600);
+  } catch {
+    return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
+  }
+  return { status: "written", path };
 }
 
 /** Repository-scoped, default-off opt-in from <repo root>/.fossel/config.json. */
