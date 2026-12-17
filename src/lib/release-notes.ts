@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "3.3.0": {
+    highlight:
+      "fossel inspect adds proposal-history [n] and revise <id> <new note>; edit pending proposals and approve separately, with stale previews requiring reload and reconfirm",
+    refreshConfigs: false,
+  },
   "3.2.0": {
     highlight:
       "FOSSEL_TOOLS=core,propose_memory adds just propose_memory, and fossel inspect previews duplicate/related live memories on pending proposals",
