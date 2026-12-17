@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "3.2.0": {
+    highlight:
+      "FOSSEL_TOOLS=core,propose_memory adds just propose_memory, and fossel inspect previews duplicate/related live memories on pending proposals",
+    refreshConfigs: false,
+  },
   "3.1.0": {
     highlight:
       "MCP propose_memory queues memory proposals for review in fossel inspect; identical submissions dedupe while pending",
