@@ -121,7 +121,7 @@ function memoryCount(dbPath: string): number {
   }
 }
 
-test("propose_memory is absent from the default surface and appears with FOSSEL_TOOLS=all", async () => {
+test("propose_memory follows default, selective FOSSEL_TOOLS=core,propose_memory, all and invalid fallback", async () => {
   const core = await connectSession();
   try {
     const names = (await core.client.listTools()).tools.map((tool) => tool.name).sort();
@@ -136,6 +136,34 @@ test("propose_memory is absent from the default surface and appears with FOSSEL_
   } finally {
     await core.close();
     core.cleanup();
+  }
+
+  const selective = await connectSession({ tools: "core,propose_memory" });
+  try {
+    const names = (await selective.client.listTools()).tools.map((tool) => tool.name).sort();
+    assert.equal(names.length, 6);
+    assert.equal(names.includes("propose_memory"), true);
+    assert.deepEqual(names, [
+      "delete_memory",
+      "get_context",
+      "propose_memory",
+      "remember",
+      "search_memory",
+      "supersede_memory",
+    ]);
+  } finally {
+    await selective.close();
+    selective.cleanup();
+  }
+
+  const invalid = await connectSession({ tools: "core,propose_memroy" });
+  try {
+    const names = (await invalid.client.listTools()).tools.map((tool) => tool.name).sort();
+    assert.equal(names.length, 5);
+    assert.equal(names.includes("propose_memory"), false);
+  } finally {
+    await invalid.close();
+    invalid.cleanup();
   }
 
   const all = await connectSession({ tools: "all" });
@@ -168,8 +196,8 @@ test("propose_memory is absent from the default surface and appears with FOSSEL_
   }
 });
 
-test("real MCP propose_memory queues in server scope, dedupes retries, appears in inspect and becomes live only after approval", async () => {
-  const s = await connectSession({ tools: "all", clientName: "claude-code" });
+test("real MCP propose_memory queues under selective opt-in, dedupes retries, appears in inspect and becomes live only after approval", async () => {
+  const s = await connectSession({ tools: "core,propose_memory", clientName: "claude-code" });
   try {
     const note = "Run the marigold accessibility smoke test before tagging. PROPOSE_MCP_MARKER.";
     const first = await s.client.callTool({

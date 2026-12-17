@@ -404,12 +404,12 @@ The tool never auto-edits or auto-deletes; it flags and the model judges.
 
 ## Advanced mode
 
-Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 18.
+Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 18, or `FOSSEL_TOOLS=core,propose_memory` to add only `propose_memory` to the five core tools.
 
 | Tool | Purpose |
 |------|---------|
 | `remember` | Save a memory in natural language — auto-infers type, tags, and repo |
-| `propose_memory` | Queue a pending memory proposal for review in `fossel inspect` without saving it live (requires `FOSSEL_TOOLS=all`) |
+| `propose_memory` | Queue a pending memory proposal for review in `fossel inspect` without saving it live (enable with `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=all`) |
 | `store_context` | Store a memory in explicit form with `type`, `note`, and `tags` |
 | `get_context` | Retrieve relevant memories, pinned first then recent |
 | `search_memory` | FTS search across notes, optional repo filter |
@@ -951,7 +951,7 @@ The first Stop still emits the existing one-shot continuation reminder, and capt
 
 #### Proposing from MCP (`propose_memory`)
 
-MCP-connected coding agents can queue a pending proposal without Stop hooks when the optional `propose_memory` tool is enabled. It is not part of the default five-tool surface; enable it with the existing `FOSSEL_TOOLS=all` setting in the MCP server environment:
+MCP-connected coding agents can queue a pending proposal without Stop hooks when the optional `propose_memory` tool is enabled. It is not part of the default five-tool surface; enable just it with `FOSSEL_TOOLS=core,propose_memory` in the MCP server environment (use `FOSSEL_TOOLS=all` to expose all 18 tools):
 
 ```json
 {
@@ -961,14 +961,14 @@ MCP-connected coding agents can queue a pending proposal without Stop hooks when
       "args": ["-y", "fossel"],
       "env": {
         "FOSSEL_WORKSPACE": "${workspaceFolder}",
-        "FOSSEL_TOOLS": "all"
+        "FOSSEL_TOOLS": "core,propose_memory"
       }
     }
   }
 }
 ```
 
-Or run the server directly with `FOSSEL_TOOLS=all npx -y fossel`. `propose_memory` accepts a required `note` and optional `type` and `tags`; the repository scope and source client are resolved on the server, so tool arguments cannot override them. It queues through the same pending store for validation, secret scrubbing, rejection and deduplication. Responses distinguish a queued proposal, an already-pending duplicate, and a rejected candidate, include the proposal ID when one exists, and direct the agent to `fossel inspect` for explicit approval or rejection. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until approved; direct saving with `remember` is unchanged.
+Or run the server directly with `FOSSEL_TOOLS=core,propose_memory npx -y fossel`. `FOSSEL_TOOLS` accepts `all`, `core`, or a comma-separated list starting with `core` plus known optional tool names; unknown or misspelled values fall back to the five core tools and print a warning to stderr rather than expanding the surface. `propose_memory` accepts a required `note` and optional `type` and `tags`; the repository scope and source client are resolved on the server, so tool arguments cannot override them. It queues through the same pending store for validation, secret scrubbing, rejection and deduplication. Responses distinguish a queued proposal, an already-pending duplicate, and a rejected candidate, include the proposal ID when one exists, and direct the agent to `fossel inspect` for explicit approval or rejection. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until approved; direct saving with `remember` is unchanged.
 
 #### Live proposal-capture acceptance
 
@@ -1167,7 +1167,7 @@ npm run ci           # typecheck + tests + build + smoke
 - **Search:** FTS5 keyword search by default. `FOSSEL_EMBEDDINGS=1` adds the built-in
   local vector search (no model, no network). `FOSSEL_EMBEDDER_CMD` optionally swaps
   in your own embedding command (see below).
-- **Tools:** five core tools by default; `FOSSEL_TOOLS=all` exposes all 18 (including `propose_memory`).
+- **Tools:** five core tools by default; `FOSSEL_TOOLS=core,propose_memory` adds `propose_memory` only, and `FOSSEL_TOOLS=all` exposes all 18.
 - **Node.js:** 20 or newer.
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.

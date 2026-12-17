@@ -4,6 +4,10 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Selective `FOSSEL_TOOLS=core,propose_memory` opt-in (#214).** `FOSSEL_TOOLS` now accepts a comma-separated list containing `core` plus known optional tool names, exposing the five default tools plus the selected optional tools. Default/empty and `core` behavior is unchanged and `FOSSEL_TOOLS=all` still exposes all 18 tools. Unknown or misspelled values fall back to the five core tools with a warning to stderr instead of expanding the surface.
+
 ## [3.1.0] - 2026-12-17 - MCP `propose_memory` for pending review
 
 Fossel 3.1 adds **`propose_memory`**, an optional MCP tool that lets connected coding agents submit a repository memory for explicit review in `fossel inspect`. It does not write a live memory directly: queued proposals stay out of recall, search and exports until the developer approves them. The default five-tool surface and direct `remember` saving are unchanged.

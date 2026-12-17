@@ -31,7 +31,7 @@ Default surface (five tools; set `FOSSEL_TOOLS=all` for all 18):
 
 Optional tools with `FOSSEL_TOOLS=all`: `propose_memory`, `resolve_repo`, `dedupe_repo`, `consolidate_memory`, `store_context`, `get_repo_context`, `update_memory`, `pin_memory`, `unpin_memory`, `summarize_repo_context`, `list_repos`, `export_memories`, `import_memories`.
 
-`propose_memory` queues a pending repository memory proposal for explicit review in `fossel inspect` without saving it live; it accepts `note` and optional `type`/`tags`, resolves repo and source server-side, and requires `FOSSEL_TOOLS=all`. Identical submissions deduplicate while the existing proposal is pending; after approval or rejection the same note can be proposed again.
+`propose_memory` queues a pending repository memory proposal for explicit review in `fossel inspect` without saving it live; it accepts `note` and optional `type`/`tags`, resolves repo and source server-side, and is enabled with `FOSSEL_TOOLS=core,propose_memory` (or `FOSSEL_TOOLS=all`). Identical submissions deduplicate while the existing proposal is pending; after approval or rejection the same note can be proposed again.
 
 What to save: durable facts only (stated conventions and decisions, corrections, non-obvious root causes and fixes). Not task progress, plans, one-off commands, guesses or secrets.
 
@@ -55,7 +55,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 
 - `FOSSEL_DB_PATH`: database file (default `~/.fossel/memory.db`).
 - `FOSSEL_WORKSPACE`: project root for repo detection when the client starts the server elsewhere.
-- `FOSSEL_TOOLS`: `all` exposes all 18 tools (including `propose_memory`); default is the five core tools.
+- `FOSSEL_TOOLS`: default/empty or `core` exposes the five core tools; `core,propose_memory` adds `propose_memory` only; `all` exposes all 18 tools; unknown/misspelled values fall back to core with a stderr warning.
 - `FOSSEL_AGENT`: name recorded as a memory's `source_agent`. By default it comes from the MCP client name (`claude-code`, `codex`, `cursor`, `pi`).
 - `FOSSEL_EMBEDDINGS`: `1` adds the built-in local vector search (no model, no network) to keyword search.
 - `FOSSEL_EMBEDDER_CMD`: optional external embedder command (stdin text, stdout JSON vector); only used when `FOSSEL_EMBEDDINGS` is on.
