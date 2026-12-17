@@ -17,6 +17,7 @@ const MAX_REPOSITORY_LENGTH = 256;
 const MAX_SOURCE_CLIENT_LENGTH = 64;
 
 export type ProposalStatus = "pending" | "approved" | "rejected" | "duplicate";
+export type ProposalHistoryStatus = Exclude<ProposalStatus, "pending">;
 
 export interface PendingProposal {
   id: string;
@@ -480,21 +481,42 @@ export function listProposalHistory(
   db: Database.Database,
   repository: unknown,
   limit = 20,
+  status?: ProposalHistoryStatus,
 ): PendingProposal[] {
   const repo = normalizeRepository(repository);
   if (!repo) throw new Error("Invalid repository scope.");
   if (!Number.isInteger(limit) || limit < 1) throw new Error("Invalid history limit.");
-  const rows = db
-    .prepare(
-      `
-        SELECT ${PROPOSAL_COLUMNS}
-        FROM memory_proposals
-        WHERE repo = ? AND status <> 'pending' AND decided_at IS NOT NULL
-        ORDER BY decided_at DESC, rowid DESC
-        LIMIT ?
-      `,
-    )
-    .all(repo, limit) as StoredRow[];
+  if (
+    status !== undefined &&
+    !["approved", "rejected", "duplicate"].includes(status)
+  ) {
+    throw new Error("Invalid proposal status.");
+  }
+  const rows = (
+    status !== undefined
+      ? db
+          .prepare(
+            `
+              SELECT ${PROPOSAL_COLUMNS}
+              FROM memory_proposals
+              WHERE repo = ? AND status = ? AND decided_at IS NOT NULL
+              ORDER BY decided_at DESC, rowid DESC
+              LIMIT ?
+            `,
+          )
+          .all(repo, status, limit)
+      : db
+          .prepare(
+            `
+              SELECT ${PROPOSAL_COLUMNS}
+              FROM memory_proposals
+              WHERE repo = ? AND status <> 'pending' AND decided_at IS NOT NULL
+              ORDER BY decided_at DESC, rowid DESC
+              LIMIT ?
+            `,
+          )
+          .all(repo, limit)
+  ) as StoredRow[];
   return rows.map(toPendingProposal);
 }
 
