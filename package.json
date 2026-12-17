@@ -54,6 +54,8 @@
     "bench:neural": "tsx bench/neural-compare.ts",
     "bench:drift": "tsx bench/drift.ts",
     "bench:drift:check": "tsx bench/drift.ts --check",
+    "bench:topic": "tsx bench/topic-recall.ts",
+    "bench:topic:check": "tsx bench/topic-recall.ts --check",
     "ci": "npm run typecheck && npm run typecheck:bench && npm run test && npm run build && npm run build:site && npm run smoke"
   },
   "dependencies": {

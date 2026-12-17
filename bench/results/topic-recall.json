@@ -1,0 +1,895 @@
+{
+  "dataset": "topic-recall",
+  "generatedBy": "npm run bench:topic",
+  "config": {
+    "minSharedTerms": 2,
+    "maxMemories": 3,
+    "textLimit": 2500
+  },
+  "startupDelivered": [
+    "filler-5",
+    "filler-4",
+    "filler-3",
+    "filler-2",
+    "filler-1"
+  ],
+  "steps": [
+    {
+      "scenario": "switch-auth-to-deploy",
+      "category": "topic-switch",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "switch-auth-to-deploy",
+      "category": "topic-switch",
+      "step": 2,
+      "phase": "later",
+      "prompt": "What rollout process do production deployments follow for the release checklist?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [
+        "deploy-rollback"
+      ],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "switch-deploy-to-database",
+      "category": "topic-switch",
+      "step": 1,
+      "phase": "first",
+      "prompt": "What rollout process do production deployments follow?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [
+        "deploy-rollback"
+      ],
+      "delivered": [
+        "deploy-rollout",
+        "onboarding",
+        "logging",
+        "deploy-rollback"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "onboarding",
+        "logging"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "switch-deploy-to-database",
+      "category": "topic-switch",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do we keep database migrations backward compatible?",
+      "expected": [
+        "db-migrations"
+      ],
+      "allowed": [],
+      "delivered": [
+        "db-migrations"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "switch-deploy-to-database",
+      "category": "topic-switch",
+      "step": 3,
+      "phase": "later",
+      "prompt": "What is the Postgres connection pool limit per API pod?",
+      "expected": [
+        "db-pool"
+      ],
+      "allowed": [],
+      "delivered": [
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "switch-deploy-to-auth-401",
+      "category": "topic-switch",
+      "step": 1,
+      "phase": "first",
+      "prompt": "What rollout process do production deployments follow?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [
+        "deploy-rollback"
+      ],
+      "delivered": [
+        "deploy-rollout",
+        "onboarding",
+        "logging",
+        "deploy-rollback"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "onboarding",
+        "logging"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "switch-deploy-to-auth-401",
+      "category": "topic-switch",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Why does a failed login send users back to the sign-in page?",
+      "expected": [
+        "auth-401"
+      ],
+      "allowed": [
+        "auth-refresh"
+      ],
+      "delivered": [
+        "auth-401"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "repeat-deploy-prompt",
+      "category": "repeat",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "repeat-deploy-prompt",
+      "category": "repeat",
+      "step": 2,
+      "phase": "later",
+      "prompt": "What rollout process do production deployments follow for the release checklist?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [
+        "deploy-rollback"
+      ],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "repeat-deploy-prompt",
+      "category": "repeat",
+      "step": 3,
+      "phase": "later",
+      "prompt": "What rollout process do production deployments follow for the release checklist?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "repeat-deploy-prompt",
+      "category": "repeat",
+      "step": 4,
+      "phase": "later",
+      "prompt": "What rollout process do production deployments follow for the release checklist?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "vague-followups",
+      "category": "vague-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "vague-followups",
+      "category": "vague-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "What rollout process do production deployments follow for the release checklist?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "vague-followups",
+      "category": "vague-followup",
+      "step": 3,
+      "phase": "later",
+      "prompt": "And how do we undo it if it goes wrong?",
+      "expected": [
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [
+        "deploy-rollback"
+      ],
+      "unwanted": [],
+      "outcome": "already-shown",
+      "note": "Relevant note shares no terms with the follow-up; recall needs conversation topic, which the hook does not keep."
+    },
+    {
+      "scenario": "vague-followups",
+      "category": "vague-followup",
+      "step": 4,
+      "phase": "later",
+      "prompt": "Why does it take that long?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "shared-vocabulary-related",
+      "category": "shared-vocabulary",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "shared-vocabulary-related",
+      "category": "shared-vocabulary",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Draft the release notes from merged pull request titles",
+      "expected": [
+        "release-notes"
+      ],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [
+        "release-notes"
+      ],
+      "unwanted": [],
+      "outcome": "already-shown"
+    },
+    {
+      "scenario": "shared-vocabulary-related",
+      "category": "shared-vocabulary",
+      "step": 3,
+      "phase": "later",
+      "prompt": "Update the onboarding checklist for new contributors",
+      "expected": [
+        "onboarding"
+      ],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [
+        "onboarding"
+      ],
+      "unwanted": [],
+      "outcome": "already-shown"
+    },
+    {
+      "scenario": "shared-vocabulary-related",
+      "category": "shared-vocabulary",
+      "step": 4,
+      "phase": "later",
+      "prompt": "Which log level should production use outside staging?",
+      "expected": [
+        "logging"
+      ],
+      "allowed": [],
+      "delivered": [
+        "logging"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "shared-vocabulary-unrelated",
+      "category": "shared-vocabulary",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "shared-vocabulary-unrelated",
+      "category": "shared-vocabulary",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How many production release candidates did the mobile team ship last quarter?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollout"
+      ],
+      "outcome": "unwanted",
+      "note": "Shares 'production' and 'release' with deploy, logging and release notes but asks about none of them."
+    },
+    {
+      "scenario": "shared-vocabulary-unrelated",
+      "category": "shared-vocabulary",
+      "step": 3,
+      "phase": "later",
+      "prompt": "Which checklist does the conference booth team print before the release party?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Shares 'checklist' and 'release' with unrelated notes."
+    },
+    {
+      "scenario": "unrelated-and-acknowledgement",
+      "category": "silent",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "unrelated-and-acknowledgement",
+      "category": "silent",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Explain nonexistent iguana rockets",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "unrelated-and-acknowledgement",
+      "category": "silent",
+      "step": 3,
+      "phase": "later",
+      "prompt": "ok thanks",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "unrelated-and-acknowledgement",
+      "category": "silent",
+      "step": 4,
+      "phase": "later",
+      "prompt": "Summarize what we discussed",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "multiple-plausible-matches",
+      "category": "multi-match",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh",
+        "deploy-rollback",
+        "release-notes",
+        "auth-401",
+        "onboarding",
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "deploy-rollback",
+        "release-notes",
+        "onboarding",
+        "db-pool"
+      ],
+      "outcome": "unwanted"
+    },
+    {
+      "scenario": "multiple-plausible-matches",
+      "category": "multi-match",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do blue-green production deployments roll out and roll back?",
+      "expected": [
+        "deploy-rollout",
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [
+        "deploy-rollback"
+      ],
+      "unwanted": [],
+      "outcome": "already-shown"
+    },
+    {
+      "scenario": "multiple-plausible-matches",
+      "category": "multi-match",
+      "step": 3,
+      "phase": "later",
+      "prompt": "How long are product listings cached in Redis?",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "multiple-plausible-matches",
+      "category": "multi-match",
+      "step": 4,
+      "phase": "later",
+      "prompt": "Which Node versions and operating systems does the CI test matrix cover?",
+      "expected": [
+        "ci-matrix"
+      ],
+      "allowed": [],
+      "delivered": [
+        "ci-matrix"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "vague-followups-isolated",
+      "category": "vague-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "Redis catalog cache",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Narrow first prompt with no common words or prefix collisions, so first-prompt recall does not pre-consume other notes."
+    },
+    {
+      "scenario": "vague-followups-isolated",
+      "category": "vague-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "What canary hold does the release checklist use?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "vague-followups-isolated",
+      "category": "vague-followup",
+      "step": 3,
+      "phase": "later",
+      "prompt": "And how do we undo it if it goes wrong?",
+      "expected": [
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [],
+      "missed": [
+        "deploy-rollback"
+      ],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "missed",
+      "note": "Relevant note shares no terms with the follow-up; recall needs conversation topic, which the hook does not keep."
+    },
+    {
+      "scenario": "vague-followups-isolated",
+      "category": "vague-followup",
+      "step": 4,
+      "phase": "later",
+      "prompt": "Why does it take that long?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "shared-vocabulary-related-isolated",
+      "category": "shared-vocabulary",
+      "step": 1,
+      "phase": "first",
+      "prompt": "Redis catalog cache",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Narrow first prompt with no common words or prefix collisions, so first-prompt recall does not pre-consume other notes."
+    },
+    {
+      "scenario": "shared-vocabulary-related-isolated",
+      "category": "shared-vocabulary",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Draft the release notes from merged pull request titles",
+      "expected": [
+        "release-notes"
+      ],
+      "allowed": [],
+      "delivered": [
+        "release-notes"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "shared-vocabulary-related-isolated",
+      "category": "shared-vocabulary",
+      "step": 3,
+      "phase": "later",
+      "prompt": "Update the onboarding checklist for new contributors",
+      "expected": [
+        "onboarding"
+      ],
+      "allowed": [],
+      "delivered": [
+        "onboarding"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "multiple-plausible-isolated",
+      "category": "multi-match",
+      "step": 1,
+      "phase": "first",
+      "prompt": "Redis catalog cache",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Narrow first prompt with no common words or prefix collisions, so first-prompt recall does not pre-consume other notes."
+    },
+    {
+      "scenario": "multiple-plausible-isolated",
+      "category": "multi-match",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do blue-green production deployments roll out and roll back?",
+      "expected": [
+        "deploy-rollout",
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollback",
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "first-prompt-prefix-collision",
+      "category": "first-prompt",
+      "step": 1,
+      "phase": "first",
+      "prompt": "Redis product listing cache invalidation",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis",
+        "logging",
+        "deploy-rollout",
+        "deploy-rollback"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "logging",
+        "deploy-rollout",
+        "deploy-rollback"
+      ],
+      "outcome": "unwanted",
+      "note": "Stemmed-prefix tier turns 'product' into product*, which also matches 'production'."
+    }
+  ],
+  "summary": {
+    "firstPrompt": {
+      "steps": 13,
+      "ok": 3,
+      "missedNotes": 0,
+      "unwantedNotes": 35
+    },
+    "later": {
+      "steps": 27,
+      "expectedNotes": 20,
+      "recalledNotes": 15,
+      "missedNotes": 1,
+      "alreadyShownNotes": 4,
+      "unwantedNotes": 1,
+      "silentSteps": 9,
+      "silentCorrect": 8,
+      "ok": 21
+    },
+    "byCategory": {
+      "multi-match": {
+        "steps": 4,
+        "ok": 3,
+        "missed": 0,
+        "alreadyShown": 1,
+        "unwanted": 0
+      },
+      "repeat": {
+        "steps": 3,
+        "ok": 3,
+        "missed": 0,
+        "alreadyShown": 0,
+        "unwanted": 0
+      },
+      "shared-vocabulary": {
+        "steps": 7,
+        "ok": 4,
+        "missed": 0,
+        "alreadyShown": 2,
+        "unwanted": 1
+      },
+      "silent": {
+        "steps": 3,
+        "ok": 3,
+        "missed": 0,
+        "alreadyShown": 0,
+        "unwanted": 0
+      },
+      "topic-switch": {
+        "steps": 4,
+        "ok": 4,
+        "missed": 0,
+        "alreadyShown": 0,
+        "unwanted": 0
+      },
+      "vague-followup": {
+        "steps": 6,
+        "ok": 4,
+        "missed": 1,
+        "alreadyShown": 1,
+        "unwanted": 0
+      }
+    }
+  }
+}
