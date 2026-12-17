@@ -24,6 +24,7 @@ import { explainQuery, formatExplainReport } from "./explain.js";
 import { parseMetadata } from "./merge.js";
 import {
   approvePendingProposal,
+  findApprovedProposalForMemory,
   findPendingProposalConflict,
   getProposal,
   listPendingProposals,
@@ -305,6 +306,19 @@ function cmdList(
   return memoryRows(rows, state.scope === null, paint);
 }
 
+function memoryProvenanceLines(
+  db: Database.Database,
+  row: { id: string; repo: string },
+): string[] {
+  const proposal = findApprovedProposalForMemory(db, row.repo, row.id);
+  if (!proposal) return [];
+  return [
+    `Proposal: ${safeOneLine(proposal.id, 120)}`,
+    `Proposer: ${safeOneLine(proposal.sourceClient, 120)}`,
+    `Approved: ${proposal.decidedAt !== null ? isoDate(proposal.decidedAt) : "-"}`,
+  ];
+}
+
 function cmdShow(
   db: Database.Database,
   state: InspectorState,
@@ -354,6 +368,7 @@ function cmdShow(
     `Accessed: ${accessed}`,
     `Tags:     ${tags.length > 0 ? tags.join(", ") : "-"}`,
     `History:  ${history} change(s)`,
+    ...memoryProvenanceLines(db, row),
     paint.dim("-".repeat(40)),
     ...row.note.split(/\r?\n/),
   ];
