@@ -1,6 +1,6 @@
 {
   "name": "fossel",
-  "version": "2.3.2",
+  "version": "3.0.0",
   "description": "Local-first MCP memory for Cursor & Claude: repo context in SQLite with hybrid keyword + semantic search, pins, PR summaries. No cloud.",
   "keywords": [
     "mcp",
