@@ -218,7 +218,7 @@
     },
     {
       "name": "propose_memory",
-      "description": "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Identical pending proposals return the existing proposal without duplicating it. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.",
+      "description": "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.",
       "inputSchema": {
         "type": "object",
         "properties": {

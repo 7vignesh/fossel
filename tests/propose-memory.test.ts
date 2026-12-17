@@ -152,6 +152,16 @@ test("propose_memory is absent from the default surface and appears with FOSSEL_
     assert.ok(schema.required?.includes("note"));
     assert.equal(schema.required?.includes("repo"), false);
     assert.equal(schema.required?.includes("sourceClient"), false);
+    const annotations = (propose.annotations ?? {}) as {
+      idempotentHint?: boolean;
+      readOnlyHint?: boolean;
+      destructiveHint?: boolean;
+    };
+    assert.equal("idempotentHint" in annotations, false);
+    assert.equal(annotations.readOnlyHint, false);
+    assert.equal(annotations.destructiveHint, false);
+    assert.match(propose.description ?? "", /deduplicate while the existing proposal is pending/);
+    assert.match(propose.description ?? "", /same note can be proposed again/);
   } finally {
     await all.close();
     all.cleanup();
@@ -226,6 +236,31 @@ test("real MCP propose_memory queues in server scope, dedupes retries, appears i
       arguments: { query: "marigold", repo: "project" },
     });
     assert.match(toolText(recalled), /Run the marigold accessibility smoke test before tagging/);
+
+    const afterApproval = await s.client.callTool({
+      name: "propose_memory",
+      arguments: { note, type: "convention", tags: ["Release", "smoke"] },
+    });
+    assert.notEqual((afterApproval as { isError?: boolean }).isError, true);
+    const secondId = /Queued memory proposal ([A-Za-z0-9_-]+) for project/.exec(toolText(afterApproval))?.[1];
+    assert.ok(secondId, toolText(afterApproval));
+    assert.notEqual(secondId, id);
+    assert.equal(proposals(s.dbPath).length, 2);
+    assert.equal(proposals(s.dbPath).find((row) => row.id === secondId)?.status, "pending");
+
+    const afterReject = runCli(s.workspace, s.dbPath, `reject ${secondId}\ny\nquit\n`);
+    assert.equal(afterReject.status, 0, afterReject.stderr);
+    assert.match(afterReject.stdout, /Rejected proposal; no memory was created/);
+    const proposalAfterReject = await s.client.callTool({
+      name: "propose_memory",
+      arguments: { note, type: "convention", tags: ["Release", "smoke"] },
+    });
+    const thirdId = /Queued memory proposal ([A-Za-z0-9_-]+) for project/.exec(toolText(proposalAfterReject))?.[1];
+    assert.ok(thirdId, toolText(proposalAfterReject));
+    assert.notEqual(thirdId, id);
+    assert.notEqual(thirdId, secondId);
+    assert.equal(proposals(s.dbPath).length, 3);
+    assert.equal(proposals(s.dbPath).find((row) => row.id === thirdId)?.status, "pending");
   } finally {
     await s.close();
     s.cleanup();

@@ -968,7 +968,7 @@ MCP-connected coding agents can queue a pending proposal without Stop hooks when
 }
 ```
 
-Or run the server directly with `FOSSEL_TOOLS=all npx -y fossel`. `propose_memory` accepts a required `note` and optional `type` and `tags`; the repository scope and source client are resolved on the server, so tool arguments cannot override them. It queues through the same pending store for validation, secret scrubbing, rejection and deduplication. Responses distinguish a queued proposal, an already-pending duplicate, and a rejected candidate, include the proposal ID when one exists, and direct the agent to `fossel inspect` for explicit approval or rejection. Pending proposals stay out of recall, search and exports until approved; direct saving with `remember` is unchanged.
+Or run the server directly with `FOSSEL_TOOLS=all npx -y fossel`. `propose_memory` accepts a required `note` and optional `type` and `tags`; the repository scope and source client are resolved on the server, so tool arguments cannot override them. It queues through the same pending store for validation, secret scrubbing, rejection and deduplication. Responses distinguish a queued proposal, an already-pending duplicate, and a rejected candidate, include the proposal ID when one exists, and direct the agent to `fossel inspect` for explicit approval or rejection. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until approved; direct saving with `remember` is unchanged.
 
 #### Live proposal-capture acceptance
 

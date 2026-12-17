@@ -16,7 +16,7 @@ const proposeMemoryInputSchema = {
 };
 
 export const PROPOSE_MEMORY_DESCRIPTION =
-  "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Identical pending proposals return the existing proposal without duplicating it. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.";
+  "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.";
 
 function formatTags(tags: string[]): string {
   return tags.length > 0 ? tags.join(", ") : "none";
@@ -40,7 +40,7 @@ function formatProposalOutcome(
       isError: false,
       text:
         `Duplicate pending memory proposal ${result.proposal.id} for ${repo}; ` +
-        "no new proposal was queued. Review, approve or reject it in fossel inspect.",
+        "no new proposal was queued while it is pending. Review, approve or reject it in fossel inspect; after a decision the note can be proposed again.",
     };
   }
   return {
@@ -60,7 +60,6 @@ export function registerProposeMemoryTool(server: McpServer): void {
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
         openWorldHint: false,
       },
     },
