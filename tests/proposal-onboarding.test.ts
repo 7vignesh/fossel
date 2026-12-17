@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import { closeDb } from "../src/db/client.js";
+import { MAX_CONFIG_FILE_BYTES } from "../src/lib/config-inspection.js";
 import { proposalCaptureEnabled } from "../src/lib/proposal-capture.js";
 import { submitPendingProposal } from "../src/lib/proposals.js";
 import { createTestDb, insertMemory } from "./helpers.js";
@@ -114,6 +115,41 @@ test("fossel init --capture-proposals writes safe repository-root opt-in and sta
     assert.equal(directory.status, 0, directory.stderr);
     assert.match(directory.stdout, /Warning: .*not a regular file; left unchanged/);
     assert.equal(statSync(configPath).isDirectory(), true);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("init --capture-proposals refuses a merge that would exceed the config reader limit", () => {
+  const s = setupProject();
+  try {
+    const configPath = join(s.repo, ".fossel", "config.json");
+    mkdirSync(join(s.repo, ".fossel"), { recursive: true });
+    const originalFor = (padLength: number) =>
+      JSON.stringify({ pad: "x".repeat(padLength), captureProposals: false });
+    const mergedFor = (padLength: number) =>
+      `${JSON.stringify({ pad: "x".repeat(padLength), captureProposals: true }, null, 2)}\n`;
+    let padLength = MAX_CONFIG_FILE_BYTES;
+    let originalText = originalFor(padLength);
+    while (Buffer.byteLength(originalText, "utf8") > MAX_CONFIG_FILE_BYTES) {
+      padLength -= 1;
+      originalText = originalFor(padLength);
+    }
+    while (Buffer.byteLength(mergedFor(padLength), "utf8") <= MAX_CONFIG_FILE_BYTES) {
+      padLength += 1;
+      originalText = originalFor(padLength);
+    }
+    assert.ok(Buffer.byteLength(originalText, "utf8") <= MAX_CONFIG_FILE_BYTES);
+    assert.ok(Buffer.byteLength(mergedFor(padLength), "utf8") > MAX_CONFIG_FILE_BYTES);
+    writeFileSync(configPath, originalText);
+    const before = readFileSync(configPath);
+
+    const result = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--capture-proposals"], s.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Warning: .*would exceed the 256 KiB config limit after merge; left unchanged/);
+    assert.doesNotMatch(result.stdout, /Enabled proposal capture|already enabled|Capture works with/);
+    assert.deepEqual(readFileSync(configPath), before, "oversized merged config leaves original bytes unchanged");
+    assert.equal(proposalCaptureEnabled(s.repo), false);
   } finally {
     s.cleanup();
   }

@@ -9,8 +9,8 @@ All notable changes to Fossel are recorded in this file.
 - **Make proposal capture and review discoverable from `init` and `inspect` (#208).**
   `fossel init --capture-proposals` writes or merges `captureProposals: true` in
   the repository-root `.fossel/config.json` without clobbering unrelated keys;
-  it is idempotent and leaves malformed, symlinked or non-regular config
-  untouched with a warning. Plain `init` stays default-off and no global capture
+  it is idempotent and leaves malformed, symlinked, non-regular or
+  merge-overflowing (>256 KiB UTF-8) config untouched with a warning. Plain `init` stays default-off and no global capture
   setting is added. The `fossel inspect` banner now includes the pending
   proposal count for the current scope and points to `proposals` (or to
   `repo <key>` in all-repos scope) when proposals are waiting. Explicit approval

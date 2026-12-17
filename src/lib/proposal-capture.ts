@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, lstatSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { readConfigFile } from "./config-inspection.js";
+import { MAX_CONFIG_FILE_BYTES, readConfigFile } from "./config-inspection.js";
 import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
 import { resolveRepo } from "./repo.js";
@@ -62,11 +62,24 @@ export type ProposalCaptureConfigResult =
   | { status: "unchanged"; path: string }
   | { status: "skipped"; path: string; message: string };
 
-function writeProposalCaptureConfig(path: string, value: Record<string, unknown>, mode: number): void {
+function serializeProposalCaptureConfig(value: Record<string, unknown>): string | null {
+  const text = `${JSON.stringify(value, null, 2)}\n`;
+  return Buffer.byteLength(text, "utf8") <= MAX_CONFIG_FILE_BYTES ? text : null;
+}
+
+function captureConfigTooLarge(path: string): ProposalCaptureConfigResult {
+  return {
+    status: "skipped",
+    path,
+    message: `${path} would exceed the ${MAX_CONFIG_FILE_BYTES / 1024} KiB config limit after merge; left unchanged.`,
+  };
+}
+
+function writeProposalCaptureConfig(path: string, text: string, mode: number): void {
   const temp = `${path}.fossel-${randomUUID()}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode });
+    writeFileSync(temp, text, { encoding: "utf8", flag: "wx", mode });
     renameSync(temp, path);
   } finally {
     rmSync(temp, { force: true });
@@ -122,15 +135,19 @@ export function installProposalCaptureConfig(cwd: string): ProposalCaptureConfig
     if (parsed.captureProposals === true) {
       return { status: "unchanged", path };
     }
+    const merged = serializeProposalCaptureConfig({ ...parsed, captureProposals: true });
+    if (merged === null) return captureConfigTooLarge(path);
     try {
-      writeProposalCaptureConfig(path, { ...parsed, captureProposals: true }, (entry.mode & 0o777) || 0o600);
+      writeProposalCaptureConfig(path, merged, (entry.mode & 0o777) || 0o600);
     } catch {
       return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
     }
     return { status: "written", path };
   }
+  const created = serializeProposalCaptureConfig({ captureProposals: true });
+  if (created === null) return captureConfigTooLarge(path);
   try {
-    writeProposalCaptureConfig(path, { captureProposals: true }, 0o600);
+    writeProposalCaptureConfig(path, created, 0o600);
   } catch {
     return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
   }
