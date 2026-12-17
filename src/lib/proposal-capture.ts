@@ -154,18 +154,23 @@ export function installProposalCaptureConfig(cwd: string): ProposalCaptureConfig
   return { status: "written", path };
 }
 
-/** Repository-scoped, default-off opt-in from <repo root>/.fossel/config.json. */
-export function proposalCaptureEnabled(checkoutCwd: string): boolean {
+/** Literal `true` for one key in <repo root>/.fossel/config.json; anything else is off. */
+export function repositoryConfigFlag(checkoutCwd: string, key: string): boolean {
   try {
     if (!validCheckoutDirectory(checkoutCwd)) return false;
     const root = repositoryRoot(checkoutCwd);
     const config = readConfigFile(join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH));
     if (config.status !== "read" || !config.text) return false;
     const parsed: unknown = JSON.parse(config.text);
-    return isPlainObject(parsed) && parsed.captureProposals === true;
+    return isPlainObject(parsed) && parsed[key] === true;
   } catch {
     return false;
   }
+}
+
+/** Repository-scoped, default-off opt-in from <repo root>/.fossel/config.json. */
+export function proposalCaptureEnabled(checkoutCwd: string): boolean {
+  return repositoryConfigFlag(checkoutCwd, "captureProposals");
 }
 
 /**

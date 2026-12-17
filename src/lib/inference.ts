@@ -108,7 +108,7 @@ const TAG_KEYWORDS: Array<{ tag: string; pattern: RegExp }> = [
   { tag: "docs", pattern: /\b(?:docs|documentation|readme)\b/i },
 ];
 
-const STOP_WORDS = new Set([
+export const STOP_WORDS = new Set([
   "the","a","an","and","or","but","is","are","was","were","be","been","being",
   "to","of","in","on","for","with","by","at","from","as","that","this","it",
   "we","our","you","your","i","my","they","their","them","he","she","his","her",
