@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **Proposal decision history in `fossel inspect` (#219).** The read-only `proposal-history [n]` command lists recent approved, rejected and duplicate proposals for the selected repository, newest-first with deterministic tie-breaking and bounded output (default 20, at most 200). Each row shows status, decision date, proposal id, terminal-safe note preview and any recorded memory id, which is treated as a historical reference because the memory may have been deleted or superseded later. Use `proposal <id>` for full details. Reading history changes no stored records or access counts; all-repositories scope asks for a repo. No schema migration, export change or MCP tool change.
+
 ## [3.2.0] - 2026-12-18 - Selective propose_memory opt-in and proposal match previews
 
 Fossel 3.2 makes it easy to expose `propose_memory` without enabling every extended tool: set `FOSSEL_TOOLS=core,propose_memory` to serve the five default tools plus `propose_memory`, while `FOSSEL_TOOLS=all` still exposes all 18. Proposal review in `fossel inspect` also previews duplicate and related live memories for pending proposals so you can see what Fossel already knows before approving.

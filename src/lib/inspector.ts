@@ -26,7 +26,9 @@ import {
   approvePendingProposal,
   getProposal,
   listPendingProposals,
+  listProposalHistory,
   rejectPendingProposal,
+  type PendingProposal,
   type ProposalDecisionResult,
 } from "./proposals.js";
 import { listRepos } from "./repo.js";
@@ -80,6 +82,7 @@ export const INSPECTOR_HELP = [
   "  delete <id>         delete a memory after a y/N confirmation",
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
+  `  proposal-history [n] recent decided proposals in scope (default ${DEFAULT_LIST_LIMIT})`,
   "  approve <id>        approve a pending proposal after a y/N confirmation",
   "  reject <id>         reject a pending proposal after a y/N confirmation",
   "  help                show this list",
@@ -412,6 +415,10 @@ function confirmDelete(db: Database.Database, state: InspectorState, answer: str
 
 const PROPOSAL_SCOPE_MESSAGE =
   "Proposal review needs one repo. Run `repo <key>` first (see `repos`).";
+const PROPOSAL_HISTORY_SCOPE_MESSAGE =
+  "Proposal history needs one repo. Run `repo <key>` first (see `repos`).";
+const PROPOSAL_HISTORY_FOOTER =
+  "Memory IDs are historical references; a memory may have since been deleted or superseded. Use `proposal <id>` for full details.";
 
 function cmdProposals(
   db: Database.Database,
@@ -502,6 +509,43 @@ function cmdProposal(
     paint.dim("-".repeat(40)),
     ...safeMultiline(proposal.note),
     ...proposalLiveMatchLines(db, proposal),
+  ];
+}
+
+function proposalHistoryMemory(proposal: PendingProposal): string {
+  if (proposal.memoryRowId === null) return "-";
+  return proposal.memoryId
+    ? memoryReference(proposal.memoryRowId, proposal.memoryId)
+    : String(proposal.memoryRowId);
+}
+
+function cmdProposalHistory(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [PROPOSAL_HISTORY_SCOPE_MESSAGE];
+  const requested = positiveInt(arg, DEFAULT_LIST_LIMIT);
+  if (typeof requested === "string") return [requested];
+  const limit = Math.min(requested, MAX_LIST_LIMIT);
+  const proposals = listProposalHistory(db, state.scope, limit);
+  if (proposals.length === 0) {
+    return [`No proposal history in ${safeOneLine(state.scope, 120)}.`];
+  }
+  return [
+    ...table(
+      ["status", "decided", "id", "memory", "note"],
+      proposals.map((proposal) => [
+        safeOneLine(proposal.status, 20),
+        proposal.decidedAt !== null ? isoDate(proposal.decidedAt) : "-",
+        safeOneLine(proposal.id, 80),
+        proposalHistoryMemory(proposal),
+        safeOneLine(proposal.note, 60),
+      ]),
+      paint,
+    ),
+    PROPOSAL_HISTORY_FOOTER,
   ];
 }
 
@@ -640,6 +684,8 @@ export function runInspectorCommand(
         return { lines: cmdProposals(db, state, paint), quit: false };
       case "proposal":
         return { lines: cmdProposal(db, state, arg, paint), quit: false };
+      case "proposal-history":
+        return { lines: cmdProposalHistory(db, state, arg, paint), quit: false };
       case "approve":
         return { lines: cmdProposalDecision(db, state, arg, "approve", paint), quit: false };
       case "reject":

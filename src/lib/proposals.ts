@@ -417,6 +417,29 @@ export function listPendingProposals(
   return rows.map(toPendingProposal);
 }
 
+/** Return recently decided proposals for one repository, newest first. */
+export function listProposalHistory(
+  db: Database.Database,
+  repository: unknown,
+  limit = 20,
+): PendingProposal[] {
+  const repo = normalizeRepository(repository);
+  if (!repo) throw new Error("Invalid repository scope.");
+  if (!Number.isInteger(limit) || limit < 1) throw new Error("Invalid history limit.");
+  const rows = db
+    .prepare(
+      `
+        SELECT ${PROPOSAL_COLUMNS}
+        FROM memory_proposals
+        WHERE repo = ? AND status <> 'pending' AND decided_at IS NOT NULL
+        ORDER BY decided_at DESC, rowid DESC
+        LIMIT ?
+      `,
+    )
+    .all(repo, limit) as StoredRow[];
+  return rows.map(toPendingProposal);
+}
+
 /** Return one proposal in the repository scope, regardless of decision state. */
 export function getProposal(
   db: Database.Database,
