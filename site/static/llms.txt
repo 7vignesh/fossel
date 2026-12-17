@@ -21,7 +21,7 @@ To set Fossel up for the user, from inside their repository:
 
 ## MCP tools
 
-Default surface (five tools; set `FOSSEL_TOOLS=all` for all 17):
+Default surface (five tools; set `FOSSEL_TOOLS=all` for all 18):
 
 - `get_context`: pinned, recent and query-matching memories for the current repo. Call at session start and before non-trivial work. Each memory carries a provenance tag such as `[claude-code · 8m ago]`, and the output starts with a receipt line such as `Loaded 5 memories (3 claude-code, 2 codex) · newest 8m ago`.
 - `search_memory`: full-text search, optionally across all repos.
@@ -29,7 +29,9 @@ Default surface (five tools; set `FOSSEL_TOOLS=all` for all 17):
 - `supersede_memory`: retire an outdated memory (a tombstone, history kept), optionally pointing at its replacement.
 - `delete_memory`: remove a memory saved by mistake.
 
-Maintenance tools with `FOSSEL_TOOLS=all`: `resolve_repo`, `dedupe_repo`, `consolidate_memory`, `store_context`, `get_repo_context`, `update_memory`, `pin_memory`, `unpin_memory`, `summarize_repo_context`, `list_repos`, `export_memories`, `import_memories`.
+Optional tools with `FOSSEL_TOOLS=all`: `propose_memory`, `resolve_repo`, `dedupe_repo`, `consolidate_memory`, `store_context`, `get_repo_context`, `update_memory`, `pin_memory`, `unpin_memory`, `summarize_repo_context`, `list_repos`, `export_memories`, `import_memories`.
+
+`propose_memory` queues a pending repository memory proposal for explicit review in `fossel inspect` without saving it live; it accepts `note` and optional `type`/`tags`, resolves repo and source server-side, and requires `FOSSEL_TOOLS=all`. Identical submissions deduplicate while the existing proposal is pending; after approval or rejection the same note can be proposed again.
 
 What to save: durable facts only (stated conventions and decisions, corrections, non-obvious root causes and fixes). Not task progress, plans, one-off commands, guesses or secrets.
 
@@ -53,7 +55,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 
 - `FOSSEL_DB_PATH`: database file (default `~/.fossel/memory.db`).
 - `FOSSEL_WORKSPACE`: project root for repo detection when the client starts the server elsewhere.
-- `FOSSEL_TOOLS`: `all` exposes all 17 tools; default is the five core tools.
+- `FOSSEL_TOOLS`: `all` exposes all 18 tools (including `propose_memory`); default is the five core tools.
 - `FOSSEL_AGENT`: name recorded as a memory's `source_agent`. By default it comes from the MCP client name (`claude-code`, `codex`, `cursor`, `pi`).
 - `FOSSEL_EMBEDDINGS`: `1` adds the built-in local vector search (no model, no network) to keyword search.
 - `FOSSEL_EMBEDDER_CMD`: optional external embedder command (stdin text, stdout JSON vector); only used when `FOSSEL_EMBEDDINGS` is on.

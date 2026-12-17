@@ -23,6 +23,7 @@ import {
   registerExportMemoriesTool,
   registerImportMemoriesTool,
 } from "./tools/portability.js";
+import { registerProposeMemoryTool } from "./tools/propose.js";
 import { registerRememberTool } from "./tools/remember.js";
 import { registerResolveRepoTool } from "./tools/resolve-repo.js";
 import { registerSearchMemoryTool } from "./tools/search.js";
@@ -51,6 +52,7 @@ const CORE_TOOL_REGISTRARS: ToolRegistrar[] = [
 // Power-user and maintenance tools, available with FOSSEL_TOOLS=all.
 const ALL_TOOL_REGISTRARS: ToolRegistrar[] = [
   ...CORE_TOOL_REGISTRARS,
+  registerProposeMemoryTool,
   registerResolveRepoTool,
   registerDedupeRepoTool,
   registerConsolidateTool,
@@ -132,7 +134,7 @@ export async function startServer(): Promise<void> {
   );
 
   // Keep the default surface small so agents can choose reliably. Set
-  // FOSSEL_TOOLS=all to expose the full 17-tool maintenance/power-user set.
+  // FOSSEL_TOOLS=all to expose the full 18-tool maintenance/power-user set.
   const registrars =
     resolveToolSurface(process.env.FOSSEL_TOOLS) === "all"
       ? ALL_TOOL_REGISTRARS

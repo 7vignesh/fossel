@@ -4,6 +4,10 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **MCP `propose_memory` tool (#211).** MCP-connected agents can queue a pending repository memory proposal with a required `note` and optional `type`/`tags` when `FOSSEL_TOOLS=all` is set. Repository scope and source client are resolved server-side and cannot be overridden by tool arguments; the existing pending store handles validation, secret handling and pending deduplication. Responses distinguish queued, duplicate-pending and rejected outcomes, include the proposal ID when available, and direct review to `fossel inspect`; identical submissions deduplicate while the existing proposal is pending, and after a decision the same note can be proposed again as a new pending proposal. Pending proposals stay out of live retrieval until explicitly approved. Default five-tool surface and direct `remember` behavior are unchanged.
+
 ## [3.0.0] - 2026-12-17 - Opt-in memory proposals and inspect review
 
 Fossel 3.0 adds **opt-in memory proposals** for hooks-only Claude Code and Codex sessions. An agent can propose durable repository knowledge from its Stop message, and you review, approve or reject it in `fossel inspect`. Nothing becomes a live memory until you explicitly approve it.

@@ -907,12 +907,12 @@
         <div class="stat-lbl">cloud calls</div>
       </div>
       <div>
-        <div class="stat-num"><em>739</em></div>
+        <div class="stat-num"><em>742</em></div>
         <div class="stat-lbl">tests · CI gated</div>
       </div>
       <div>
         <div class="stat-num"><em>5</em></div>
-        <div class="stat-lbl">core MCP tools · 17 in all</div>
+        <div class="stat-lbl">core MCP tools · 18 in all</div>
       </div>
     </div>
     <p class="stats-note">Measured on an i5-1135G7, Node 22: 0.76 ms p50 search over 1,000 memories, 93.9% hit@5 on 33 queries. Latency varies by run, and paraphrase and synonym queries are the weak spot. <a href="https://github.com/7vignesh/fossel/tree/main/bench">Method and results</a></p>
@@ -1141,7 +1141,7 @@ and 401 redirects to /login</pre>
 
     <div class="head-row">
       <h2 class="display">Two tools daily.<br>The rest on tap.</h2>
-      <p><code>remember</code> and <code>get_context</code> are all you need. The server loads five core tools by default. Set <code>FOSSEL_TOOLS=all</code> to add the other twelve. <code>fossel doctor</code> is a command, not a tool.</p>
+      <p><code>remember</code> and <code>get_context</code> are all you need. The server loads five core tools by default. Set <code>FOSSEL_TOOLS=all</code> to add the other thirteen. <code>fossel doctor</code> is a command, not a tool.</p>
     </div>
 
     <div class="tool-grid" role="tablist" aria-label="Fossel MCP tools">
@@ -1150,6 +1150,7 @@ and 401 redirects to /login</pre>
       <button class="tool fade-in" data-tool="search_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">search_memory</span><span class="tool-status new">core</span></button>
       <button class="tool fade-in" data-tool="supersede_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">supersede_memory</span><span class="tool-status new">core</span></button>
       <button class="tool fade-in" data-tool="delete_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">delete_memory</span><span class="tool-status new">core</span></button>
+      <button class="tool fade-in" data-tool="propose_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">propose_memory</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="consolidate_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">consolidate_memory</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="export_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">export_memories</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="import_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">import_memories</span><span class="tool-status">all</span></button>
@@ -1270,6 +1271,11 @@ const TOOL_INFO = {
     tag: 'core',
     desc: 'Save a memory using only a natural-language note. Fossel infers the memory type, generates 2–5 tags, resolves the repo, grounds relative dates, extracts entities, merges near-duplicates, and flags related memories so contradictions can be reconciled.',
     example: '<span class="cmt"># in chat</span>\nremember: <span class="accent">JWT lives in localStorage; 401 → /login</span>'
+  },
+  propose_memory: {
+    tag: 'all',
+    desc: 'Queue a pending memory proposal for explicit review in fossel inspect without saving a live memory. The server resolves repo and source client; duplicate pending proposals return the existing proposal.',
+    example: 'propose_memory({ note: <span class="accent">"Run the release smoke test before tagging"</span>,\n  type: <span class="accent">"convention"</span>, tags: <span class="accent">["release"]</span> })\n<span class="cmt"># → Queued proposal <id>; approve or reject in fossel inspect</span>'
   },
   get_context: {
     tag: 'core',

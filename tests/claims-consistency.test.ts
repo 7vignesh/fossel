@@ -59,9 +59,9 @@ test("no page states a Node minimum other than 20", () => {
 
 // --- tool counts ------------------------------------------------------------
 
-test("tool counts in the source are what the copy says (5 core, 17 total)", () => {
+test("tool counts in the source are what the copy says (5 core, 18 total)", () => {
   assert.equal(CORE_TOOL_NAMES.length, 5);
-  assert.equal(ALL_TOOL_NAMES.length, 17);
+  assert.equal(ALL_TOOL_NAMES.length, 18);
 });
 
 test("landing page renders one pill per tool and labels exactly the core ones", () => {
@@ -78,15 +78,15 @@ test("landing page renders one pill per tool and labels exactly the core ones", 
   assert.ok(pills.every((p) => p.status === "core" || p.status === "all"));
 });
 
-test("every page explains 5 core by default and 17 with FOSSEL_TOOLS=all", () => {
-  assert.match(landing, /<em>5<\/em><\/div>\s*<div class="stat-lbl">core MCP tools · 17 in all/);
+test("every page explains 5 core by default and 18 with FOSSEL_TOOLS=all", () => {
+  assert.match(landing, /<em>5<\/em><\/div>\s*<div class="stat-lbl">core MCP tools · 18 in all/);
   assert.doesNotMatch(landing, /<em>12<\/em>/);
   assert.match(landing, /five core tools by default/);
   assert.match(landing, /FOSSEL_TOOLS=all/);
-  assert.match(readme, /five core tools[^\n]*FOSSEL_TOOLS=all[^\n]*all 17/);
-  assert.match(docsTools, /five core tools by default[^\n]*all 17 with <code>FOSSEL_TOOLS=all/);
-  assert.match(docsCli, /FOSSEL_TOOLS[^\n]*all 17 tools/);
-  assert.match(llms, /five tools; set `FOSSEL_TOOLS=all` for all 17/);
+  assert.match(readme, /five core tools[^\n]*FOSSEL_TOOLS=all[^\n]*all 18/);
+  assert.match(docsTools, /five core tools by default[^\n]*all 18 with <code>FOSSEL_TOOLS=all/);
+  assert.match(docsCli, /FOSSEL_TOOLS[^\n]*all 18 tools/);
+  assert.match(llms, /five tools; set `FOSSEL_TOOLS=all` for all 18/);
   for (const name of CORE_TOOL_NAMES) {
     assert.ok(readme.includes(`\`${name}\``), `README is missing ${name}`);
   }

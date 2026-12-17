@@ -404,11 +404,12 @@ The tool never auto-edits or auto-deletes; it flags and the model judges.
 
 ## Advanced mode
 
-Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 17.
+Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 18.
 
 | Tool | Purpose |
 |------|---------|
 | `remember` | Save a memory in natural language — auto-infers type, tags, and repo |
+| `propose_memory` | Queue a pending memory proposal for review in `fossel inspect` without saving it live (requires `FOSSEL_TOOLS=all`) |
 | `store_context` | Store a memory in explicit form with `type`, `note`, and `tags` |
 | `get_context` | Retrieve relevant memories, pinned first then recent |
 | `search_memory` | FTS search across notes, optional repo filter |
@@ -948,6 +949,27 @@ Capture requires an existing hook session record for the payload's `session_id` 
 
 The first Stop still emits the existing one-shot continuation reminder, and capturing a proposal does not count as memory activity. When capture is opted in for Claude Code or Codex, that reminder also explains when to propose a durable repo fact, how to emit the marker (including when MCP `remember` is unavailable), and that one-off work should be skipped by emitting no block; the extra text is absent by default and for unsupported clients, and the reminder is still emitted at most once. A subsequent Stop with `stop_hook_active: true` (the assistant's message after that reminder) can also be captured silently from its new `last_assistant_message`, but Fossel never emits another reminder or continuation from an active Stop. All candidate parsing, scope checks and storage failures fail open: the hook exits 0, emits no diagnostics and queues no proposal. If the session-state claim cannot be saved, no proposal is queued; if the database write fails, the claim is rolled back for a later retry. `fossel inspect` remains the only approval path. Approval keeps the M2.2 behavior: no capture-checkout provenance is stored, so the new memory records no checkout-dependent file references (ordinary MCP `remember` still does). Capture provenance can be added separately.
 
+#### Proposing from MCP (`propose_memory`)
+
+MCP-connected coding agents can queue a pending proposal without Stop hooks when the optional `propose_memory` tool is enabled. It is not part of the default five-tool surface; enable it with the existing `FOSSEL_TOOLS=all` setting in the MCP server environment:
+
+```json
+{
+  "mcpServers": {
+    "fossel": {
+      "command": "npx",
+      "args": ["-y", "fossel"],
+      "env": {
+        "FOSSEL_WORKSPACE": "${workspaceFolder}",
+        "FOSSEL_TOOLS": "all"
+      }
+    }
+  }
+}
+```
+
+Or run the server directly with `FOSSEL_TOOLS=all npx -y fossel`. `propose_memory` accepts a required `note` and optional `type` and `tags`; the repository scope and source client are resolved on the server, so tool arguments cannot override them. It queues through the same pending store for validation, secret scrubbing, rejection and deduplication. Responses distinguish a queued proposal, an already-pending duplicate, and a rejected candidate, include the proposal ID when one exists, and direct the agent to `fossel inspect` for explicit approval or rejection. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until approved; direct saving with `remember` is unchanged.
+
 #### Live proposal-capture acceptance
 
 Use a disposable project (`fossel-verify.*` under the real home or temp dir), isolated `HOME`/`CODEX_HOME`, `FOSSEL_DB_PATH`, and `FOSSEL_HOOK_STATE_DIR`, plus a local build. Never copy real credentials or trust records, and never modify a real user's client settings or trust. Add and commit `.fossel/config.json` with `{"captureProposals": true}` before starting the session. Fixture runs (direct `fossel hook` payloads, tests, and built-CLI fixture checks) prove the command and parser only; they do not prove client trust, hook execution or model behavior.
@@ -1145,7 +1167,7 @@ npm run ci           # typecheck + tests + build + smoke
 - **Search:** FTS5 keyword search by default. `FOSSEL_EMBEDDINGS=1` adds the built-in
   local vector search (no model, no network). `FOSSEL_EMBEDDER_CMD` optionally swaps
   in your own embedding command (see below).
-- **Tools:** five core tools by default; `FOSSEL_TOOLS=all` exposes all 17.
+- **Tools:** five core tools by default; `FOSSEL_TOOLS=all` exposes all 18 (including `propose_memory`).
 - **Node.js:** 20 or newer.
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.
