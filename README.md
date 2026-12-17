@@ -919,6 +919,18 @@ Codex `SessionStart` sources `startup`, `clear` and `fork` reset that session's 
 
 Codex delivery is bounded before shown IDs and access counts are committed. A partially included oversized memory counts as delivered, with its provenance/advisories and a truncation marker retained; completely omitted memories stay eligible for the first substantive prompt and receive no access increment. Codex saves delivery state before recording access or emitting context. A failed state save returns `{}` without access increments and can recover on a later invocation. Filesystem state, SQLite access tracking and stdout are not an atomic transaction: a crash or database/output failure after saving state can suppress a later retry even if context was not received. No inter-process delivery lock is introduced.
 
+#### Topic-aware recall for later Codex prompts (opt-in)
+
+By default Codex recalls at startup and once on the first substantive prompt. To also recall on later prompts when the topic changes, add the literal boolean to the repository-root `.fossel/config.json` (the same file and reader as `captureProposals`; missing, false, non-boolean, malformed or oversized config leaves it off):
+
+```json
+{
+  "topicRecall": true
+}
+```
+
+After the first substantive prompt, each later substantive `codex:UserPromptSubmit` prompt runs the same local search-only retrieval and returns a memory only if it shares at least two distinctive terms with the prompt and was not already shown in the session. Output is limited to 3 memories and 2,500 characters with the usual untrusted-memory framing; irrelevant, repeated and acknowledgement prompts return `{}`. Startup and first-prompt behavior are unchanged, pending proposals stay out, raw prompts are not persisted, and there is no LLM or network call. State is saved before access is recorded; any failure returns `{}`. This is Codex only; Claude Code, Cursor and Kiro keep one-shot first-prompt recall. It is verified with real hook-CLI fixtures; live Codex acceptance is pending.
+
 Codex installation is opt-in through `init --hooks --codex`; unfiltered `init --hooks` still installs only Claude Code, Cursor and Kiro hooks. Review and trust manually configured Codex hooks through `/hooks` as required by your client; Fossel does not grant trust. MCP registration, hook registration and actual trusted execution are separate. The protocol is verified with synthetic fixtures, the real CLI, and one maintainer session on Windows x64; Linux/macOS live runs were not performed. See [Manual live Codex verification](#manual-live-codex-verification) for the evidence and limits. Reference: [official Codex hooks contract](https://developers.openai.com/codex/hooks/), consulted 2026-12-13.
 
 #### Proposal capture from Stop messages (opt-in, Claude Code and Codex)

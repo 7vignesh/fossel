@@ -24,6 +24,12 @@ import {
 } from "./proposal-capture.js";
 import { resolveRepo } from "./repo.js";
 import { fetchSourceAgents } from "./source-agent.js";
+import {
+  selectTopicRecallRows,
+  TOPIC_RECALL_CANDIDATES,
+  TOPIC_RECALL_TEXT_LIMIT,
+  topicRecallEnabled,
+} from "./topic-recall.js";
 import { MEMORY_CONTEXT_CLOSE } from "./untrusted.js";
 import { takeUpdateNotice, type UpdateNoticeOptions } from "./update-notice.js";
 import { getWorkspaceRoot } from "./workspace.js";
@@ -394,6 +400,36 @@ function hasMemoryActivitySince(
 }
 
 /**
+ * Codex later-prompt recall for opted-in repositories. Runs only after the
+ * first-prompt recall, delivers a small bounded set of fresh, clearly related
+ * memories, and saves state before recording access.
+ */
+function codexTopicRecall(
+  db: Database.Database,
+  state: HookSessionState,
+  cwd: string,
+  prompt: string,
+  eventName: string,
+  stateDir: string | undefined,
+): string | null {
+  if (!isSubstantivePrompt(prompt) || !topicRecallEnabled(cwd)) return null;
+  const repo = resolveRepo(cwd, db).canonical;
+  const rows = fetchRepoContext(db, repo, TOPIC_RECALL_CANDIDATES, prompt, {
+    cwd,
+    searchOnly: true,
+    recordAccess: false,
+  });
+  const selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds);
+  if (selected.length === 0) return null;
+  const delivered = formatRows(db, repo, cwd, selected, undefined, TOPIC_RECALL_TEXT_LIMIT);
+  if (!delivered.text || delivered.deliveredIds.length === 0) return null;
+  state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
+  if (!saveHookState(state, stateDir)) return null;
+  recordAccess(db, delivered.deliveredIds);
+  return codexContextOutput(eventName, delivered.text);
+}
+
+/**
  * Return exact protocol stdout, or no action (null for existing clients, {} for Codex).
  */
 export function runHook(options: RunHookOptions): string | null {
@@ -578,8 +614,13 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     if (kind === "prompt_submit") {
-      if (client === "cursor" || state.promptRecallDone) {
+      if (client === "cursor") {
         return null;
+      }
+      if (state.promptRecallDone) {
+        return codex
+          ? codexTopicRecall(db, state, cwd, payload.prompt as string, eventName, options.stateDir)
+          : null;
       }
       const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (!isSubstantivePrompt(prompt)) {
