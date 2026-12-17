@@ -499,6 +499,33 @@ export function listProposalHistory(
 }
 
 /**
+ * Return the approved proposal that created one live memory, matching both
+ * repository and stable memory id. Numeric row ids are not used because
+ * SQLite may reuse them after deletion.
+ */
+export function findApprovedProposalForMemory(
+  db: Database.Database,
+  repository: unknown,
+  memoryId: unknown,
+): PendingProposal | null {
+  const repo = normalizeRepository(repository);
+  const stableId = typeof memoryId === "string" ? memoryId.trim() : "";
+  if (!repo || !stableId) return null;
+  const row = db
+    .prepare(
+      `
+        SELECT ${PROPOSAL_COLUMNS}
+        FROM memory_proposals
+        WHERE repo = ? AND memory_id = ? AND status = 'approved'
+        ORDER BY decided_at DESC, rowid DESC
+        LIMIT 1
+      `,
+    )
+    .get(repo, stableId) as StoredRow | undefined;
+  return row ? toPendingProposal(row) : null;
+}
+
+/**
  * Revise one pending proposal's note in place. Preserves the id, repo, type,
  * tags, source client and creation time. Only pending rows whose note still
  * matches the previewed text can be revised. The proposal remains pending.

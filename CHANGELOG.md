@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **Approved-proposal provenance on live memory detail (#225).** `fossel inspect`'s `show <id>` now labels a live memory created by an approved proposal with `Proposal: <id>` (open with `proposal <id>`), `Proposer: <source client>` and `Approved: <date>`. Matching uses the stable memory ID and repository, so reused numeric row IDs, stale references and cross-repo records are ignored, and duplicate proposals never appear as origins. Ordinary `remember` writes stay unchanged; detail output is read-only, terminal-safe, and leaves access counts, retrieval ranking, exports and MCP responses unchanged. No schema migration.
+
 ## [3.3.0] - 2026-12-18 - Proposal history and pending-note revision in fossel inspect
 
 Fossel 3.3 adds two terminal review tools to `fossel inspect`: `proposal-history [n]` shows recent approved, rejected and duplicate proposal decisions, and `revise <id> <new note>` corrects a pending proposal's note before you approve it separately. Approval and rejection confirmations are bound to the previewed note, so if the note changes after a preview the reviewer must reload and reconfirm instead of acting on stale text.
