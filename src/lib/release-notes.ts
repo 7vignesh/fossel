@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "3.1.0": {
+    highlight:
+      "MCP propose_memory queues memory proposals for review in fossel inspect; identical submissions dedupe while pending",
+    refreshConfigs: false,
+  },
   "3.0.0": {
     highlight:
       "opt-in Stop-hook memory proposals reviewed in fossel inspect, plus reliable Codex/Claude Code hooks and setup diagnostics",

@@ -4,6 +4,46 @@ All notable changes to Fossel are recorded in this file.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-17 - MCP `propose_memory` for pending review
+
+Fossel 3.1 adds **`propose_memory`**, an optional MCP tool that lets connected coding agents submit a repository memory for explicit review in `fossel inspect`. It does not write a live memory directly: queued proposals stay out of recall, search and exports until the developer approves them. The default five-tool surface and direct `remember` saving are unchanged.
+
+### Quick start
+
+`propose_memory` is an optional power-user tool. Enable it with `FOSSEL_TOOLS=all` in the MCP server configuration:
+
+```json
+{
+  "mcpServers": {
+    "fossel": {
+      "command": "npx",
+      "args": ["-y", "fossel"],
+      "env": {
+        "FOSSEL_WORKSPACE": "${workspaceFolder}",
+        "FOSSEL_TOOLS": "all"
+      }
+    }
+  }
+}
+```
+
+Then an MCP-connected agent can call `propose_memory` with a required `note` and optional `type` and `tags`:
+
+```json
+{ "note": "Run the release smoke test before tagging.", "type": "convention", "tags": ["release"] }
+```
+
+Review pending proposals in the terminal:
+
+```bash
+npx -y fossel inspect
+# proposals
+# proposal <proposal-id>
+# approve <proposal-id>    # or: reject <proposal-id>
+```
+
+Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Repository scope and source client are resolved on the server, so tool arguments cannot override them. Responses distinguish queued, duplicate-pending and rejected outcomes, include the proposal ID when available, and direct the agent to `fossel inspect` for review.
+
 ### Added
 
 - **MCP `propose_memory` tool (#211).** MCP-connected agents can queue a pending repository memory proposal with a required `note` and optional `type`/`tags` when `FOSSEL_TOOLS=all` is set. Repository scope and source client are resolved server-side and cannot be overridden by tool arguments; the existing pending store handles validation, secret handling and pending deduplication. Responses distinguish queued, duplicate-pending and rejected outcomes, include the proposal ID when available, and direct review to `fossel inspect`; identical submissions deduplicate while the existing proposal is pending, and after a decision the same note can be proposed again as a new pending proposal. Pending proposals stay out of live retrieval until explicitly approved. Default five-tool surface and direct `remember` behavior are unchanged.
