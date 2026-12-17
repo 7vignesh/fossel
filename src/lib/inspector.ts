@@ -45,6 +45,7 @@ export type PendingProposalDecision =
       action: "approve" | "reject";
       id: string;
       repo: string;
+      expectedNote: string;
     }
   | {
       action: "revise";
@@ -573,7 +574,12 @@ function cmdProposalDecision(
   if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
   const proposal = getProposal(db, state.scope, arg);
   if (!proposal) return ["Proposal not found."];
-  state.pendingProposal = { action, id: proposal.id, repo: proposal.repo };
+  state.pendingProposal = {
+    action,
+    id: proposal.id,
+    repo: proposal.repo,
+    expectedNote: proposal.note,
+  };
   const verb = action === "approve" ? "Approve" : "Reject";
   return [
     paint.bold(
@@ -683,6 +689,14 @@ function formatProposalDecision(
         ];
       }
       return ["Proposal was already rejected; nothing was approved."];
+    case "stale": {
+      const safeId = safeOneLine(result.proposal.id, 80);
+      const past = action === "approve" ? "approved" : "rejected";
+      return [
+        `Proposal ${safeId} changed after the preview. Nothing was ${past}; ` +
+          `reload it with \`proposal ${safeId}\` and reconfirm.`,
+      ];
+    }
     case "not_found":
     case "failed":
       return [result.message];
@@ -773,8 +787,14 @@ function confirmProposalDecision(
           pending.repo,
           pending.id,
           options.workspace ?? process.cwd(),
+          pending.expectedNote,
         )
-      : rejectPendingProposal(db, pending.repo, pending.id);
+      : rejectPendingProposal(
+          db,
+          pending.repo,
+          pending.id,
+          pending.expectedNote,
+        );
   return formatProposalDecision(pending.action, result);
 }
 

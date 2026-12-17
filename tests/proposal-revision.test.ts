@@ -344,11 +344,11 @@ interface InteractiveResult {
   stderr: string;
 }
 
-function inspectWithMutation(
+function inspectPausedWithMutation(
   ctx: ReturnType<typeof createTestDb>,
   project: string,
-  proposalId: string,
-  newNote: string,
+  firstLine: string,
+  promptMarker: string,
   mutate: () => void,
 ): Promise<InteractiveResult> {
   return new Promise((resolve, reject) => {
@@ -362,7 +362,7 @@ function inspectWithMutation(
     let mutated = false;
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error(`timed out waiting for revision preview\n${stdout}\n${stderr}`));
+      reject(new Error(`timed out waiting for confirmation preview\n${stdout}\n${stderr}`));
     }, 30_000);
     const fail = (error: unknown) => {
       clearTimeout(timer);
@@ -372,7 +372,7 @@ function inspectWithMutation(
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       stdout += chunk;
-      if (!mutated && stdout.includes("Type y to revise, anything else to cancel:")) {
+      if (!mutated && stdout.includes(promptMarker)) {
         mutated = true;
         try {
           mutate();
@@ -392,8 +392,24 @@ function inspectWithMutation(
       clearTimeout(timer);
       resolve({ status, stdout, stderr });
     });
-    child.stdin.write(`revise ${proposalId} ${newNote}\n`);
+    child.stdin.write(`${firstLine}\n`);
   });
+}
+
+function inspectWithMutation(
+  ctx: ReturnType<typeof createTestDb>,
+  project: string,
+  proposalId: string,
+  newNote: string,
+  mutate: () => void,
+): Promise<InteractiveResult> {
+  return inspectPausedWithMutation(
+    ctx,
+    project,
+    `revise ${proposalId} ${newNote}`,
+    "Type y to revise, anything else to cancel:",
+    mutate,
+  );
 }
 
 test(
@@ -500,6 +516,106 @@ test(
       assert.equal(rowB?.status, "pending");
       assert.equal(rowB?.note, raceNote);
       assert.equal(rowB?.dedupeKey, proposalContentKey(raceNote));
+      assert.equal(countMemories(ctx), 0);
+    } finally {
+      ctx.cleanup();
+    }
+  },
+);
+
+test(
+  "real CLI stale approve and reject confirmations stop after another session revises",
+  { timeout: 120_000 },
+  async () => {
+    const ctx = createTestDb();
+    try {
+      const project = join(ctx.dir, "proj");
+      mkdirSync(project);
+
+      const approvalTarget = stored(
+        ctx,
+        "proj",
+        "Original approval wording STALE_APPROVAL_OLD.",
+      );
+      const revisedApprovalNote = "Revised in session B STALE_APPROVAL_NEW.";
+      const approvalResult = await inspectPausedWithMutation(
+        ctx,
+        project,
+        `approve ${approvalTarget.id}`,
+        "Type y to approve, anything else to cancel:",
+        () => {
+          const sessionB = inspect(
+            ctx,
+            project,
+            `revise ${approvalTarget.id} ${revisedApprovalNote}\ny\nquit\n`,
+          );
+          assert.equal(sessionB.status, 0, sessionB.stderr);
+          assert.match(sessionB.stdout, /Revised proposal/);
+        },
+      );
+      assert.equal(approvalResult.status, 0, approvalResult.stderr);
+      assert.match(
+        approvalResult.stdout,
+        /Approve proposal .* "Original approval wording STALE_APPROVAL_OLD\."/,
+      );
+      assert.match(
+        approvalResult.stdout,
+        new RegExp(
+          `Proposal ${escapeRegExp(approvalTarget.id)} changed after the preview\\. ` +
+            `Nothing was approved; reload it with \`proposal ${escapeRegExp(approvalTarget.id)}\` and reconfirm\\.`,
+        ),
+      );
+      assert.doesNotMatch(approvalResult.stdout, /Approved proposal;/);
+      assert.equal(countMemories(ctx), 0);
+      assert.deepEqual(
+        fetchRepoContext(ctx.db, "proj", 10, undefined, { recordAccess: false }),
+        [],
+      );
+      const approvalAfter = getProposal(ctx.db, "proj", approvalTarget.id);
+      assert.equal(approvalAfter?.status, "pending");
+      assert.equal(approvalAfter?.note, revisedApprovalNote);
+      assert.equal(approvalAfter?.dedupeKey, proposalContentKey(revisedApprovalNote));
+      assert.equal(approvalAfter?.decidedAt, null);
+      assert.equal(approvalAfter?.memoryRowId, null);
+      assert.equal(approvalAfter?.memoryId, null);
+
+      const rejectionTarget = stored(
+        ctx,
+        "proj",
+        "Original rejection wording STALE_REJECT_OLD.",
+      );
+      const revisedRejectionNote = "Revised before reject STALE_REJECT_NEW.";
+      const rejectionResult = await inspectPausedWithMutation(
+        ctx,
+        project,
+        `reject ${rejectionTarget.id}`,
+        "Type y to reject, anything else to cancel:",
+        () => {
+          const sessionB = inspect(
+            ctx,
+            project,
+            `revise ${rejectionTarget.id} ${revisedRejectionNote}\ny\nquit\n`,
+          );
+          assert.equal(sessionB.status, 0, sessionB.stderr);
+          assert.match(sessionB.stdout, /Revised proposal/);
+        },
+      );
+      assert.equal(rejectionResult.status, 0, rejectionResult.stderr);
+      assert.match(
+        rejectionResult.stdout,
+        new RegExp(
+          `Proposal ${escapeRegExp(rejectionTarget.id)} changed after the preview\\. ` +
+            `Nothing was rejected; reload it with \`proposal ${escapeRegExp(rejectionTarget.id)}\` and reconfirm\\.`,
+        ),
+      );
+      assert.doesNotMatch(rejectionResult.stdout, /Rejected proposal;/);
+      const rejectionAfter = getProposal(ctx.db, "proj", rejectionTarget.id);
+      assert.equal(rejectionAfter?.status, "pending");
+      assert.equal(rejectionAfter?.note, revisedRejectionNote);
+      assert.equal(rejectionAfter?.dedupeKey, proposalContentKey(revisedRejectionNote));
+      assert.equal(rejectionAfter?.decidedAt, null);
+      assert.equal(rejectionAfter?.memoryRowId, null);
+      assert.equal(rejectionAfter?.memoryId, null);
       assert.equal(countMemories(ctx), 0);
     } finally {
       ctx.cleanup();

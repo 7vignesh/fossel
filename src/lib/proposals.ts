@@ -56,6 +56,7 @@ export type ProposalDecisionResult =
       repeated: boolean;
     }
   | { status: "rejected"; proposal: PendingProposal; repeated: boolean }
+  | { status: "stale"; proposal: PendingProposal }
   | { status: "not_found"; message: string }
   | { status: "failed"; message: string };
 
@@ -595,6 +596,7 @@ export function approvePendingProposal(
   repository: unknown,
   id: unknown,
   workspace: unknown,
+  expectedNote?: string,
 ): ProposalDecisionResult {
   const repo = normalizeRepository(repository);
   const proposalId = validProposalId(id);
@@ -610,6 +612,9 @@ export function approvePendingProposal(
       const row = selectProposalRow(db, repo, proposalId);
       if (!row) return notFound();
       if (row.status !== "pending") return priorOutcome(row);
+      if (expectedNote !== undefined && row.note !== expectedNote) {
+        return { status: "stale", proposal: toPendingProposal(row) };
+      }
 
       const proposal = toPendingProposal(row);
       const prepared = groundTemporalReferences(scrubSecrets(proposal.note).text);
@@ -707,6 +712,7 @@ export function rejectPendingProposal(
   db: Database.Database,
   repository: unknown,
   id: unknown,
+  expectedNote?: string,
 ): ProposalDecisionResult {
   const repo = normalizeRepository(repository);
   const proposalId = validProposalId(id);
@@ -717,6 +723,9 @@ export function rejectPendingProposal(
       const row = selectProposalRow(db, repo, proposalId);
       if (!row) return notFound();
       if (row.status !== "pending") return priorOutcome(row);
+      if (expectedNote !== undefined && row.note !== expectedNote) {
+        return { status: "stale", proposal: toPendingProposal(row) };
+      }
 
       const now = Math.floor(Date.now() / 1000);
       const changed = db
