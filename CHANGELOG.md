@@ -6,6 +6,10 @@ All notable changes to Fossel are recorded in this file.
 
 ### Added
 
+- **Pending proposal detail previews related live memories (#216).** `fossel inspect`'s `proposal <id>` now shows a bounded, read-only list of matching live memories in the same repository for pending proposals, using the existing duplicate and related-memory helpers. Duplicate matches are distinguished from related notes and include a live memory id plus terminal-safe snippet; contradictory labels are not inferred from similarity. Viewing does not increment access counts or change proposals/memories, other repositories stay hidden, and approval still rechecks live state.
+
+### Added
+
 - **Selective `FOSSEL_TOOLS=core,propose_memory` opt-in (#214).** `FOSSEL_TOOLS` now accepts a comma-separated list containing `core` plus known optional tool names, exposing the five default tools plus the selected optional tools. Default/empty and `core` behavior is unchanged and `FOSSEL_TOOLS=all` still exposes all 18 tools. Unknown or misspelled values fall back to the five core tools with a warning to stderr instead of expanding the surface.
 
 ## [3.1.0] - 2026-12-17 - MCP `propose_memory` for pending review

@@ -18,6 +18,7 @@
  */
 
 import type Database from "better-sqlite3";
+import { findDuplicate, findRelatedCandidates } from "./dedupe.js";
 import { findMemoryByAnyId } from "./memory.js";
 import { explainQuery, formatExplainReport } from "./explain.js";
 import { parseMetadata } from "./merge.js";
@@ -30,6 +31,8 @@ import {
 } from "./proposals.js";
 import { listRepos } from "./repo.js";
 import { parseTags } from "./context.js";
+import { scrubSecrets } from "./secrets.js";
+import { groundTemporalReferences } from "./temporal.js";
 
 export interface PendingProposalDecision {
   action: "approve" | "reject";
@@ -434,6 +437,38 @@ function cmdProposals(
   );
 }
 
+const MAX_PROPOSAL_LIVE_MATCHES = 3;
+const PROPOSAL_MATCH_SNIPPET_LENGTH = 80;
+
+function proposalLiveMatchLines(
+  db: Database.Database,
+  proposal: { status: string; repo: string; note: string },
+): string[] {
+  if (proposal.status !== "pending") return [];
+  const prepared = groundTemporalReferences(scrubSecrets(proposal.note).text);
+  const duplicate = findDuplicate(db, proposal.repo, prepared);
+  const related = findRelatedCandidates(db, proposal.repo, prepared, {
+    max: MAX_PROPOSAL_LIVE_MATCHES,
+  }).filter((candidate) => candidate.memory.row_id !== duplicate?.memory.row_id);
+  if (!duplicate && related.length === 0) {
+    return ["", "Live matches: none."];
+  }
+  const lines = ["", "Live matches:"];
+  if (duplicate) {
+    lines.push(
+      `  Duplicate: #${duplicate.memory.row_id} (similarity ${duplicate.similarity.toFixed(2)}) ` +
+        `"${safeOneLine(duplicate.memory.note, PROPOSAL_MATCH_SNIPPET_LENGTH)}"`,
+    );
+  }
+  for (const candidate of related) {
+    lines.push(
+      `  Related: #${candidate.memory.row_id} (similarity ${candidate.similarity.toFixed(2)}) ` +
+        `"${safeOneLine(candidate.memory.note, PROPOSAL_MATCH_SNIPPET_LENGTH)}"`,
+    );
+  }
+  return lines;
+}
+
 function cmdProposal(
   db: Database.Database,
   state: InspectorState,
@@ -466,6 +501,7 @@ function cmdProposal(
     `Memory:   ${memory}`,
     paint.dim("-".repeat(40)),
     ...safeMultiline(proposal.note),
+    ...proposalLiveMatchLines(db, proposal),
   ];
 }
 
