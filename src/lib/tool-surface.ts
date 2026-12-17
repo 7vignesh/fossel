@@ -16,6 +16,7 @@ export const CORE_TOOL_NAMES = [
 
 export const ALL_TOOL_NAMES = [
   ...CORE_TOOL_NAMES,
+  "propose_memory",
   "resolve_repo",
   "dedupe_repo",
   "consolidate_memory",

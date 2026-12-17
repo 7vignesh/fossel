@@ -54,7 +54,7 @@ test("every FOSSEL_* variable the docs mention exists in the source", () => {
 
 test("every MCP tool the docs name is registered by the server", () => {
   const registered = new Set([...SRC.matchAll(/registerTool\(\s*"([a-z_]+)"/g)].map((m) => m[1]));
-  assert.ok(registered.size >= 17, "could not read the tool registrations");
+  assert.ok(registered.size >= 18, "could not read the tool registrations");
   const mentioned = new Set<string>();
   for (const page of pages) {
     for (const m of page.html.matchAll(/<code>([a-z]+_[a-z_]+)<\/code>/g)) mentioned.add(m[1]);

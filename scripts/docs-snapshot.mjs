@@ -168,6 +168,16 @@ const MCP_STEPS = [
     args: { note: "JWT lives in localStorage; 401 redirects to /login." },
   },
   {
+    id: "propose-memory",
+    title: "Queue a memory proposal for review in fossel inspect. It is not live until approved.",
+    tool: "propose_memory",
+    args: {
+      note: "Run the accessibility smoke test before publishing the docs site.",
+      type: "convention",
+      tags: ["docs", "review"],
+    },
+  },
+  {
     id: "remember-conflict",
     title: "A related note that may contradict an older one is flagged for review.",
     tool: "remember",
