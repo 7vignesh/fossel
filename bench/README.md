@@ -235,7 +235,8 @@ identical expanded fixtures before/after, wanted recall improves 24/28 to 26/28,
 unwanted notes fall 4 to 3, and expected silence improves 17/19 to 18/19. Existing
 wanted/allowed labels are untouched. First-prompt deliveries stay unchanged;
 the remaining pool/pods miss and the backups-question noise remain visible.
-The new fallback is fixture-tested only, not separately accepted in live Codex.
+The fallback also passed targeted live Windows x64 Codex CLI 0.177.1 acceptance
+in PR #242; later setup/diagnostics work reuses that evidence.
 
 ## Neural comparison (`npm run bench:neural`)
 

@@ -15,7 +15,8 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport } from "./lib/explain.js";
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
-import { installProposalCaptureConfig } from "./lib/proposal-capture.js";
+import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } from "./lib/proposal-capture.js";
+import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
   hasCapturableStopProposal,
@@ -135,6 +136,7 @@ function runInit(options: {
   global?: boolean;
   clients?: HookClient[];
   captureProposals?: boolean;
+  topicRecall?: boolean;
 }): void {
   const dbPath = resolveDbPath();
   initDb(dbPath);
@@ -252,18 +254,27 @@ function runInit(options: {
     }
   }
 
-  if (options.captureProposals) {
-    const capture = installProposalCaptureConfig(process.cwd());
+  if (options.captureProposals || options.topicRecall) {
+    const optIns: RepositoryConfigOptIns = {};
+    if (options.captureProposals) optIns.captureProposals = true;
+    if (options.topicRecall) optIns.topicRecall = true;
+    const config = installRepositoryConfig(process.cwd(), optIns);
     console.log("");
-    if (capture.status === "written") {
-      console.log(`Enabled proposal capture in ${capture.path}.`);
-    } else if (capture.status === "unchanged") {
-      console.log(`Proposal capture is already enabled in ${capture.path}.`);
+    if (config.status === "skipped") {
+      console.log(`Warning: ${config.message}`);
     } else {
-      console.log(`Warning: ${capture.message}`);
-    }
-    if (capture.status !== "skipped") {
-      console.log("Capture works with Claude Code and Codex Stop hooks; review pending proposals with `fossel inspect`.");
+      if (options.captureProposals) {
+        console.log(config.status === "written"
+          ? `Enabled proposal capture in ${config.path}.`
+          : `Proposal capture is already enabled in ${config.path}.`);
+        console.log("Capture works with Claude Code and Codex Stop hooks; review pending proposals with `fossel inspect`.");
+      }
+      if (options.topicRecall) {
+        console.log(config.status === "written"
+          ? `Enabled topic recall in ${config.path}.`
+          : `Topic recall is already enabled in ${config.path}.`);
+        console.log("Topic recall requires Codex UserPromptSubmit hooks; from the repository root run `fossel init --hooks --codex` if needed, then review and trust the handlers in /hooks. Configuration does not verify execution or delivery; check it with `fossel doctor`.");
+      }
     }
   }
 
@@ -359,7 +370,25 @@ function gatherDoctorReport(): DoctorReport {
   }
 
   const configOptions = { cwd: process.cwd() };
-  lines.push(...renderClientConfigs(inspectMcpConfigs(configOptions), inspectHookConfigs(configOptions)));
+  const hookConfigs = inspectHookConfigs(configOptions);
+  lines.push(...renderClientConfigs(inspectMcpConfigs(configOptions), hookConfigs));
+  const enabled = topicRecallEnabled(process.cwd());
+  lines.push(enabled
+    ? "Topic recall: enabled (repository configuration only; Codex hook execution and delivery are not verified)."
+    : "Topic recall: disabled (default off; enable with `fossel init --topic-recall`).");
+  if (enabled) {
+    const root = repositoryRoot(process.cwd());
+    const repoHooks = root === process.cwd() ? hookConfigs : inspectHookConfigs({ cwd: root });
+    const promptHooks = repoHooks.filter((config) => {
+      const platform = config.eventPlatforms?.UserPromptSubmit ?? "all";
+      return config.client === "codex" && config.status !== "disabled" &&
+        config.events?.includes("UserPromptSubmit") &&
+        (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
+    });
+    lines.push(promptHooks.length
+      ? `Codex UserPromptSubmit hook configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
+      : "No usable Codex UserPromptSubmit hook confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks --codex` if needed, then review and trust /hooks. Inline TOML, plugin and system hooks are not inventoried.");
+  }
 
   const totalRow = db
     .prepare("SELECT COUNT(*) AS count FROM memories")
@@ -453,6 +482,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--kiro",
     "--codex",
     "--capture-proposals",
+    "--topic-recall",
   ],
   doctor: ["--fix"],
   stats: [],
@@ -738,7 +768,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -783,6 +813,7 @@ async function main(): Promise<void> {
         global: parseFlag(args, "global"),
         clients: parseHookClients(args),
         captureProposals: parseFlag(args, "capture-proposals"),
+        topicRecall: parseFlag(args, "topic-recall"),
       });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });
