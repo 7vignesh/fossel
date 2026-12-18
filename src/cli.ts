@@ -2,7 +2,8 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import Database from "better-sqlite3";
 import { createInterface } from "node:readline";
 import { nanoid } from "nanoid";
 import { closeDb, getDb, initDb } from "./db/client.js";
@@ -13,7 +14,7 @@ import { runUpdate } from "./lib/self-update.js";
 import { takeUpdateNotice } from "./lib/update-notice.js";
 import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact.js";
 import { normalizeText } from "./lib/dedupe.js";
-import { explainQuery, formatExplainReport } from "./lib/explain.js";
+import { explainQuery, formatExplainReport, formatTopicRecallPreview, previewTopicRecall } from "./lib/explain.js";
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
 import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } from "./lib/proposal-capture.js";
 import { topicRecallEnabled } from "./lib/topic-recall.js";
@@ -487,7 +488,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   doctor: ["--fix"],
   stats: [],
   compact: ["--dry-run", "--purge-superseded"],
-  explain: [],
+  explain: ["--topic-recall"],
   inspect: [],
   hook: [],
   update: [],
@@ -679,6 +680,16 @@ function runExplain(query: string): void {
   closeDb();
 }
 
+function runTopicRecallExplain(prompt: string): void {
+  const path = resolveDbPath();
+  const source = existsSync(path) ? new Database(path, { readonly: true, fileMustExist: true }) : undefined;
+  try {
+    console.log(formatTopicRecallPreview(previewTopicRecall(source, process.cwd(), prompt)).join("\n"));
+  } finally {
+    source?.close();
+  }
+}
+
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) {
     return "";
@@ -768,7 +779,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain "<query>" | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -795,7 +806,9 @@ async function main(): Promise<void> {
     // Validate before anything runs, so a typo cannot reach the database.
     const check = checkCommandArgs(command, args);
     if (!check.ok) {
-      console.error(check.message);
+      console.error(command === "explain" && parseFlag(args, "topic-recall")
+        ? "Invalid topic-recall explain arguments. Provide a prompt and use only --topic-recall or --help."
+        : check.message);
       console.error(USAGE);
       process.exit(1);
     }
@@ -825,6 +838,10 @@ async function main(): Promise<void> {
     } else if (command === "inspect") {
       await runInspect();
     } else if (command === "explain") {
+      if (parseFlag(args, "topic-recall")) {
+        runTopicRecallExplain(args.filter((arg) => arg !== "--topic-recall" && arg !== "--help" && arg !== "-h").join(" "));
+        return;
+      }
       runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
     } else if (command === "hook") {
       // Hook output is the client's context; the SessionStart hook adds the

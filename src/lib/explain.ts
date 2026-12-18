@@ -13,15 +13,20 @@
  * query never changes the stale-memory counts.
  */
 
-import type Database from "better-sqlite3";
+import Database from "better-sqlite3";
+import { runMigrations } from "../db/migrate.js";
 import type { MemoryRecord } from "../db/client.js";
-import { EDGE_SEED_COUNT } from "./context.js";
+import { EDGE_SEED_COUNT, fetchRepoContext, type ContextRow } from "./context.js";
+import { isSubstantivePrompt } from "./hook.js";
+import { resolveRepo } from "./repo.js";
+import { selectTopicRecallRows, TOPIC_RECALL_CANDIDATES, TOPIC_RECALL_MAX_MEMORIES, topicRecallEnabled } from "./topic-recall.js";
 import { findEdgeNeighbors } from "./edges.js";
 import { embeddingsEnabled } from "./embeddings.js";
 import { extractEntities, findEntityMatches } from "./entities.js";
 import { searchFts, tokenizeQuery, type FtsTier } from "./fts.js";
 import { DEFAULT_FUSION_WEIGHTS, fuseRrf } from "./fusion.js";
 import { vectorSearch } from "./vector-index.js";
+import { wrapUntrusted } from "./untrusted.js";
 
 /** Same default as the `get_context` tool, so the output matches what an agent sees. */
 export const DEFAULT_EXPLAIN_LIMIT = 8;
@@ -203,5 +208,98 @@ export function formatExplainReport(report: ExplainReport): string[] {
   for (const row of rows) {
     lines.push(render(row));
   }
+  return lines;
+}
+
+export const MAX_TOPIC_EXPLAIN_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+export type TopicRecallPreviewStatus = "disabled" | "non-substantive" | "snapshot-too-large" | "no-candidates" | "below-gate" | "eligible";
+export interface TopicRecallPreview {
+  repo: string;
+  enabled: boolean;
+  status: TopicRecallPreviewStatus;
+  sourceLogicalBytes: number | null;
+  candidateCount: number;
+  eligible: ContextRow[];
+}
+
+function topicSnapshot(source: Database.Database | undefined): { logicalBytes: number; image?: Buffer } {
+  if (!source) return { logicalBytes: 0 };
+  return source.transaction(() => {
+    const pages = source.pragma("main.page_count", { simple: true }) as number;
+    const pageSize = source.pragma("main.page_size", { simple: true }) as number;
+    const logicalBytes = pages * pageSize;
+    if (logicalBytes === 0 || logicalBytes > MAX_TOPIC_EXPLAIN_SNAPSHOT_BYTES) return { logicalBytes };
+    return { logicalBytes, image: source.serialize() };
+  }).deferred();
+}
+
+export function previewTopicRecall(
+  source: Database.Database | undefined,
+  cwd: string,
+  prompt: string,
+): TopicRecallPreview {
+  const scope = new Database(":memory:");
+  try {
+    runMigrations(scope);
+    const repo = resolveRepo(cwd, scope).canonical;
+    const enabled = topicRecallEnabled(cwd);
+    const base = { repo, enabled, sourceLogicalBytes: null, candidateCount: 0, eligible: [] };
+    if (!enabled) return { ...base, status: "disabled" };
+    if (!isSubstantivePrompt(prompt)) return { ...base, status: "non-substantive" };
+    const snapshot = topicSnapshot(source);
+    if (snapshot.logicalBytes > MAX_TOPIC_EXPLAIN_SNAPSHOT_BYTES) {
+      return { ...base, status: "snapshot-too-large", sourceLogicalBytes: snapshot.logicalBytes };
+    }
+    if (!snapshot.image) return { ...base, status: "no-candidates", sourceLogicalBytes: 0 };
+    // sqlite3_deserialize requires rollback-format headers even for a serialized WAL snapshot.
+    snapshot.image[18] = 1;
+    snapshot.image[19] = 1;
+    const db = new Database(snapshot.image);
+    try {
+      runMigrations(db);
+      const candidates = fetchRepoContext(db, repo, TOPIC_RECALL_CANDIDATES, prompt, { cwd, searchOnly: true, recordAccess: false });
+      const eligible = selectTopicRecallRows(prompt, candidates, []);
+      return {
+        repo, enabled, sourceLogicalBytes: snapshot.logicalBytes, candidateCount: candidates.length, eligible,
+        status: candidates.length === 0 ? "no-candidates" : eligible.length === 0 ? "below-gate" : "eligible",
+      };
+    } finally {
+      db.close();
+    }
+  } finally {
+    scope.close();
+  }
+}
+
+function safeTopicLine(text: string, max: number): string {
+  return oneLine(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "?"), max);
+}
+
+export function formatTopicRecallPreview(report: TopicRecallPreview): string[] {
+  const labels: Record<TopicRecallPreviewStatus, string> = {
+    disabled: "disabled; enable with `fossel init --topic-recall`",
+    "non-substantive": "prompt is not substantive; hook recall would skip it",
+    "snapshot-too-large": "snapshot too large; not evaluated (no serialization or live-DB fallback)",
+    "no-candidates": "no retrieval candidates",
+    "below-gate": "candidates below the later-prompt relevance gate",
+    eligible: "eligible matches",
+  };
+  const lines = [
+    "Codex topic-recall preview (fresh session state)",
+    `Repo: ${safeTopicLine(report.repo, 120)}`,
+    `topicRecall: ${report.enabled ? "enabled" : "disabled"}`,
+    `Result: ${labels[report.status]}`,
+    "Snapshot limit: 32 MiB logical database size (includes WAL)",
+  ];
+  if (report.sourceLogicalBytes !== null) lines.push(`Source logical size: ${(report.sourceLogicalBytes / (1024 * 1024)).toFixed(2)} MiB`);
+  if (["no-candidates", "below-gate", "eligible"].includes(report.status)) {
+    lines.push(`Candidates: ${report.candidateCount} (limit ${TOPIC_RECALL_CANDIDATES})`);
+    lines.push(`Eligible matches: ${report.eligible.length} (limit ${TOPIC_RECALL_MAX_MEMORIES})`);
+    if (report.eligible.length) {
+      const notes = report.eligible.map((row) => `  #${row.row_id} "${safeTopicLine(row.note, 80)}"`).join("\n");
+      lines.push(...wrapUntrusted(notes).split("\n"));
+    }
+  }
+  lines.push("", "Preview only: no previously shown memories, existing session dedupe or rollback anchor.", "This does not prove hook delivery.");
   return lines;
 }
