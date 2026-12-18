@@ -202,9 +202,9 @@ Later prompts (the topic-recall path) report three separate counts:
   injection in the same session had already shown it. This is session
   dedupe, not a gate miss.
 
-First prompts use the existing ungated path. They are reported for context,
-because their extra injections are what create "already shown" suppression
-later. `tests/topic-recall-eval.test.ts` pins the results to the committed
+First prompts run first-prompt recall, which is gated in topicRecall projects
+since #237. They are reported separately, because any extra injection there
+causes "already shown" suppression later. `tests/topic-recall-eval.test.ts` pins the results to the committed
 snapshot, so a behavior change shows up as a reviewable diff.
 
 ## Neural comparison (`npm run bench:neural`)

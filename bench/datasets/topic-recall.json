@@ -367,6 +367,80 @@
           "note": "Stemmed-prefix tier turns 'product' into product*, which also matches 'production'."
         }
       ]
+    },
+    {
+      "name": "short-postgres-pool",
+      "category": "short-exact",
+      "steps": [
+        {
+          "prompt": "Postgres pool",
+          "expect": [
+            "db-pool"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "short-single-term",
+      "category": "short-exact",
+      "steps": [
+        {
+          "prompt": "Redis?",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "One distinctive term: the first-prompt gate must accept a single shared term."
+        }
+      ]
+    },
+    {
+      "name": "short-status-code",
+      "category": "short-exact",
+      "steps": [
+        {
+          "prompt": "HTTP 401",
+          "expect": [
+            "auth-401"
+          ],
+          "note": "Numeric token is not a distinctive term; 'http' alone must carry the match."
+        }
+      ]
+    },
+    {
+      "name": "exact-path",
+      "category": "short-exact",
+      "steps": [
+        {
+          "prompt": "docs/onboarding.md",
+          "expect": [
+            "onboarding"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exact-hyphenated",
+      "category": "short-exact",
+      "steps": [
+        {
+          "prompt": "blue-green",
+          "expect": [
+            "deploy-rollout",
+            "deploy-rollback"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "short-stopwords-only",
+      "category": "short-exact",
+      "steps": [
+        {
+          "prompt": "What should we do next?",
+          "expect": [],
+          "note": "No distinctive terms: should stay silent rather than match common words."
+        }
+      ]
     }
   ]
 }

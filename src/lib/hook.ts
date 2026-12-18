@@ -25,6 +25,7 @@ import {
 import { resolveRepo } from "./repo.js";
 import { fetchSourceAgents } from "./source-agent.js";
 import {
+  selectFirstPromptRows,
   selectTopicRecallRows,
   TOPIC_RECALL_CANDIDATES,
   TOPIC_RECALL_TEXT_LIMIT,
@@ -637,7 +638,10 @@ function runHookEvent(options: RunHookOptions): string | null {
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
       if (codex) {
-        const delivered = formatRows(db, repo, cwd, fresh, undefined, HOOK_TEXT_LIMIT);
+        // topicRecall projects also gate the first prompt, so common-word
+        // matches are neither injected nor marked shown for later prompts.
+        const candidates = topicRecallEnabled(cwd) ? selectFirstPromptRows(prompt, fresh) : fresh;
+        const delivered = formatRows(db, repo, cwd, candidates, undefined, HOOK_TEXT_LIMIT);
         state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
         if (!saveHookState(state, options.stateDir)) return null;
         recordAccess(db, delivered.deliveredIds);

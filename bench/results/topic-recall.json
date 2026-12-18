@@ -27,22 +27,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "switch-auth-to-deploy",
@@ -57,12 +47,16 @@
         "deploy-rollback"
       ],
       "delivered": [
-        "deploy-rollout"
+        "deploy-rollout",
+        "onboarding",
+        "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [],
-      "outcome": "ok"
+      "unwanted": [
+        "onboarding"
+      ],
+      "outcome": "unwanted"
     },
     {
       "scenario": "switch-deploy-to-database",
@@ -78,17 +72,12 @@
       ],
       "delivered": [
         "deploy-rollout",
-        "onboarding",
-        "logging",
         "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "onboarding",
-        "logging"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "switch-deploy-to-database",
@@ -140,17 +129,12 @@
       ],
       "delivered": [
         "deploy-rollout",
-        "onboarding",
-        "logging",
         "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "onboarding",
-        "logging"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "switch-deploy-to-auth-401",
@@ -185,22 +169,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "repeat-deploy-prompt",
@@ -215,12 +189,16 @@
         "deploy-rollback"
       ],
       "delivered": [
-        "deploy-rollout"
+        "deploy-rollout",
+        "onboarding",
+        "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [],
-      "outcome": "ok"
+      "unwanted": [
+        "onboarding"
+      ],
+      "outcome": "unwanted"
     },
     {
       "scenario": "repeat-deploy-prompt",
@@ -263,22 +241,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "vague-followups",
@@ -291,12 +259,17 @@
       ],
       "allowed": [],
       "delivered": [
-        "deploy-rollout"
+        "deploy-rollout",
+        "onboarding",
+        "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [],
-      "outcome": "ok"
+      "unwanted": [
+        "onboarding",
+        "deploy-rollback"
+      ],
+      "outcome": "unwanted"
     },
     {
       "scenario": "vague-followups",
@@ -344,22 +317,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "shared-vocabulary-related",
@@ -371,13 +334,13 @@
         "release-notes"
       ],
       "allowed": [],
-      "delivered": [],
-      "missed": [],
-      "alreadyShown": [
+      "delivered": [
         "release-notes"
       ],
+      "missed": [],
+      "alreadyShown": [],
       "unwanted": [],
-      "outcome": "already-shown"
+      "outcome": "ok"
     },
     {
       "scenario": "shared-vocabulary-related",
@@ -389,13 +352,13 @@
         "onboarding"
       ],
       "allowed": [],
-      "delivered": [],
-      "missed": [],
-      "alreadyShown": [
+      "delivered": [
         "onboarding"
       ],
+      "missed": [],
+      "alreadyShown": [],
       "unwanted": [],
-      "outcome": "already-shown"
+      "outcome": "ok"
     },
     {
       "scenario": "shared-vocabulary-related",
@@ -428,22 +391,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "shared-vocabulary-unrelated",
@@ -472,11 +425,15 @@
       "prompt": "Which checklist does the conference booth team print before the release party?",
       "expected": [],
       "allowed": [],
-      "delivered": [],
+      "delivered": [
+        "release-notes"
+      ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [],
-      "outcome": "ok",
+      "unwanted": [
+        "release-notes"
+      ],
+      "outcome": "unwanted",
       "note": "Shares 'checklist' and 'release' with unrelated notes."
     },
     {
@@ -492,22 +449,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "unrelated-and-acknowledgement",
@@ -564,22 +511,12 @@
         "auth-401"
       ],
       "delivered": [
-        "auth-refresh",
-        "deploy-rollback",
-        "release-notes",
-        "auth-401",
-        "onboarding",
-        "db-pool"
+        "auth-refresh"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollback",
-        "release-notes",
-        "onboarding",
-        "db-pool"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "multiple-plausible-matches",
@@ -593,14 +530,13 @@
       ],
       "allowed": [],
       "delivered": [
+        "deploy-rollback",
         "deploy-rollout"
       ],
       "missed": [],
-      "alreadyShown": [
-        "deploy-rollback"
-      ],
+      "alreadyShown": [],
       "unwanted": [],
-      "outcome": "already-shown"
+      "outcome": "ok"
     },
     {
       "scenario": "multiple-plausible-matches",
@@ -813,61 +749,163 @@
       ],
       "allowed": [],
       "delivered": [
-        "cache-redis",
-        "logging",
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Stemmed-prefix tier turns 'product' into product*, which also matches 'production'."
+    },
+    {
+      "scenario": "short-postgres-pool",
+      "category": "short-exact",
+      "step": 1,
+      "phase": "first",
+      "prompt": "Postgres pool",
+      "expected": [
+        "db-pool"
+      ],
+      "allowed": [],
+      "delivered": [
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "short-single-term",
+      "category": "short-exact",
+      "step": 1,
+      "phase": "first",
+      "prompt": "Redis?",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "One distinctive term: the first-prompt gate must accept a single shared term."
+    },
+    {
+      "scenario": "short-status-code",
+      "category": "short-exact",
+      "step": 1,
+      "phase": "first",
+      "prompt": "HTTP 401",
+      "expected": [
+        "auth-401"
+      ],
+      "allowed": [],
+      "delivered": [
+        "auth-401"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Numeric token is not a distinctive term; 'http' alone must carry the match."
+    },
+    {
+      "scenario": "exact-path",
+      "category": "short-exact",
+      "step": 1,
+      "phase": "first",
+      "prompt": "docs/onboarding.md",
+      "expected": [
+        "onboarding"
+      ],
+      "allowed": [],
+      "delivered": [
+        "onboarding"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "exact-hyphenated",
+      "category": "short-exact",
+      "step": 1,
+      "phase": "first",
+      "prompt": "blue-green",
+      "expected": [
+        "deploy-rollout",
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [
         "deploy-rollout",
         "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "logging",
-        "deploy-rollout",
-        "deploy-rollback"
-      ],
-      "outcome": "unwanted",
-      "note": "Stemmed-prefix tier turns 'product' into product*, which also matches 'production'."
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "short-stopwords-only",
+      "category": "short-exact",
+      "step": 1,
+      "phase": "first",
+      "prompt": "What should we do next?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "No distinctive terms: should stay silent rather than match common words."
     }
   ],
   "summary": {
     "firstPrompt": {
-      "steps": 13,
-      "ok": 3,
+      "steps": 19,
+      "ok": 19,
       "missedNotes": 0,
-      "unwantedNotes": 35
+      "unwantedNotes": 0
     },
     "later": {
       "steps": 27,
       "expectedNotes": 20,
-      "recalledNotes": 15,
+      "recalledNotes": 18,
       "missedNotes": 1,
-      "alreadyShownNotes": 4,
-      "unwantedNotes": 1,
+      "alreadyShownNotes": 1,
+      "unwantedNotes": 6,
       "silentSteps": 9,
-      "silentCorrect": 8,
-      "ok": 21
+      "silentCorrect": 7,
+      "ok": 20
     },
     "byCategory": {
       "multi-match": {
         "steps": 4,
-        "ok": 3,
-        "missed": 0,
-        "alreadyShown": 1,
-        "unwanted": 0
-      },
-      "repeat": {
-        "steps": 3,
-        "ok": 3,
+        "ok": 4,
         "missed": 0,
         "alreadyShown": 0,
         "unwanted": 0
       },
+      "repeat": {
+        "steps": 3,
+        "ok": 2,
+        "missed": 0,
+        "alreadyShown": 0,
+        "unwanted": 1
+      },
       "shared-vocabulary": {
         "steps": 7,
-        "ok": 4,
+        "ok": 5,
         "missed": 0,
-        "alreadyShown": 2,
-        "unwanted": 1
+        "alreadyShown": 0,
+        "unwanted": 2
       },
       "silent": {
         "steps": 3,
@@ -878,17 +916,17 @@
       },
       "topic-switch": {
         "steps": 4,
-        "ok": 4,
+        "ok": 3,
         "missed": 0,
         "alreadyShown": 0,
-        "unwanted": 0
+        "unwanted": 1
       },
       "vague-followup": {
         "steps": 6,
-        "ok": 4,
+        "ok": 3,
         "missed": 1,
         "alreadyShown": 1,
-        "unwanted": 0
+        "unwanted": 2
       }
     }
   }
