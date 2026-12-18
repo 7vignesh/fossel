@@ -41,7 +41,7 @@ function validCheckoutDirectory(path: string): boolean {
   }
 }
 
-function repositoryRoot(cwd: string): string {
+export function repositoryRoot(cwd: string): string {
   try {
     const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
       cwd,
@@ -57,17 +57,19 @@ function repositoryRoot(cwd: string): string {
   return cwd;
 }
 
-export type ProposalCaptureConfigResult =
+export type RepositoryConfigOptIns = Partial<Record<"captureProposals" | "topicRecall", true>>;
+
+export type RepositoryConfigResult =
   | { status: "written"; path: string }
   | { status: "unchanged"; path: string }
   | { status: "skipped"; path: string; message: string };
 
-function serializeProposalCaptureConfig(value: Record<string, unknown>): string | null {
+function serializeRepositoryConfig(value: Record<string, unknown>): string | null {
   const text = `${JSON.stringify(value, null, 2)}\n`;
   return Buffer.byteLength(text, "utf8") <= MAX_CONFIG_FILE_BYTES ? text : null;
 }
 
-function captureConfigTooLarge(path: string): ProposalCaptureConfigResult {
+function configTooLarge(path: string): RepositoryConfigResult {
   return {
     status: "skipped",
     path,
@@ -75,7 +77,7 @@ function captureConfigTooLarge(path: string): ProposalCaptureConfigResult {
   };
 }
 
-function writeProposalCaptureConfig(path: string, text: string, mode: number): void {
+function writeRepositoryConfig(path: string, text: string, mode: number): void {
   const temp = `${path}.fossel-${randomUUID()}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
@@ -87,10 +89,10 @@ function writeProposalCaptureConfig(path: string, text: string, mode: number): v
 }
 
 /**
- * Write/merge the repository-root capture opt-in. Preserves unrelated config
+ * Write/merge repository-root opt-ins together. Preserves unrelated config
  * keys and refuses to overwrite malformed, non-regular or symlinked files.
  */
-export function installProposalCaptureConfig(cwd: string): ProposalCaptureConfigResult {
+export function installRepositoryConfig(cwd: string, optIns: RepositoryConfigOptIns): RepositoryConfigResult {
   const root = repositoryRoot(cwd);
   const path = join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH);
   const configDir = dirname(path);
@@ -132,22 +134,22 @@ export function installProposalCaptureConfig(cwd: string): ProposalCaptureConfig
     if (!isPlainObject(parsed)) {
       return { status: "skipped", path, message: `${path} must contain a JSON object; left unchanged.` };
     }
-    if (parsed.captureProposals === true) {
+    if (Object.keys(optIns).every((key) => parsed[key] === true)) {
       return { status: "unchanged", path };
     }
-    const merged = serializeProposalCaptureConfig({ ...parsed, captureProposals: true });
-    if (merged === null) return captureConfigTooLarge(path);
+    const merged = serializeRepositoryConfig({ ...parsed, ...optIns });
+    if (merged === null) return configTooLarge(path);
     try {
-      writeProposalCaptureConfig(path, merged, (entry.mode & 0o777) || 0o600);
+      writeRepositoryConfig(path, merged, (entry.mode & 0o777) || 0o600);
     } catch {
       return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
     }
     return { status: "written", path };
   }
-  const created = serializeProposalCaptureConfig({ captureProposals: true });
-  if (created === null) return captureConfigTooLarge(path);
+  const created = serializeRepositoryConfig(optIns);
+  if (created === null) return configTooLarge(path);
   try {
-    writeProposalCaptureConfig(path, created, 0o600);
+    writeRepositoryConfig(path, created, 0o600);
   } catch {
     return { status: "skipped", path, message: `${path} could not be written; left unchanged.` };
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 import { closeDb } from "../src/db/client.js";
 import { MAX_CONFIG_FILE_BYTES } from "../src/lib/config-inspection.js";
 import { proposalCaptureEnabled } from "../src/lib/proposal-capture.js";
+import { topicRecallEnabled } from "../src/lib/topic-recall.js";
 import { submitPendingProposal } from "../src/lib/proposals.js";
 import { createTestDb, insertMemory } from "./helpers.js";
 
@@ -58,6 +59,7 @@ function setupProject() {
   const env = {
     HOME: home,
     USERPROFILE: home,
+    CODEX_HOME: join(home, ".codex"),
     FOSSEL_DB_PATH: dbPath,
     FOSSEL_HOOK_STATE_DIR: stateDir,
     FOSSEL_NO_UPDATE_NOTICE: "1",
@@ -254,4 +256,215 @@ test("fossel inspect banner reports pending proposals and points to proposals", 
     closeDb();
     ctx.cleanup();
   }
+});
+
+test("init --topic-recall enables the repo-root setting from a subdirectory and plain init stays off", () => {
+  const s = setupProject();
+  try {
+    const config = join(s.repo, ".fossel", "config.json");
+    const plain = runCli(s.subdir, ["init", "--no-mcp", "--no-dedupe"], s.env);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(existsSync(config), false);
+    assert.equal(topicRecallEnabled(s.subdir), false);
+    const enabled = runCli(s.subdir, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"], s.env);
+    assert.equal(enabled.status, 0, enabled.stderr);
+    assert.match(enabled.stdout, /Enabled topic recall/);
+    assert.match(enabled.stdout, /Codex UserPromptSubmit hooks/);
+    assert.match(enabled.stdout, /Configuration does not verify execution or delivery/);
+    assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), { topicRecall: true });
+    assert.equal(topicRecallEnabled(s.subdir), true);
+    assert.equal(proposalCaptureEnabled(s.repo), false);
+    assert.equal(existsSync(join(s.subdir, ".fossel")), false);
+    assert.equal(existsSync(join(s.repo, ".codex", "hooks.json")), false, "setting opt-in does not install hooks by itself");
+    const help = runCli(s.repo, ["init", "--help"], s.env);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /--topic-recall/);
+  } finally { s.cleanup(); }
+});
+
+test("init combines topic recall and proposal capture while preserving keys and byte-identical reruns", () => {
+  const s = setupProject();
+  try {
+    const config = join(s.repo, ".fossel", "config.json");
+    mkdirSync(join(s.repo, ".fossel"));
+    writeFileSync(config, JSON.stringify({ custom: { keep: true }, captureProposals: false, topicRecall: false }));
+    const args = ["init", "--no-mcp", "--no-dedupe", "--topic-recall", "--capture-proposals"];
+    const enabled = runCli(s.subdir, args, s.env);
+    assert.equal(enabled.status, 0, enabled.stderr);
+    assert.match(enabled.stdout, /Enabled topic recall/);
+    assert.match(enabled.stdout, /Enabled proposal capture/);
+    assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), { custom: { keep: true }, captureProposals: true, topicRecall: true });
+    const bytes = readFileSync(config);
+    const mtime = statSync(config).mtimeMs;
+    const again = runCli(s.subdir, args, s.env);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /Topic recall is already enabled/);
+    assert.match(again.stdout, /Proposal capture is already enabled/);
+    assert.deepEqual(readFileSync(config), bytes);
+    assert.equal(statSync(config).mtimeMs, mtime);
+    const topicOnly = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"], s.env);
+    assert.equal(topicOnly.status, 0, topicOnly.stderr);
+    assert.deepEqual(readFileSync(config), bytes, "topic-only rerun preserves capture and custom keys");
+    const plain = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe"], s.env);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.deepEqual(readFileSync(config), bytes, "plain init does not clear an existing opt-in");
+  } finally { s.cleanup(); }
+});
+
+test("topic-recall init preserves malformed, non-object, oversized and nonregular configs", () => {
+  const s = setupProject();
+  try {
+    const config = join(s.repo, ".fossel", "config.json");
+    mkdirSync(join(s.repo, ".fossel"));
+    for (const text of ["{ malformed", "[]", JSON.stringify({ topicRecall: true, pad: "x".repeat(MAX_CONFIG_FILE_BYTES) })]) {
+      writeFileSync(config, text);
+      const bytes = readFileSync(config);
+      const result = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall", "--capture-proposals"], s.env);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Warning: .*left unchanged/);
+      assert.doesNotMatch(result.stdout, /Enabled topic recall|Enabled proposal capture|already enabled|Capture works with/);
+      assert.deepEqual(readFileSync(config), bytes);
+    }
+    rmSync(config);
+    mkdirSync(config);
+    const directory = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"], s.env);
+    assert.equal(directory.status, 0, directory.stderr);
+    assert.match(directory.stdout, /not a regular file; left unchanged/);
+    assert.equal(statSync(config).isDirectory(), true);
+  } finally { s.cleanup(); }
+});
+
+test("combined opt-in merge overflow leaves both settings unchanged without a partial write", () => {
+  const s = setupProject();
+  try {
+    const config = join(s.repo, ".fossel", "config.json");
+    mkdirSync(join(s.repo, ".fossel"));
+    const one = (pad: number) => JSON.stringify({ pad: "x".repeat(pad), captureProposals: true }, null, 2) + "\n";
+    const pad = MAX_CONFIG_FILE_BYTES - Buffer.byteLength(one(0), "utf8");
+    const original = JSON.stringify({ pad: "x".repeat(pad), captureProposals: false });
+    const both = JSON.stringify({ pad: "x".repeat(pad), captureProposals: true, topicRecall: true }, null, 2) + "\n";
+    assert.ok(Buffer.byteLength(original) <= MAX_CONFIG_FILE_BYTES);
+    assert.equal(Buffer.byteLength(one(pad)), MAX_CONFIG_FILE_BYTES);
+    assert.ok(Buffer.byteLength(both) > MAX_CONFIG_FILE_BYTES);
+    writeFileSync(config, original);
+    const bytes = readFileSync(config);
+    const result = runCli(s.subdir, ["init", "--no-mcp", "--no-dedupe", "--capture-proposals", "--topic-recall"], s.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /would exceed the 256 KiB config limit after merge; left unchanged/);
+    assert.doesNotMatch(result.stdout, /Enabled topic recall|Enabled proposal capture|already enabled/);
+    assert.deepEqual(readFileSync(config), bytes);
+    assert.equal(proposalCaptureEnabled(s.repo), false);
+    assert.equal(topicRecallEnabled(s.repo), false);
+  } finally { s.cleanup(); }
+});
+
+test("topic-recall init preserves config file symlinks and their targets", (t) => {
+  const s = setupProject();
+  try {
+    mkdirSync(join(s.repo, ".fossel"));
+    const config = join(s.repo, ".fossel", "config.json");
+    const target = join(s.dir, "target-config.json");
+    writeFileSync(target, '{"topicRecall":false,"custom":"preserve"}');
+    try { symlinkSync(target, config, "file"); }
+    catch (error) {
+      if (process.platform === "win32" && ["EPERM", "EACCES", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+        t.skip("Windows file symlink creation is not permitted"); return;
+      }
+      throw error;
+    }
+    const bytes = readFileSync(target);
+    const link = readlinkSync(config);
+    const result = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall", "--capture-proposals"], s.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /symbolic link; left unchanged/);
+    assert.equal(lstatSync(config).isSymbolicLink(), true);
+    assert.equal(readlinkSync(config), link);
+    assert.deepEqual(readFileSync(target), bytes);
+  } finally { s.cleanup(); }
+});
+
+test("topic-recall init preserves a symlinked config directory", () => {
+  const s = setupProject();
+  try {
+    const target = join(s.dir, "shared-config");
+    mkdirSync(target);
+    const config = join(target, "config.json");
+    writeFileSync(config, '{"topicRecall":false,"captureProposals":false}');
+    const bytes = readFileSync(config);
+    const link = join(s.repo, ".fossel");
+    symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+    const result = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall", "--capture-proposals"], s.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /not a regular directory; left unchanged/);
+    assert.equal(lstatSync(link).isSymbolicLink(), true);
+    assert.deepEqual(readFileSync(config), bytes);
+  } finally { s.cleanup(); }
+});
+
+test("doctor reports enabled, disabled and missing Codex prompt hooks without changing configuration", () => {
+  const s = setupProject();
+  try {
+    const config = join(s.repo, ".fossel", "config.json");
+    const disabled = runCli(s.subdir, ["doctor"], s.env);
+    assert.equal(disabled.status, 0, disabled.stderr);
+    assert.match(disabled.stdout, /Topic recall: disabled/);
+    assert.match(disabled.stdout, /fossel init --topic-recall/);
+    assert.equal(existsSync(config), false, "doctor does not create config");
+    const enable = runCli(s.subdir, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"], s.env);
+    assert.equal(enable.status, 0, enable.stderr);
+    const bytes = readFileSync(config);
+    const memoryRows = () => {
+      const db = new Database(s.dbPath, { readonly: true });
+      try { return db.prepare("SELECT rowid, id, note, access_count, last_accessed_at, updated_at FROM memories ORDER BY rowid").all(); }
+      finally { db.close(); }
+    };
+    const before = memoryRows();
+    for (const args of [["doctor"], ["doctor", "--fix"]]) {
+      const noHooks = runCli(s.subdir, args, s.env);
+      assert.equal(noHooks.status, 0, noHooks.stderr);
+      assert.match(noHooks.stdout, /Topic recall: enabled \(repository configuration only; Codex hook execution and delivery are not verified\)/);
+      assert.match(noHooks.stdout, /No usable Codex UserPromptSubmit hook confirmed/);
+      assert.match(noHooks.stdout, /fossel init --hooks --codex/);
+      assert.deepEqual(readFileSync(config), bytes);
+      assert.deepEqual(memoryRows(), before);
+      assert.equal(existsSync(s.stateDir), false);
+    }
+    const install = runCli(s.repo, ["init", "--no-mcp", "--no-dedupe", "--hooks", "--codex", "--topic-recall"], s.env);
+    assert.equal(install.status, 0, install.stderr);
+    const hooks = join(s.repo, ".codex", "hooks.json");
+    const hookBytes = readFileSync(hooks);
+    const configured = runCli(s.subdir, ["doctor"], s.env);
+    assert.equal(configured.status, 0, configured.stderr);
+    assert.match(configured.stdout, /Topic recall: enabled/);
+    assert.match(configured.stdout, /Codex UserPromptSubmit hook configured in project standalone scope; trust, execution and delivery remain unverified/);
+    assert.doesNotMatch(configured.stdout, /No usable Codex UserPromptSubmit hook/);
+    assert.deepEqual(readFileSync(hooks), hookBytes);
+    assert.deepEqual(readFileSync(config), bytes);
+    const hookJson = (event: string) => JSON.stringify({ hooks: { [event]: [{ hooks: [{ type: "command", command: `fossel hook codex:${event}` }] }] } });
+    writeFileSync(hooks, JSON.stringify({ hooks: {
+      SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "fossel hook codex:SessionStart" }] }],
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: "fossel hook codex:UserPromptSubmit" }] }],
+    } }));
+    const mixed = runCli(s.repo, ["doctor"], s.env);
+    assert.equal(mixed.status, 0, mixed.stderr);
+    assert.match(mixed.stdout, /Codex UserPromptSubmit hook configured in project standalone scope/);
+    assert.doesNotMatch(mixed.stdout, /No usable Codex UserPromptSubmit hook/);
+    writeFileSync(hooks, hookJson("SessionStart"));
+    const partial = runCli(s.repo, ["doctor"], s.env);
+    assert.equal(partial.status, 0, partial.stderr);
+    assert.match(partial.stdout, /No usable Codex UserPromptSubmit hook confirmed/);
+    mkdirSync(s.env.CODEX_HOME, { recursive: true });
+    writeFileSync(join(s.env.CODEX_HOME, "hooks.json"), hookJson("UserPromptSubmit"));
+    const userHook = runCli(s.subdir, ["doctor"], s.env);
+    assert.equal(userHook.status, 0, userHook.stderr);
+    assert.match(userHook.stdout, /Codex UserPromptSubmit hook configured in user standalone scope/);
+    assert.doesNotMatch(userHook.stdout, /No usable Codex UserPromptSubmit hook/);
+    writeFileSync(config, '{"topicRecall":false}');
+    const off = runCli(s.repo, ["doctor"], s.env);
+    assert.equal(off.status, 0, off.stderr);
+    assert.match(off.stdout, /Topic recall: disabled/);
+    assert.equal(readFileSync(config, "utf8"), '{"topicRecall":false}');
+    assert.deepEqual(memoryRows(), before);
+    assert.equal(existsSync(s.stateDir), false, "diagnostics never execute hooks");
+  } finally { s.cleanup(); }
 });
