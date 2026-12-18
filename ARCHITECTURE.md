@@ -138,7 +138,10 @@ and every live read filters on `valid_to IS NULL`.
 no retrieval, hook, proposal or export path reads. Its key is the physical
 location, not the repo name: `git:<Git common directory>` (shared by
 subdirectories and linked worktrees, never by separate clones) or
-`dir:<directory>` outside Git. If Git cannot answer inside a checkout, the
+`dir:<directory>` outside Git, as the exact native physical path (case and
+literal characters kept). Git runs from the command's working directory with
+repository-selection variables (`git rev-parse --local-env-vars`) removed. If
+Git cannot answer inside a checkout, the
 command refuses instead of guessing. Writes reuse the note checks (secrets,
 injection, control characters, redaction). Without `--replace`, `save` is a
 plain INSERT in an immediate transaction, so a concurrent second save fails

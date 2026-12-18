@@ -157,21 +157,38 @@ export function validateHandoffFields(fields: Partial<HandoffFields>): HandoffVa
 }
 
 export interface HandoffScope {
-  /** Storage key: `git:<common dir>` or `dir:<directory>`, physical and normalized. */
+  /** Storage key: `git:<common dir>` or `dir:<directory>`, the exact native physical path. */
   key: string;
   kind: "git" | "directory";
-  /** Physical path shown to the user. */
+  /** Physical path shown to the user; display formatting never feeds the key. */
   path: string;
 }
 
 export type HandoffScopeResult = { ok: true; scope: HandoffScope } | { ok: false; message: string };
 
+// `git rev-parse --local-env-vars`: the variables Git itself clears before
+// entering another repository. Inherited, they would point discovery at a
+// different checkout than the command's working directory.
+const REPOSITORY_SELECTION_VARS = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+  "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+]);
+
+/** The environment for Git discovery: the caller's, minus repository-selection overrides. */
+export function gitDiscoveryEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !REPOSITORY_SELECTION_VARS.has(key.toUpperCase())),
+  );
+}
+
+// realpath.native returns the on-disk spelling, so one directory reached through
+// differently-cased paths on a case-insensitive filesystem yields one key, while
+// case-sensitive directories and literal characters such as `\` stay distinct.
 function physicalScope(kind: HandoffScope["kind"], path: string): HandoffScope {
   const physical = realpathSync.native(path);
-  const normalized = physical.replace(/\\/g, "/");
-  // Windows paths are case-insensitive, so one checkout must not get two keys.
-  const comparable = process.platform === "win32" ? normalized.toLowerCase() : normalized;
-  return { key: `${kind === "git" ? "git" : "dir"}:${comparable}`, kind, path: physical };
+  return { key: `${kind === "git" ? "git" : "dir"}:${physical}`, kind, path: physical };
 }
 
 function insideGitCheckout(cwd: string): boolean {
@@ -185,13 +202,13 @@ function insideGitCheckout(cwd: string): boolean {
 }
 
 /**
- * The local repository a handoff belongs to. Inside Git: the physical Git
- * common directory, shared by every subdirectory and linked worktree of one
- * clone. Outside Git: the exact physical directory. If Git cannot answer for a
- * directory that sits inside a checkout (Git missing, unsafe ownership), the
- * identity is unverified and the caller must not guess.
+ * The local repository a handoff belongs to, resolved from `cwd` alone. Inside
+ * Git: the physical Git common directory, shared by every subdirectory and
+ * linked worktree of one clone. Outside Git: the exact physical directory. If
+ * Git cannot answer for a directory that sits inside a checkout (Git missing,
+ * unsafe ownership), the identity is unverified and the caller must not guess.
  */
-export function handoffScope(cwd: string): HandoffScopeResult {
+export function handoffScope(cwd: string, env: NodeJS.ProcessEnv = process.env): HandoffScopeResult {
   const unverified = {
     ok: false as const,
     message: "Could not verify the repository identity: Git did not report the repository for this directory. Handoffs were not changed.",
@@ -199,6 +216,7 @@ export function handoffScope(cwd: string): HandoffScopeResult {
   try {
     const result = spawnSync("git", ["rev-parse", "--git-common-dir"], {
       cwd,
+      env: gitDiscoveryEnv(env),
       encoding: "utf8",
       timeout: 5000,
       stdio: ["ignore", "pipe", "ignore"],

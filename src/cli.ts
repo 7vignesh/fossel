@@ -20,6 +20,7 @@ import {
   clearHandoff,
   formatHandoff,
   getHandoff,
+  gitDiscoveryEnv,
   handoffScope,
   parseHandoffArgs,
   saveHandoff,
@@ -719,14 +720,17 @@ function runHandoff(args: string[]): void {
   // Validate and resolve the identity before opening storage.
   const fields = parsed.action === "save" ? validateHandoffFields(parsed.fields) : null;
   if (fields && !fields.ok) return fail(fields.message);
-  const located = handoffScope(process.cwd());
+  // Identity and label come from the actual cwd: inherited GIT_DIR-style
+  // overrides must not point show, replace or clear at another checkout.
+  const gitEnv = gitDiscoveryEnv();
+  const located = handoffScope(process.cwd(), gitEnv);
   if (!located.ok) return fail(located.message);
   const { scope } = located;
 
   initDb(resolveDbPath());
   try {
     const db = getDb();
-    const label = terminalSafe(resolveRepo(process.cwd(), db).canonical);
+    const label = terminalSafe(resolveRepo(process.cwd(), db, { gitEnv }).canonical);
     const now = Math.floor(Date.now() / 1000);
     if (parsed.action === "show") {
       const handoff = getHandoff(db, scope.key);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +58,41 @@ function gitRepo(path: string): string {
 const save = (goal: string, state: string, next: string, ...extra: string[]) =>
   ["handoff", "save", "--goal", goal, "--state", state, "--next", next, ...extra];
 const scopeLine = (repo: string) => `Scope: Git repository at ${realpathSync.native(join(repo, ".git"))}`;
+const withoutAge = (text: string) => text.replace(/\((just now|\d+[a-z]+ ago)\)/g, "(age)");
+
+/** Show, replace and clear in `first` never reach `second`'s handoff, and vice versa. */
+function assertIsolated(s: ReturnType<typeof sandbox>, first: string, second: string, labels: [string, string]) {
+  assert.equal(s.fossel(first, save("First goal", "First state", "First next")).status, 0);
+  const empty = s.fossel(second, ["handoff", "show"]);
+  assert.equal(empty.stdout.trimEnd(), `No active handoff for ${labels[1]}.\n${scopeLine(second)}`);
+  const saved = s.fossel(second, save("Second goal", "Second state", "Second next"));
+  assert.equal(saved.status, 0, `the second repository has no handoff to replace: ${saved.stderr}`);
+  assert.equal(s.fossel(first, save("First again", "s", "n", "--replace")).status, 0);
+  assert.match(s.fossel(first, ["handoff", "show"]).stdout, /Goal: {2}First again/);
+  assert.match(s.fossel(second, ["handoff", "show"]).stdout, /Goal: {2}Second goal/);
+  assert.match(s.fossel(first, ["handoff", "clear"]).stdout, new RegExp(`^Cleared the handoff for ${labels[0].replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
+  assert.match(s.fossel(second, ["handoff", "show"]).stdout, /Goal: {2}Second goal/);
+  assert.equal(s.handoffRows(), 1);
+}
+
+/** A directory where `Name` and `name` are different entries, or the reason the platform cannot provide one. */
+function caseSensitiveDir(parent: string): { ok: true; dir: string; how: string } | { ok: false; reason: string } {
+  const dir = join(parent, "case-sensitive");
+  mkdirSync(dir);
+  let how = "native case-sensitive filesystem";
+  if (process.platform === "win32") {
+    const enabled = spawnSync("fsutil.exe", ["file", "setCaseSensitiveInfo", dir, "enable"], { encoding: "utf8" });
+    if (enabled.status !== 0) return { ok: false, reason: `per-directory case sensitivity unavailable (fsutil exit ${enabled.status})` };
+    how = "Windows per-directory case sensitivity (fsutil setCaseSensitiveInfo)";
+  }
+  mkdirSync(join(dir, "CaseRepo"));
+  try {
+    mkdirSync(join(dir, "caserepo"));
+  } catch {
+    return { ok: false, reason: "case-insensitive filesystem: CaseRepo and caserepo are one directory" };
+  }
+  return { ok: true, dir, how };
+}
 
 test("a handoff saved in one invocation is shown by a separate one, then cleared", () => {
   const s = sandbox();
@@ -170,6 +205,86 @@ test("subdirectories and linked worktrees of one repository share its handoff", 
     assert.match(s.fossel(join(worktree, "pkg"), ["handoff", "clear"]).stdout, /^Cleared/);
     assert.match(s.fossel(deep, ["handoff", "show"]).stdout, /^No active handoff/);
     assert.equal(s.handoffRows(), 0);
+  } finally { s.cleanup(); }
+});
+
+test("distinct POSIX paths that collide under backslash replacement keep separate handoffs", (t) => {
+  if (process.platform === "win32") return t.skip("backslash is a path separator on Windows");
+  const s = sandbox();
+  try {
+    const literal = gitRepo(join(s.dir, "x\\y"));
+    const nested = gitRepo(join(s.dir, "x", "y"));
+    assert.deepEqual(readdirSync(s.dir).filter((name) => name.startsWith("x")).sort(), ["x", "x\\y"]);
+    assertIsolated(s, literal, nested, ["x\\y", "y"]);
+    assert.ok(s.fossel(literal, ["handoff", "show"]).stdout.includes(scopeLine(literal)), "the literal backslash is shown");
+  } finally { s.cleanup(); }
+});
+
+test("case-distinct repository paths keep separate handoffs on case-sensitive directories", (t) => {
+  const s = sandbox();
+  try {
+    const support = caseSensitiveDir(s.dir);
+    if (!support.ok) return t.skip(support.reason);
+    t.diagnostic(`case-sensitive paths via ${support.how}`);
+    const upper = gitRepo(join(support.dir, "CaseRepo"));
+    const lower = gitRepo(join(support.dir, "caserepo"));
+    assertIsolated(s, upper, lower, ["CaseRepo", "caserepo"]);
+  } finally { s.cleanup(); }
+});
+
+test("a different-case spelling of one path reaches the same handoff on case-insensitive filesystems", (t) => {
+  const s = sandbox();
+  try {
+    const repo = gitRepo(join(s.dir, "MixedCase"));
+    const variant = join(s.dir, "mIXEDcASE");
+    if (!existsSync(variant)) return t.skip("case-sensitive filesystem: a different-case path is a different directory");
+    t.diagnostic("case-insensitive filesystem: the on-disk spelling identifies the repository");
+    assert.equal(s.fossel(repo, save("Mixed goal", "s", "n")).status, 0);
+    const shown = s.fossel(join(variant, "."), ["handoff", "show"]);
+    assert.equal(shown.status, 0, shown.stderr);
+    assert.match(shown.stdout, /Goal: {2}Mixed goal/);
+    assert.ok(shown.stdout.includes(scopeLine(repo)), "the on-disk spelling is shown and stored");
+    assert.equal(s.fossel(variant, save("Other goal", "s", "n")).status, 1, "the variant sees the existing handoff");
+    assert.match(s.fossel(variant, ["handoff", "clear"]).stdout, /^Cleared/);
+    assert.equal(s.handoffRows(), 0);
+  } finally { s.cleanup(); }
+});
+
+test("inherited Git repository-selection variables cannot redirect show, replace or clear", () => {
+  const s = sandbox();
+  try {
+    const alpha = gitRepo(join(s.dir, "alpha"));
+    const beta = gitRepo(join(s.dir, "beta"));
+    const plain = join(s.dir, "plain");
+    mkdirSync(plain);
+    assert.equal(s.fossel(beta, save("Beta goal", "Beta state", "Beta next")).status, 0);
+    const betaShow = withoutAge(s.fossel(beta, ["handoff", "show"]).stdout);
+    const redirects: Array<Record<string, string>> = [
+      { GIT_DIR: join(beta, ".git") },
+      { GIT_DIR: join(beta, ".git"), GIT_WORK_TREE: beta },
+      { GIT_COMMON_DIR: join(beta, ".git") },
+    ];
+    for (const env of redirects) {
+      const label = Object.keys(env).join("+");
+      const shown = s.fossel(alpha, ["handoff", "show"], env);
+      assert.equal(shown.stdout.trimEnd(), `No active handoff for alpha.\n${scopeLine(alpha)}`, label);
+      const saved = s.fossel(alpha, save("Alpha goal", "Alpha state", "Alpha next"), env);
+      assert.equal(saved.status, 0, `${label}: ${saved.stderr}`);
+      assert.match(saved.stdout, /^Saved the handoff for alpha\./, label);
+      assert.equal(s.fossel(alpha, save("Alpha again", "s", "n", "--replace"), env).status, 0, label);
+      assert.match(s.fossel(alpha, ["handoff", "show"]).stdout, /Goal: {2}Alpha again/, label);
+      assert.match(s.fossel(alpha, ["handoff", "clear"], env).stdout, /^Cleared the handoff for alpha/, label);
+      assert.equal(withoutAge(s.fossel(beta, ["handoff", "show"]).stdout), betaShow, `${label}: beta is untouched`);
+      const outside = s.fossel(plain, ["handoff", "show"], env);
+      assert.ok(outside.stdout.includes(`Scope: directory ${realpathSync.native(plain)}`), `${label}: ${outside.stdout}`);
+    }
+    assert.equal(s.handoffRows(), 1);
+    // The library guards itself too, for callers that pass the raw environment.
+    const direct = handoffScope(alpha, { ...BASE_ENV, GIT_DIR: join(beta, ".git"), GIT_COMMON_DIR: join(beta, ".git") });
+    const clean = handoffScope(alpha, BASE_ENV);
+    assert.ok(direct.ok && clean.ok);
+    assert.equal(direct.scope.key, clean.scope.key);
+    assert.equal(direct.scope.path, realpathSync.native(join(alpha, ".git")));
   } finally { s.cleanup(); }
 });
 
