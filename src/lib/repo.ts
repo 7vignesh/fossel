@@ -59,9 +59,10 @@ export function normalizeGitRemote(remoteUrl: string): string | null {
   return null;
 }
 
-function readGitRemote(cwd: string): string | null {
+function readGitRemote(cwd: string, env?: NodeJS.ProcessEnv): string | null {
   const result = spawnSync("git", ["remote", "get-url", "origin"], {
     cwd,
+    env,
     encoding: "utf8",
   });
 
@@ -83,10 +84,11 @@ function detectFolderName(cwd: string): string {
  * subdirectory of the same repository. `--git-common-dir` points at the main
  * `.git` directory (or a bare `name.git`) from any worktree. Null outside git.
  */
-export function detectMainCheckoutName(cwd: string): string | null {
+export function detectMainCheckoutName(cwd: string, env?: NodeJS.ProcessEnv): string | null {
   try {
     const result = spawnSync("git", ["rev-parse", "--git-common-dir"], {
       cwd,
+      env,
       encoding: "utf8",
       timeout: 3000,
       stdio: ["ignore", "pipe", "ignore"],
@@ -158,10 +160,15 @@ function lookupAlias(db: Database.Database, alias: string): AliasRow | null {
  *   3. folder basename outside git
  *
  * The result is recorded as an alias entry so future lookups by either form
- * (folder name or owner/repo) collapse to the same canonical key.
+ * (folder name or owner/repo) collapse to the same canonical key. `gitEnv`
+ * overrides the environment Git runs with; by default it is inherited.
  */
-export function resolveRepo(cwd: string, db: Database.Database): ResolvedRepo {
-  const gitRemote = readGitRemote(cwd);
+export function resolveRepo(
+  cwd: string,
+  db: Database.Database,
+  options: { gitEnv?: NodeJS.ProcessEnv } = {},
+): ResolvedRepo {
+  const gitRemote = readGitRemote(cwd, options.gitEnv);
   const fromRemote = gitRemote ? normalizeGitRemote(gitRemote) : null;
   const folder = detectFolderName(cwd);
 
@@ -172,7 +179,7 @@ export function resolveRepo(cwd: string, db: Database.Database): ResolvedRepo {
     canonical = fromRemote;
     source = "git-remote";
   } else {
-    canonical = detectMainCheckoutName(cwd) ?? folder;
+    canonical = detectMainCheckoutName(cwd, options.gitEnv) ?? folder;
     source = "folder";
   }
 

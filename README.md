@@ -500,6 +500,7 @@ npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
 npx -y fossel explain "how do we deploy"  # why a query matched, or missed
+npx -y fossel handoff show  # the unfinished-task handoff for this repo (also save, clear)
 npx -y fossel hook SessionStart  # client hook entry point (JSON on stdin)
 npx -y fossel inspect  # browse, search, review proposals and delete memories in the terminal
 ```
@@ -917,6 +918,35 @@ This explicit diagnostic does not enable topic recall. It reports the repo's `to
 Evaluation runs on a private in-memory snapshot. The stored database and WAL contents, memory records, aliases, embeddings, access counts, hook files and update-notice state stay unchanged. Opening a WAL-mode database read-only may still touch SQLite's `-shm` reader-coordination file (read marks and wal-index header). If a cleanly closed WAL database has no sidecar files, SQLite may also create an empty `-wal` and a `-shm` that remain afterwards; neither holds memory data. The **32 MiB limit applies to the entire logical database**, measured from read-only SQLite page metadata including committed WAL data before serialization. Over-limit databases produce a clear not-evaluated result with no serialization or live-DB fallback. With no source DB, the command creates no database or parent directories. Any embedding backfill is private to the snapshot; an explicitly configured external embedder retains the existing execution boundary described below.
 
 The report is a **fresh-session-state preview**, not a reconstruction of an existing Codex session: it does not apply session dedupe, startup shown IDs or a rollback anchor, and does not prove hook delivery. Ordinary `fossel explain "<query>"` remains unchanged.
+
+### `fossel handoff`
+
+A handoff parks an unfinished task so a later session, or another terminal, can pick it up. It has three fields of up to 500 characters each: the goal, the current state and the next step. There is one active handoff per local repository.
+
+```bash
+fossel handoff save --goal "Move sessions to httpOnly cookies" \
+  --state "Login uses cookies; logout still clears localStorage" \
+  --next "Update logout, then run the auth tests"
+fossel handoff show    # in a later session or another terminal
+fossel handoff clear   # when the task is done
+```
+
+```text
+Handoff for acme/storefront
+Scope: Git repository at /home/dev/storefront/.git
+Updated: 2026-06-15T12:07:00Z (1m ago)
+Goal:  Move sessions to httpOnly cookies
+State: Login uses cookies; logout still clears localStorage
+Next:  Update logout, then run the auth tests
+```
+
+- **Explicit replacement.** If a handoff already exists, `save` exits 1 and changes nothing. Pass `--replace` to overwrite it; the replacement is atomic.
+- **Scope.** A handoff belongs to the physical local repository, identified by its Git common directory. Every subdirectory and linked worktree of one clone shares it, while separate clones never do, even with the same folder name or remote. The repo name in the output is only a label. Outside Git, a handoff belongs to the exact directory it was saved in. If Git cannot identify a directory inside a checkout, the command refuses instead of guessing. A moved or renamed checkout no longer finds its old handoff: move it back, or save a new one.
+- **Exact path, resolved from where you run it.** The stored identity is the native physical path, with its case and every character (including `\` on Linux and macOS) kept as they are on disk, so case-distinct or backslash-named directories never share a handoff. On a case-insensitive filesystem, a differently-cased spelling of the same directory resolves to its on-disk name and reaches the same handoff. Git is run from the command's working directory with repository-selection overrides removed (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and the rest of `git rev-parse --local-env-vars`), so an inherited variable cannot point `show`, `--replace` or `clear` at another checkout.
+- **Separate from memory.** Handoffs are stored apart from durable memories. They never appear in `get_context`, `search_memory`, hook recall, `fossel explain`, `fossel inspect`, proposal review, `fossel stats` or exports.
+- **Same write checks as notes.** Credential-like text and agent instructions are rejected, control characters are refused, credential assignments are redacted, and error messages never echo the values you typed. `show` neutralizes terminal control sequences.
+
+Automatic capture, MCP tools and showing the handoff at session start are planned follow-ups.
 
 ### `fossel hook <event>`
 

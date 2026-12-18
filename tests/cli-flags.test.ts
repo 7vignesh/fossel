@@ -74,6 +74,24 @@ test("one bad option among good ones rejects the whole command", () => {
   assert.equal(checkCommandArgs("init", ["--no-dedupe", "--oops"]).ok, false);
 });
 
+test("handoff option values are free text, while actions and options are still checked", () => {
+  const save = ["save", "--goal", "fix --fix and -h", "--state", "now", "--next", "ship", "--replace"];
+  assert.deepEqual(checkCommandArgs("handoff", save), { ok: true, help: false });
+  assert.deepEqual(checkCommandArgs("handoff", ["show"]), { ok: true, help: false });
+  assert.deepEqual(checkCommandArgs("handoff", ["--help"]), { ok: true, help: true });
+  const rejected: Array<[string[], RegExp]> = [
+    [[], /needs an action/],
+    [["save", "--goal", "g"], /needs --state, --next/],
+    [["clear", "--replace"], /apply only to handoff save/],
+    [["show", "now"], /Unexpected argument for handoff show/],
+  ];
+  for (const [args, message] of rejected) {
+    const result = checkCommandArgs("handoff", args);
+    assert.equal(result.ok, false, args.join(" "));
+    if (!result.ok) assert.match(result.message, message);
+  }
+});
+
 // --- through the real CLI ---------------------------------------------------
 
 function run(env: Record<string, string>, cwd: string, ...args: string[]) {

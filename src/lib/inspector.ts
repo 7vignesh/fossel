@@ -127,7 +127,7 @@ function oneLine(text: string, max: number): string {
 const TERMINAL_UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 
 /** Strip terminal control sequences from untrusted proposal fields. */
-function terminalSafe(text: string): string {
+export function terminalSafe(text: string): string {
   return text.replace(TERMINAL_UNSAFE, "?");
 }
 
@@ -135,7 +135,7 @@ function safeOneLine(text: string, max: number): string {
   return oneLine(terminalSafe(text), max);
 }
 
-function safeMultiline(text: string): string[] {
+export function safeMultiline(text: string): string[] {
   return text.replace(/\r\n?/g, "\n").split("\n").map((line) =>
     terminalSafe(line).replace(/\t/g, "  "),
   );

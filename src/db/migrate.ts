@@ -531,6 +531,25 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    name: "019_add_repo_handoffs",
+    apply: (db) => {
+      // One working-state handoff per local repository, outside `memories` so
+      // it never enters recall, FTS, proposal review or export. `scope` is the
+      // physical repository identity; `repo` is only the display label.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS repo_handoffs (
+          scope TEXT PRIMARY KEY,
+          repo TEXT NOT NULL,
+          goal TEXT NOT NULL,
+          state TEXT NOT NULL,
+          next_step TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

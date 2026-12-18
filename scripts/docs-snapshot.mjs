@@ -411,6 +411,23 @@ const CLI_STEPS = [
       ),
   },
   { id: "cli-doctor-fix", title: "doctor --fix applies the safe repairs.", argv: ["doctor", "--fix"] },
+  {
+    id: "cli-handoff-save",
+    title: "Park an unfinished task.",
+    argv: ["handoff", "save", "--goal", "Move sessions to httpOnly cookies", "--state", "Login uses cookies; logout still clears localStorage", "--next", "Update logout, then run the auth tests"],
+  },
+  { id: "cli-handoff-show", title: "A later session, or another terminal, picks it up.", argv: ["handoff", "show"] },
+  {
+    id: "cli-handoff-exists",
+    title: "Saving over an existing handoff changes nothing without --replace.",
+    argv: ["handoff", "save", "--goal", "Fix the flaky upload test", "--state", "Reproduced on CI only", "--next", "Add retries to the fixture server"],
+  },
+  {
+    id: "cli-handoff-replace",
+    title: "--replace makes the overwrite explicit.",
+    argv: ["handoff", "save", "--goal", "Fix the flaky upload test", "--state", "Reproduced on CI only", "--next", "Add retries to the fixture server", "--replace"],
+  },
+  { id: "cli-handoff-clear", title: "Clear it when the task is done.", argv: ["handoff", "clear"] },
   { id: "cli-unknown", title: "An unknown command.", argv: ["frobnicate"] },
 ];
 
@@ -554,7 +571,7 @@ function runCliSession(base, normalize, setClock) {
       out.push({
         id: step.id,
         title: step.title,
-        command: ["fossel", ...step.argv].join(" "),
+        command: ["fossel", ...step.argv.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg))].join(" "),
         exitCode: result.status,
         output: normalize(text),
       });
