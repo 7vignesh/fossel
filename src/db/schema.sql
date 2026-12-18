@@ -48,6 +48,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_proposals_repo_dedupe
 CREATE INDEX IF NOT EXISTS idx_memory_proposals_repo_created
   ON memory_proposals (repo, created_at);
 
+-- Working-state handoffs (goal, current state, next step), one per local
+-- repository. Kept out of `memories`, so never recalled, searched, reviewed or
+-- exported. `scope` is the physical identity: `git:<Git common directory>`
+-- (shared by subdirectories and linked worktrees) or `dir:<directory>` outside
+-- Git. `repo` is the canonical repo name, kept only as a label.
+CREATE TABLE IF NOT EXISTS repo_handoffs (
+  scope TEXT PRIMARY KEY,
+  repo TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  state TEXT NOT NULL,
+  next_step TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS repo_aliases (
   alias TEXT PRIMARY KEY,
   canonical TEXT NOT NULL,

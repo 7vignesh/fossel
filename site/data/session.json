@@ -426,7 +426,7 @@
       "title": "Usage.",
       "command": "fossel --help",
       "exitCode": 0,
-      "output": "Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] \"<query>\" | hook <event> | inspect | update]"
+      "output": "Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] \"<query>\" | handoff save --goal \"<text>\" --state \"<text>\" --next \"<text>\" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]"
     },
     {
       "id": "cli-init",
@@ -447,7 +447,7 @@
       "title": "A read-only summary.",
       "command": "fossel stats",
       "exitCode": 0,
-      "output": "Repo: acme/storefront\nDB: /home/dev/.fossel/memory.db (144.1 KB)\n\nMemories: 1 live, 0 superseded, 0 pinned\nBy type: convention 1\nStale (never accessed, older than 90d): 0\nCode drift (referenced file changed since written): 0"
+      "output": "Repo: acme/storefront\nDB: /home/dev/.fossel/memory.db (152.1 KB)\n\nMemories: 1 live, 0 superseded, 0 pinned\nBy type: convention 1\nStale (never accessed, older than 90d): 0\nCode drift (referenced file changed since written): 0"
     },
     {
       "id": "cli-doctor",
@@ -471,11 +471,46 @@
       "output": "DB path: /home/dev/.fossel/memory.db\nCanonical repo key: acme/storefront (source: git-remote)\nGit remote: https://github.com/acme/storefront.git\nAliases: acme/storefront, storefront\n⚠ Sibling repo keys detected: storefront (1). Run `npx fossel init` to merge.\nNo memory notes reference deprecated repo keys.\nNo exact-duplicate memory clusters.\nDetected MCP config(s):\n  [project] Cursor: /home/dev/storefront/.cursor/mcp.json (fossel registered)\n  [user] Cursor: /home/dev/.cursor/mcp.json (no fossel entry)\n    Review this user file; configure a usable Fossel MCP entry in this scope if desired.\n  Missing optional files: Claude Code [project], Claude Code [user], Codex CLI [project], Codex CLI [user], Pi [project], Pi [user], Claude Desktop [user].\nHook configuration(s):\n  No project or user files found; absent optional clients are informational.\nClient configuration inspection is read-only and informational; trust, actual execution and memory delivery are not verified. Standalone hook files only; inline TOML/plugin/system hooks are not inventoried.\nTopic recall: disabled (default off; enable with `fossel init --topic-recall`).\nTotal memories across all repos: 2\nMemories for acme/storefront: 1 live, 0 superseded.\nStale (never accessed, older than 90d): 0/1 (0%).\nCoverage of 1 live: embeddings 0, entities 0, file refs 0.\n\nApplied fixes:\n  merged repo memory rows:  1\n  rewrote stale mentions:   0\n  removed exact duplicates: 0\n\nRe-run `fossel doctor` to verify."
     },
     {
+      "id": "cli-handoff-save",
+      "title": "Park an unfinished task.",
+      "command": "fossel handoff save --goal \"Move sessions to httpOnly cookies\" --state \"Login uses cookies; logout still clears localStorage\" --next \"Update logout, then run the auth tests\"",
+      "exitCode": 0,
+      "output": "Saved the handoff for acme/storefront.\nHandoff for acme/storefront\nScope: Git repository at /home/dev/storefront/.git\nUpdated: 2026-06-15T12:07:00Z (just now)\nGoal:  Move sessions to httpOnly cookies\nState: Login uses cookies; logout still clears localStorage\nNext:  Update logout, then run the auth tests"
+    },
+    {
+      "id": "cli-handoff-show",
+      "title": "A later session, or another terminal, picks it up.",
+      "command": "fossel handoff show",
+      "exitCode": 0,
+      "output": "Handoff for acme/storefront\nScope: Git repository at /home/dev/storefront/.git\nUpdated: 2026-06-15T12:07:00Z (1m ago)\nGoal:  Move sessions to httpOnly cookies\nState: Login uses cookies; logout still clears localStorage\nNext:  Update logout, then run the auth tests"
+    },
+    {
+      "id": "cli-handoff-exists",
+      "title": "Saving over an existing handoff changes nothing without --replace.",
+      "command": "fossel handoff save --goal \"Fix the flaky upload test\" --state \"Reproduced on CI only\" --next \"Add retries to the fixture server\"",
+      "exitCode": 1,
+      "output": "A handoff already exists for acme/storefront (updated 2m ago). Re-run with --replace to overwrite it, or run `fossel handoff clear`. Nothing was changed."
+    },
+    {
+      "id": "cli-handoff-replace",
+      "title": "--replace makes the overwrite explicit.",
+      "command": "fossel handoff save --goal \"Fix the flaky upload test\" --state \"Reproduced on CI only\" --next \"Add retries to the fixture server\" --replace",
+      "exitCode": 0,
+      "output": "Replaced the handoff for acme/storefront (previous one updated 3m ago).\nHandoff for acme/storefront\nScope: Git repository at /home/dev/storefront/.git\nUpdated: 2026-06-15T12:10:00Z (just now)\nGoal:  Fix the flaky upload test\nState: Reproduced on CI only\nNext:  Add retries to the fixture server"
+    },
+    {
+      "id": "cli-handoff-clear",
+      "title": "Clear it when the task is done.",
+      "command": "fossel handoff clear",
+      "exitCode": 0,
+      "output": "Cleared the handoff for acme/storefront (updated 1m ago)."
+    },
+    {
       "id": "cli-unknown",
       "title": "An unknown command.",
       "command": "fossel frobnicate",
       "exitCode": 1,
-      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] \"<query>\" | hook <event> | inspect | update]"
+      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] \"<query>\" | handoff save --goal \"<text>\" --state \"<text>\" --next \"<text>\" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]"
     }
   ]
 }

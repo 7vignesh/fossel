@@ -16,6 +16,17 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport, formatTopicRecallPreview, previewTopicRecall } from "./lib/explain.js";
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
+import {
+  clearHandoff,
+  formatHandoff,
+  getHandoff,
+  handoffScope,
+  parseHandoffArgs,
+  saveHandoff,
+  scopeLabel,
+  validateHandoffFields,
+} from "./lib/handoff.js";
+import { formatAge } from "./lib/source-agent.js";
 import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } from "./lib/proposal-capture.js";
 import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
@@ -37,6 +48,7 @@ import {
   finishInspector,
   inspectorBanner,
   runInspectorCommand,
+  terminalSafe,
 } from "./lib/inspector.js";
 import { getVersion } from "./lib/version.js";
 
@@ -489,6 +501,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   stats: [],
   compact: ["--dry-run", "--purge-superseded"],
   explain: ["--topic-recall"],
+  handoff: ["--goal", "--state", "--next", "--replace"],
   inspect: [],
   hook: [],
   update: [],
@@ -532,6 +545,11 @@ export type ArgCheck =
  * recognized so that `fossel init --help` prints usage instead of running init.
  */
 export function checkCommandArgs(command: string, args: string[]): ArgCheck {
+  if (command === "handoff") {
+    // Option values are free text, so the generic positional check does not apply.
+    const parsed = parseHandoffArgs(args);
+    return parsed.ok ? { ok: true, help: parsed.help } : { ok: false, message: parsed.message };
+  }
   const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : [];
   let help = false;
   let words = 0;
@@ -690,6 +708,54 @@ function runTopicRecallExplain(prompt: string): void {
   }
 }
 
+/** `fossel handoff save|show|clear`: one working-state handoff per local repository. */
+function runHandoff(args: string[]): void {
+  const parsed = parseHandoffArgs(args);
+  if (!parsed.ok || !parsed.action) return;
+  const fail = (message: string): void => {
+    console.error(message);
+    process.exitCode = 1;
+  };
+  // Validate and resolve the identity before opening storage.
+  const fields = parsed.action === "save" ? validateHandoffFields(parsed.fields) : null;
+  if (fields && !fields.ok) return fail(fields.message);
+  const located = handoffScope(process.cwd());
+  if (!located.ok) return fail(located.message);
+  const { scope } = located;
+
+  initDb(resolveDbPath());
+  try {
+    const db = getDb();
+    const label = terminalSafe(resolveRepo(process.cwd(), db).canonical);
+    const now = Math.floor(Date.now() / 1000);
+    if (parsed.action === "show") {
+      const handoff = getHandoff(db, scope.key);
+      console.log(handoff
+        ? formatHandoff(handoff, label, scope, now).join("\n")
+        : `No active handoff for ${label}.\nScope: ${scopeLabel(scope)}`);
+    } else if (parsed.action === "clear") {
+      const removed = clearHandoff(db, scope.key);
+      console.log(removed
+        ? `Cleared the handoff for ${label} (updated ${formatAge(removed.updatedAt, now)}).`
+        : `No active handoff for ${label}.`);
+    } else if (fields?.ok) {
+      const result = saveHandoff(db, scope.key, label, fields.fields, { replace: parsed.replace, now });
+      if (result.status === "exists") {
+        return fail(
+          `A handoff already exists for ${label} (updated ${formatAge(result.existing.updatedAt, now)}). ` +
+            "Re-run with --replace to overwrite it, or run `fossel handoff clear`. Nothing was changed.",
+        );
+      }
+      console.log(result.status === "replaced"
+        ? `Replaced the handoff for ${label} (previous one updated ${formatAge(result.previous.updatedAt, now)}).`
+        : `Saved the handoff for ${label}.`);
+      console.log(formatHandoff(result.handoff, label, scope, now).join("\n"));
+    }
+  } finally {
+    closeDb();
+  }
+}
+
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) {
     return "";
@@ -779,7 +845,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -843,6 +909,8 @@ async function main(): Promise<void> {
         return;
       }
       runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
+    } else if (command === "handoff") {
+      runHandoff(args);
     } else if (command === "hook") {
       // Hook output is the client's context; the SessionStart hook adds the
       // notice there itself, so it must not be printed here as well.

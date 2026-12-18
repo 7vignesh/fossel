@@ -131,6 +131,19 @@ note or a batch of up to 50, and each note runs in its own transaction:
 Superseding never deletes: it sets `valid_to` and records a `supersedes` edge,
 and every live read filters on `valid_to IS NULL`.
 
+### Handoffs: working state, not memory
+
+`fossel handoff` (`src/lib/handoff.ts`) stores one unfinished-task handoff
+(goal, state, next step) per local repository in `repo_handoffs`, a table that
+no retrieval, hook, proposal or export path reads. Its key is the physical
+location, not the repo name: `git:<Git common directory>` (shared by
+subdirectories and linked worktrees, never by separate clones) or
+`dir:<directory>` outside Git. If Git cannot answer inside a checkout, the
+command refuses instead of guessing. Writes reuse the note checks (secrets,
+injection, control characters, redaction). Without `--replace`, `save` is a
+plain INSERT in an immediate transaction, so a concurrent second save fails
+rather than overwriting.
+
 ## Agent integration
 
 Fossel does not decide when to recall or save; the client's model does. Three

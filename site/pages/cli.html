@@ -10,6 +10,7 @@
     <tr><td><code>fossel doctor [--fix]</code></td><td>Check the repo's health. Client configuration checks are informational and read-only; existing database checks exit 1 for database problems without <code>--fix</code>. With <code>--fix</code> it merges sibling keys, rewrites stale mentions and removes exact duplicates.</td></tr>
     <tr><td><code>fossel stats</code></td><td>Print a read-only summary for the current repo.</td></tr>
     <tr><td><code>fossel explain [--topic-recall] "&lt;prompt&gt;"</code></td><td>Explain query matches, or explicitly preview normal Codex topic recall with fresh empty session state. The preview is read-only and does not prove hook delivery.</td></tr>
+    <tr><td><code>fossel handoff save|show|clear</code></td><td>Save, show or clear the one active handoff (goal, current state, next step) for the local repository. Replacing an existing handoff needs <code>--replace</code>. Handoffs are working state, kept out of memory search and recall.</td></tr>
     <tr><td><code>fossel --help</code>, <code>-h</code></td><td>Print the usage line and exit 0.</td></tr>
     <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
     <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
@@ -85,6 +86,20 @@ Potential duplicate Codex hook events: Stop</code></pre>
 <p>Explicit read-only diagnostic using the production later-prompt search and relevance gate. It reports the repo opt-in and disabled, no-candidate, below-gate or eligible outcomes, with at most 12 candidates and 3 terminal-safe 80-character note previews. Raw prompts are not echoed or persisted. It does not enable the setting or change normal explain behavior.</p>
 <p>The private in-memory snapshot has a conservative <strong>32 MiB logical-source-size limit</strong>, checked with SQLite page metadata including committed WAL data before serialization. Over-limit returns a clear not-evaluated diagnostic without serialization or live-DB fallback. Stored DB and WAL contents, memory records, aliases, embeddings, access counts, hook files and update-notice state stay unchanged; no source DB means no file is created. Opening a WAL-mode database read-only may touch SQLite's <code>-shm</code> reader-coordination file, and for a cleanly closed WAL database SQLite may create an empty <code>-wal</code> and a <code>-shm</code>; neither holds memory data. Private embedding backfill preserves the production retrieval path, and the existing explicit external-embedder execution boundary still applies.</p>
 <p><strong>Preview only:</strong> fresh empty shown-memory state, not an existing session's dedupe, startup context or rollback anchor. Eligible matches are not proof that Codex hooks ran or delivered memory.</p>
+
+<h2><code>fossel handoff</code></h2>
+<pre><code>fossel handoff save --goal "&lt;text&gt;" --state "&lt;text&gt;" --next "&lt;text&gt;" [--replace]
+fossel handoff show
+fossel handoff clear</code></pre>
+<p>A handoff parks an unfinished task so a later session, or another terminal, can pick it up: the goal, the current state and the next step, each up to 500 characters. There is one active handoff per local repository. <code>show</code> prints which repository it belongs to and when it was last updated.</p>
+<cli-example id="cli-handoff-save"></cli-example>
+<cli-example id="cli-handoff-show"></cli-example>
+<p>Saving over an existing handoff is refused, and nothing changes, unless you pass <code>--replace</code>. The replacement is atomic.</p>
+<cli-example id="cli-handoff-exists"></cli-example>
+<cli-example id="cli-handoff-replace"></cli-example>
+<cli-example id="cli-handoff-clear"></cli-example>
+<p><strong>Scope.</strong> A handoff belongs to the physical local repository, identified by its Git common directory (the <code>Scope:</code> line). Every subdirectory and linked worktree of one clone shares it, while two separate clones never do, even with the same folder name or remote. The repo name shown is only a label. Outside Git, a handoff belongs to the exact directory it was saved in. If Git cannot identify a directory that sits inside a checkout, the command refuses rather than guessing. If you move or rename a checkout, its handoff stays with the old location: move it back to see the handoff again, or save a new one.</p>
+<p><strong>Separate from memory.</strong> Handoffs are stored apart from durable memories. They never appear in <code>get_context</code>, <code>search_memory</code>, hook recall, <code>fossel explain</code>, the inspector, proposal review, <code>fossel stats</code> or exports. Values get the same checks as saved notes: text that looks like a credential or an agent instruction is rejected, control characters are refused, credential assignments are redacted, and errors never echo what you typed.</p>
 
 <h2>Environment variables</h2>
 <p>Fossel reads these environment variables. Repository opt-ins live in <code>.fossel/config.json</code>.</p>
