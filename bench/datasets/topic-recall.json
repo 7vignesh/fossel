@@ -146,7 +146,11 @@
           "prompt": "What rollout process do production deployments follow for the release checklist?",
           "expect": [
             "deploy-rollout"
-          ]
+          ],
+          "allow": [
+            "deploy-rollback"
+          ],
+          "note": "Same prompt and allowance as switch-auth-to-deploy #2 and repeat-deploy-prompt #2; the vague follow-up itself is measured by vague-followups-isolated."
         },
         {
           "prompt": "And how do we undo it if it goes wrong?",
@@ -439,6 +443,152 @@
           "prompt": "What should we do next?",
           "expect": [],
           "note": "No distinctive terms: should stay silent rather than match common words."
+        }
+      ]
+    },
+    {
+      "name": "fresh-later-positive",
+      "category": "fresh-positive",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Redis cache invalidation",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "Short later prompt: two of three terms shared."
+        },
+        {
+          "prompt": "What is the Postgres connection pool size for each API pod?",
+          "expect": [
+            "db-pool"
+          ]
+        },
+        {
+          "prompt": "Which Node and macOS versions does CI cover?",
+          "expect": [
+            "ci-matrix"
+          ],
+          "note": "Two of four terms shared; 'versions' also overlaps release notes."
+        }
+      ]
+    },
+    {
+      "name": "fresh-later-positive-verbose",
+      "category": "fresh-positive",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Can you remind me how long Redis keeps cached product listings before they expire and what invalidates them?",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "Long, chatty prompt that is still on topic."
+        },
+        {
+          "prompt": "Which Postgres limits apply to staging pods?",
+          "expect": [
+            "db-pool"
+          ],
+          "note": "Relevant, but only 'postgres' is a shared distinctive term: 'pods' vs 'pod' does not prefix-match because stems under four characters are compared exactly (pre-existing tokenizer limit)."
+        }
+      ]
+    },
+    {
+      "name": "fresh-later-negative-a",
+      "category": "fresh-negative",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Can the mobile team follow the design checklist before launch?",
+          "expect": [],
+          "note": "Incidental follow + checklist overlap with deploy and onboarding notes."
+        }
+      ]
+    },
+    {
+      "name": "fresh-later-negative-b",
+      "category": "fresh-negative",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Which production database backups run before the release?",
+          "expect": [],
+          "note": "Two incidental terms each with migrations, deploy and release notes."
+        }
+      ]
+    },
+    {
+      "name": "fresh-later-negative-c",
+      "category": "fresh-negative",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Our marketing team follows a launch checklist before every product release; who signs off on press copy?",
+          "expect": [],
+          "note": "Long prompt with several incidental overlaps, including product~production via prefix."
+        }
+      ]
+    },
+    {
+      "name": "fresh-later-positive-mid",
+      "category": "fresh-positive",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Should mobile clients retry when Postgres connections run out?",
+          "expect": [
+            "db-pool"
+          ],
+          "note": "Relevant mid-length prompt sharing two of six terms (postgres, connection)."
         }
       ]
     }

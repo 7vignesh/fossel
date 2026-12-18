@@ -22,6 +22,7 @@ import { resolveRepo } from "../../src/lib/repo.js";
 import {
   TOPIC_RECALL_MAX_MEMORIES,
   TOPIC_RECALL_MIN_SHARED_TERMS,
+  TOPIC_RECALL_PROMPT_COVERAGE,
   TOPIC_RECALL_TEXT_LIMIT,
 } from "../../src/lib/topic-recall.js";
 
@@ -69,7 +70,7 @@ export interface StepResult {
 export interface TopicEvaluation {
   dataset: string;
   generatedBy: string;
-  config: { minSharedTerms: number; maxMemories: number; textLimit: number };
+  config: { minSharedTerms: number; promptCoverage: number; maxMemories: number; textLimit: number };
   startupDelivered: string[];
   steps: StepResult[];
   summary: {
@@ -204,6 +205,7 @@ export function evaluateTopicRecall(dataset: TopicDataset): TopicEvaluation {
     generatedBy: "npm run bench:topic",
     config: {
       minSharedTerms: TOPIC_RECALL_MIN_SHARED_TERMS,
+      promptCoverage: TOPIC_RECALL_PROMPT_COVERAGE,
       maxMemories: TOPIC_RECALL_MAX_MEMORIES,
       textLimit: TOPIC_RECALL_TEXT_LIMIT,
     },

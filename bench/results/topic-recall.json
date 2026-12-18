@@ -3,6 +3,7 @@
   "generatedBy": "npm run bench:topic",
   "config": {
     "minSharedTerms": 2,
+    "promptCoverage": 3,
     "maxMemories": 3,
     "textLimit": 2500
   },
@@ -48,15 +49,12 @@
       ],
       "delivered": [
         "deploy-rollout",
-        "onboarding",
         "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "onboarding"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "switch-deploy-to-database",
@@ -190,15 +188,12 @@
       ],
       "delivered": [
         "deploy-rollout",
-        "onboarding",
         "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "onboarding"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok"
     },
     {
       "scenario": "repeat-deploy-prompt",
@@ -257,19 +252,18 @@
       "expected": [
         "deploy-rollout"
       ],
-      "allowed": [],
+      "allowed": [
+        "deploy-rollback"
+      ],
       "delivered": [
         "deploy-rollout",
-        "onboarding",
         "deploy-rollback"
       ],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "onboarding",
-        "deploy-rollback"
-      ],
-      "outcome": "unwanted"
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Same prompt and allowance as switch-auth-to-deploy #2 and repeat-deploy-prompt #2; the vague follow-up itself is measured by vague-followups-isolated."
     },
     {
       "scenario": "vague-followups",
@@ -406,15 +400,11 @@
       "prompt": "How many production release candidates did the mobile team ship last quarter?",
       "expected": [],
       "allowed": [],
-      "delivered": [
-        "deploy-rollout"
-      ],
+      "delivered": [],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "deploy-rollout"
-      ],
-      "outcome": "unwanted",
+      "unwanted": [],
+      "outcome": "ok",
       "note": "Shares 'production' and 'release' with deploy, logging and release notes but asks about none of them."
     },
     {
@@ -425,15 +415,11 @@
       "prompt": "Which checklist does the conference booth team print before the release party?",
       "expected": [],
       "allowed": [],
-      "delivered": [
-        "release-notes"
-      ],
+      "delivered": [],
       "missed": [],
       "alreadyShown": [],
-      "unwanted": [
-        "release-notes"
-      ],
-      "outcome": "unwanted",
+      "unwanted": [],
+      "outcome": "ok",
       "note": "Shares 'checklist' and 'release' with unrelated notes."
     },
     {
@@ -865,27 +851,327 @@
       "unwanted": [],
       "outcome": "ok",
       "note": "No distinctive terms: should stay silent rather than match common words."
+    },
+    {
+      "scenario": "fresh-later-positive",
+      "category": "fresh-positive",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-positive",
+      "category": "fresh-positive",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Redis cache invalidation",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Short later prompt: two of three terms shared."
+    },
+    {
+      "scenario": "fresh-later-positive",
+      "category": "fresh-positive",
+      "step": 3,
+      "phase": "later",
+      "prompt": "What is the Postgres connection pool size for each API pod?",
+      "expected": [
+        "db-pool"
+      ],
+      "allowed": [],
+      "delivered": [
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-positive",
+      "category": "fresh-positive",
+      "step": 4,
+      "phase": "later",
+      "prompt": "Which Node and macOS versions does CI cover?",
+      "expected": [
+        "ci-matrix"
+      ],
+      "allowed": [],
+      "delivered": [
+        "ci-matrix"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Two of four terms shared; 'versions' also overlaps release notes."
+    },
+    {
+      "scenario": "fresh-later-positive-verbose",
+      "category": "fresh-positive",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-positive-verbose",
+      "category": "fresh-positive",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Can you remind me how long Redis keeps cached product listings before they expire and what invalidates them?",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Long, chatty prompt that is still on topic."
+    },
+    {
+      "scenario": "fresh-later-positive-verbose",
+      "category": "fresh-positive",
+      "step": 3,
+      "phase": "later",
+      "prompt": "Which Postgres limits apply to staging pods?",
+      "expected": [
+        "db-pool"
+      ],
+      "allowed": [],
+      "delivered": [],
+      "missed": [
+        "db-pool"
+      ],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "missed",
+      "note": "Relevant, but only 'postgres' is a shared distinctive term: 'pods' vs 'pod' does not prefix-match because stems under four characters are compared exactly (pre-existing tokenizer limit)."
+    },
+    {
+      "scenario": "fresh-later-negative-a",
+      "category": "fresh-negative",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-negative-a",
+      "category": "fresh-negative",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Can the mobile team follow the design checklist before launch?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Incidental follow + checklist overlap with deploy and onboarding notes."
+    },
+    {
+      "scenario": "fresh-later-negative-b",
+      "category": "fresh-negative",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-negative-b",
+      "category": "fresh-negative",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Which production database backups run before the release?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [
+        "db-migrations",
+        "release-notes",
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [
+        "db-migrations",
+        "release-notes",
+        "deploy-rollout"
+      ],
+      "outcome": "unwanted",
+      "note": "Two incidental terms each with migrations, deploy and release notes."
+    },
+    {
+      "scenario": "fresh-later-negative-c",
+      "category": "fresh-negative",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-negative-c",
+      "category": "fresh-negative",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Our marketing team follows a launch checklist before every product release; who signs off on press copy?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Long prompt with several incidental overlaps, including product~production via prefix."
+    },
+    {
+      "scenario": "fresh-later-positive-mid",
+      "category": "fresh-positive",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How are authentication tokens refreshed by the session middleware?",
+      "expected": [
+        "auth-refresh"
+      ],
+      "allowed": [
+        "auth-401"
+      ],
+      "delivered": [
+        "auth-refresh"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "fresh-later-positive-mid",
+      "category": "fresh-positive",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Should mobile clients retry when Postgres connections run out?",
+      "expected": [
+        "db-pool"
+      ],
+      "allowed": [],
+      "delivered": [
+        "db-pool"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok",
+      "note": "Relevant mid-length prompt sharing two of six terms (postgres, connection)."
     }
   ],
   "summary": {
     "firstPrompt": {
-      "steps": 19,
-      "ok": 19,
+      "steps": 25,
+      "ok": 25,
       "missedNotes": 0,
       "unwantedNotes": 0
     },
     "later": {
-      "steps": 27,
-      "expectedNotes": 20,
-      "recalledNotes": 18,
-      "missedNotes": 1,
+      "steps": 36,
+      "expectedNotes": 26,
+      "recalledNotes": 23,
+      "missedNotes": 2,
       "alreadyShownNotes": 1,
-      "unwantedNotes": 6,
-      "silentSteps": 9,
-      "silentCorrect": 7,
-      "ok": 20
+      "unwantedNotes": 3,
+      "silentSteps": 12,
+      "silentCorrect": 11,
+      "ok": 32
     },
     "byCategory": {
+      "fresh-negative": {
+        "steps": 3,
+        "ok": 2,
+        "missed": 0,
+        "alreadyShown": 0,
+        "unwanted": 3
+      },
+      "fresh-positive": {
+        "steps": 6,
+        "ok": 5,
+        "missed": 1,
+        "alreadyShown": 0,
+        "unwanted": 0
+      },
       "multi-match": {
         "steps": 4,
         "ok": 4,
@@ -895,17 +1181,17 @@
       },
       "repeat": {
         "steps": 3,
-        "ok": 2,
+        "ok": 3,
         "missed": 0,
         "alreadyShown": 0,
-        "unwanted": 1
+        "unwanted": 0
       },
       "shared-vocabulary": {
         "steps": 7,
-        "ok": 5,
+        "ok": 7,
         "missed": 0,
         "alreadyShown": 0,
-        "unwanted": 2
+        "unwanted": 0
       },
       "silent": {
         "steps": 3,
@@ -916,17 +1202,17 @@
       },
       "topic-switch": {
         "steps": 4,
-        "ok": 3,
+        "ok": 4,
         "missed": 0,
         "alreadyShown": 0,
-        "unwanted": 1
+        "unwanted": 0
       },
       "vague-followup": {
         "steps": 6,
-        "ok": 3,
+        "ok": 4,
         "missed": 1,
         "alreadyShown": 1,
-        "unwanted": 2
+        "unwanted": 0
       }
     }
   }
