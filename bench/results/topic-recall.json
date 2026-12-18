@@ -5,7 +5,8 @@
     "minSharedTerms": 2,
     "promptCoverage": 3,
     "maxMemories": 3,
-    "textLimit": 2500
+    "textLimit": 2500,
+    "rollbackAnchorTtlSeconds": 300
   },
   "startupDelivered": [
     "filler-5",
@@ -607,13 +608,13 @@
         "deploy-rollback"
       ],
       "allowed": [],
-      "delivered": [],
-      "missed": [
+      "delivered": [
         "deploy-rollback"
       ],
+      "missed": [],
       "alreadyShown": [],
       "unwanted": [],
-      "outcome": "missed",
+      "outcome": "ok",
       "note": "Relevant note shares no terms with the follow-up; recall needs conversation topic, which the hook does not keep."
     },
     {
@@ -1137,25 +1138,247 @@
       "unwanted": [],
       "outcome": "ok",
       "note": "Relevant mid-length prompt sharing two of six terms (postgres, connection)."
+    },
+    {
+      "scenario": "rollback-after-first-delivery",
+      "category": "rollback-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "What canary hold does the release checklist use?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-after-first-delivery",
+      "category": "rollback-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollback"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-after-first-delivery",
+      "category": "rollback-followup",
+      "step": 3,
+      "phase": "later",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-after-first-delivery",
+      "category": "rollback-followup",
+      "step": 4,
+      "phase": "later",
+      "prompt": "How can we roll it back?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-after-topic-switch",
+      "category": "rollback-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "What canary hold does the release checklist use?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-after-topic-switch",
+      "category": "rollback-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "Redis catalog cache",
+      "expected": [
+        "cache-redis"
+      ],
+      "allowed": [],
+      "delivered": [
+        "cache-redis"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-after-topic-switch",
+      "category": "rollback-followup",
+      "step": 3,
+      "phase": "later",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-without-anchor",
+      "category": "rollback-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-without-anchor",
+      "category": "rollback-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-mixed-intent",
+      "category": "rollback-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "What canary hold does the release checklist use?",
+      "expected": [
+        "deploy-rollout"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-mixed-intent",
+      "category": "rollback-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do we undo it and reset authentication credentials?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-mixed-intent",
+      "category": "rollback-followup",
+      "step": 3,
+      "phase": "later",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-already-shown",
+      "category": "rollback-followup",
+      "step": 1,
+      "phase": "first",
+      "prompt": "How do blue-green production deployments roll out and roll back?",
+      "expected": [
+        "deploy-rollout",
+        "deploy-rollback"
+      ],
+      "allowed": [],
+      "delivered": [
+        "deploy-rollback",
+        "deploy-rollout"
+      ],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
+    },
+    {
+      "scenario": "rollback-already-shown",
+      "category": "rollback-followup",
+      "step": 2,
+      "phase": "later",
+      "prompt": "How do we undo it if it goes wrong?",
+      "expected": [],
+      "allowed": [],
+      "delivered": [],
+      "missed": [],
+      "alreadyShown": [],
+      "unwanted": [],
+      "outcome": "ok"
     }
   ],
   "summary": {
     "firstPrompt": {
-      "steps": 25,
-      "ok": 25,
+      "steps": 30,
+      "ok": 30,
       "missedNotes": 0,
       "unwantedNotes": 0
     },
     "later": {
-      "steps": 36,
-      "expectedNotes": 26,
-      "recalledNotes": 23,
-      "missedNotes": 2,
+      "steps": 45,
+      "expectedNotes": 28,
+      "recalledNotes": 26,
+      "missedNotes": 1,
       "alreadyShownNotes": 1,
       "unwantedNotes": 3,
-      "silentSteps": 12,
-      "silentCorrect": 11,
-      "ok": 32
+      "silentSteps": 19,
+      "silentCorrect": 18,
+      "ok": 42
     },
     "byCategory": {
       "fresh-negative": {
@@ -1186,6 +1409,13 @@
         "alreadyShown": 0,
         "unwanted": 0
       },
+      "rollback-followup": {
+        "steps": 9,
+        "ok": 9,
+        "missed": 0,
+        "alreadyShown": 0,
+        "unwanted": 0
+      },
       "shared-vocabulary": {
         "steps": 7,
         "ok": 7,
@@ -1209,8 +1439,8 @@
       },
       "vague-followup": {
         "steps": 6,
-        "ok": 4,
-        "missed": 1,
+        "ok": 5,
+        "missed": 0,
         "alreadyShown": 1,
         "unwanted": 0
       }

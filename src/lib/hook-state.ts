@@ -27,6 +27,14 @@ export interface HookSessionState {
   /** SHA-256 proposal dedupe keys already queued from Stop capture in this
    * session. Keeps same-session retries from re-queuing a decided proposal. */
   proposalCaptureKeys?: string[];
+  deploymentAnchor?: DeploymentRecallAnchor;
+}
+
+export interface DeploymentRecallAnchor {
+  repo: string;
+  memoryId: string;
+  fingerprint: string;
+  at: number;
 }
 
 /**

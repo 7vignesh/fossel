@@ -25,6 +25,8 @@ import {
 import { resolveRepo } from "./repo.js";
 import { fetchSourceAgents } from "./source-agent.js";
 import {
+  createDeploymentAnchor,
+  findAnchoredRollbackRows,
   selectFirstPromptRows,
   selectTopicRecallRows,
   TOPIC_RECALL_CANDIDATES,
@@ -412,17 +414,29 @@ function codexTopicRecall(
   prompt: string,
   eventName: string,
   stateDir: string | undefined,
+  now: number,
 ): string | null {
-  if (!isSubstantivePrompt(prompt) || !topicRecallEnabled(cwd)) return null;
+  if (!isSubstantivePrompt(prompt)) return null;
+  const previousAnchor = state.deploymentAnchor;
+  delete state.deploymentAnchor;
+  if (previousAnchor !== undefined && !saveHookState(state, stateDir)) return null;
+  if (!topicRecallEnabled(cwd)) return null;
   const repo = resolveRepo(cwd, db).canonical;
   const rows = fetchRepoContext(db, repo, TOPIC_RECALL_CANDIDATES, prompt, {
     cwd,
     searchOnly: true,
     recordAccess: false,
   });
-  const selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds);
-  if (selected.length === 0) return null;
+  let selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds);
+  const fallback = selected.length === 0;
+  if (fallback) {
+    selected = findAnchoredRollbackRows(db, repo, prompt, previousAnchor, state.shownMemoryIds, now);
+  }
   const delivered = formatRows(db, repo, cwd, selected, undefined, TOPIC_RECALL_TEXT_LIMIT);
+  if (!fallback) {
+    const anchor = createDeploymentAnchor(repo, selected, delivered.deliveredIds, delivered.truncated, now);
+    if (anchor) state.deploymentAnchor = anchor;
+  }
   if (!delivered.text || delivered.deliveredIds.length === 0) return null;
   state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
   if (!saveHookState(state, stateDir)) return null;
@@ -620,7 +634,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       if (state.promptRecallDone) {
         return codex
-          ? codexTopicRecall(db, state, cwd, payload.prompt as string, eventName, options.stateDir)
+          ? codexTopicRecall(db, state, cwd, payload.prompt as string, eventName, options.stateDir, now)
           : null;
       }
       const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
@@ -640,8 +654,13 @@ function runHookEvent(options: RunHookOptions): string | null {
       if (codex) {
         // topicRecall projects also gate the first prompt, so common-word
         // matches are neither injected nor marked shown for later prompts.
-        const candidates = topicRecallEnabled(cwd) ? selectFirstPromptRows(prompt, fresh) : fresh;
+        const enabled = topicRecallEnabled(cwd);
+        const candidates = enabled ? selectFirstPromptRows(prompt, fresh) : fresh;
         const delivered = formatRows(db, repo, cwd, candidates, undefined, HOOK_TEXT_LIMIT);
+        if (enabled) {
+          const anchor = createDeploymentAnchor(repo, candidates, delivered.deliveredIds, delivered.truncated, now);
+          if (anchor) state.deploymentAnchor = anchor;
+        }
         state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
         if (!saveHookState(state, options.stateDir)) return null;
         recordAccess(db, delivered.deliveredIds);

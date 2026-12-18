@@ -20,6 +20,7 @@ import { runHook } from "../../src/lib/hook.js";
 import { loadHookState } from "../../src/lib/hook-state.js";
 import { resolveRepo } from "../../src/lib/repo.js";
 import {
+  ROLLBACK_ANCHOR_TTL_SECONDS,
   TOPIC_RECALL_MAX_MEMORIES,
   TOPIC_RECALL_MIN_SHARED_TERMS,
   TOPIC_RECALL_PROMPT_COVERAGE,
@@ -70,7 +71,7 @@ export interface StepResult {
 export interface TopicEvaluation {
   dataset: string;
   generatedBy: string;
-  config: { minSharedTerms: number; promptCoverage: number; maxMemories: number; textLimit: number };
+  config: { minSharedTerms: number; promptCoverage: number; maxMemories: number; textLimit: number; rollbackAnchorTtlSeconds: number };
   startupDelivered: string[];
   steps: StepResult[];
   summary: {
@@ -208,6 +209,7 @@ export function evaluateTopicRecall(dataset: TopicDataset): TopicEvaluation {
       promptCoverage: TOPIC_RECALL_PROMPT_COVERAGE,
       maxMemories: TOPIC_RECALL_MAX_MEMORIES,
       textLimit: TOPIC_RECALL_TEXT_LIMIT,
+      rollbackAnchorTtlSeconds: ROLLBACK_ANCHOR_TTL_SECONDS,
     },
     startupDelivered,
     steps,
