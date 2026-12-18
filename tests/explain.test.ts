@@ -163,7 +163,8 @@ test("explain takes a query of any number of words and requires at least one", (
 
   const flag = checkCommandArgs("explain", ["--verbose", "x"]);
   assert.equal(flag.ok, false);
-  if (!flag.ok) assert.match(flag.message, /explain takes no options/);
+  if (!flag.ok) assert.match(flag.message, /explain accepts --topic-recall/);
+  assert.deepEqual(checkCommandArgs("explain", ["--topic-recall", "deployment release checklist"]), { ok: true, help: false });
 });
 
 test("other commands still reject a stray positional argument", () => {

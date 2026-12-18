@@ -9,6 +9,7 @@
     <tr><td><code>fossel hook &lt;event&gt;</code></td><td>Client hook entry point. Reads one JSON payload on stdin, writes the client-specific context response, and fails open on any error.</td></tr>
     <tr><td><code>fossel doctor [--fix]</code></td><td>Check the repo's health. Client configuration checks are informational and read-only; existing database checks exit 1 for database problems without <code>--fix</code>. With <code>--fix</code> it merges sibling keys, rewrites stale mentions and removes exact duplicates.</td></tr>
     <tr><td><code>fossel stats</code></td><td>Print a read-only summary for the current repo.</td></tr>
+    <tr><td><code>fossel explain [--topic-recall] "&lt;prompt&gt;"</code></td><td>Explain query matches, or explicitly preview normal Codex topic recall with fresh empty session state. The preview is read-only and does not prove hook delivery.</td></tr>
     <tr><td><code>fossel --help</code>, <code>-h</code></td><td>Print the usage line and exit 0.</td></tr>
     <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
     <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
@@ -79,12 +80,18 @@ Potential duplicate Codex hook events: Stop</code></pre>
 <p><code>--fix</code> moves those memories under the canonical key, rewrites notes that mention the old key, and removes exact duplicates.</p>
 <cli-example id="cli-doctor-fix"></cli-example>
 
+<h2><code>fossel explain --topic-recall</code></h2>
+<pre><code>fossel explain --topic-recall "production deployment release checklist"</code></pre>
+<p>Explicit read-only diagnostic using the production later-prompt search and relevance gate. It reports the repo opt-in and disabled, no-candidate, below-gate or eligible outcomes, with at most 12 candidates and 3 terminal-safe 80-character note previews. Raw prompts are not echoed or persisted. It does not enable the setting or change normal explain behavior.</p>
+<p>The private in-memory snapshot has a conservative <strong>32 MiB logical-source-size limit</strong>, checked with SQLite page metadata including committed WAL data before serialization. Over-limit returns a clear not-evaluated diagnostic without serialization or live-DB fallback. Stored DB and WAL contents, memory records, aliases, embeddings, access counts, hook files and update-notice state stay unchanged; no source DB means no file is created. Opening a WAL-mode database read-only may touch SQLite's <code>-shm</code> reader-coordination file, and for a cleanly closed WAL database SQLite may create an empty <code>-wal</code> and a <code>-shm</code>; neither holds memory data. Private embedding backfill preserves the production retrieval path, and the existing explicit external-embedder execution boundary still applies.</p>
+<p><strong>Preview only:</strong> fresh empty shown-memory state, not an existing session's dedupe, startup context or rollback anchor. Eligible matches are not proof that Codex hooks ran or delivered memory.</p>
+
 <h2>Environment variables</h2>
-<p>Fossel reads six variables and has no configuration file.</p>
+<p>Fossel reads these environment variables. Repository opt-ins live in <code>.fossel/config.json</code>.</p>
 <table>
   <thead><tr><th>Variable</th><th>Default</th><th>Effect</th></tr></thead>
   <tbody>
-    <tr><td><code>FOSSEL_DB_PATH</code></td><td><code>~/.fossel/memory.db</code></td><td>Database file. Missing parent folders are created. Read by the server and by every CLI command.</td></tr>
+    <tr><td><code>FOSSEL_DB_PATH</code></td><td><code>~/.fossel/memory.db</code></td><td>Database file. The server and ordinary CLI operations create missing parent folders; the topic-recall explain preview reads an existing DB only and creates no DB or parent directories.</td></tr>
     <tr><td><code>FOSSEL_WORKSPACE</code></td><td>the server's working directory</td><td>Project root used to find the repo, and the folder <code>export_memories</code> may write into. Read by the server only. CLI commands use the current directory.</td></tr>
     <tr><td><code>FOSSEL_EMBEDDINGS</code></td><td>off</td><td>Set to <code>1</code>, <code>true</code>, <code>on</code> or <code>yes</code> (any case) to turn on hybrid search with vectors. Anything else leaves it off.</td></tr>
     <tr><td><code>FOSSEL_EMBEDDER_CMD</code></td><td>unset</td><td>A shell command that turns text into a vector, replacing the built-in embedder. Optional, and only used when <code>FOSSEL_EMBEDDINGS</code> is on. Text goes in on standard input and a JSON array of numbers comes out on standard output. For many texts, Fossel sends one JSON-encoded string per line and expects one array per line. It runs with a 120-second timeout, and its output must be a numeric array. Changing the command makes Fossel re-embed every memory on the next search. This is the one place Fossel runs a command you configured.</td></tr>

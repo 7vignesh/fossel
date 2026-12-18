@@ -426,7 +426,7 @@
       "title": "Usage.",
       "command": "fossel --help",
       "exitCode": 0,
-      "output": "Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\" | hook <event> | inspect | update]"
+      "output": "Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] \"<query>\" | hook <event> | inspect | update]"
     },
     {
       "id": "cli-init",
@@ -475,7 +475,7 @@
       "title": "An unknown command.",
       "command": "fossel frobnicate",
       "exitCode": 1,
-      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain \"<query>\" | hook <event> | inspect | update]"
+      "output": "Unknown command: frobnicate\nUsage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] \"<query>\" | hook <event> | inspect | update]"
     }
   ]
 }

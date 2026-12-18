@@ -906,6 +906,18 @@ Latency: 8692 us
 - **Latency** is retrieval plus fusion, in microseconds.
 - It uses the same weights and legs as `get_context` (limit 8) and does not record access, so running it never changes the stale count. The query is every word after `explain`, so quotes are optional.
 
+#### Codex topic-recall preview
+
+```bash
+fossel explain --topic-recall "production deployment release checklist"
+```
+
+This explicit diagnostic does not enable topic recall. It reports the repo's `topicRecall` setting and, when enabled, distinguishes no retrieval candidates, candidates below the production later-prompt gate, and eligible matches. It uses the same search-only retrieval and gate with no previously shown memories; at most 12 candidates and 3 eligible matches with terminal-safe 80-character note previews are reported. Raw prompts are not echoed or persisted.
+
+Evaluation runs on a private in-memory snapshot. The stored database and WAL contents, memory records, aliases, embeddings, access counts, hook files and update-notice state stay unchanged. Opening a WAL-mode database read-only may still touch SQLite's `-shm` reader-coordination file (read marks and wal-index header). If a cleanly closed WAL database has no sidecar files, SQLite may also create an empty `-wal` and a `-shm` that remain afterwards; neither holds memory data. The **32 MiB limit applies to the entire logical database**, measured from read-only SQLite page metadata including committed WAL data before serialization. Over-limit databases produce a clear not-evaluated result with no serialization or live-DB fallback. With no source DB, the command creates no database or parent directories. Any embedding backfill is private to the snapshot; an explicitly configured external embedder retains the existing execution boundary described below.
+
+The report is a **fresh-session-state preview**, not a reconstruction of an existing Codex session: it does not apply session dedupe, startup shown IDs or a rollback anchor, and does not prove hook delivery. Ordinary `fossel explain "<query>"` remains unchanged.
+
 ### `fossel hook <event>`
 
 The entry point used by client hooks. It reads one JSON payload on stdin, writes the client-specific response, and fails open (exit 0, no action) on any error. `SessionStart` loads a small context; the first substantive prompt performs query-relevant recall; `Stop` can remind once when Git shows repository changes since `SessionStart` and no memory activity was observed for the repository. It supports Claude Code, Kiro and explicitly prefixed Codex (`SessionStart`, `UserPromptSubmit`, `Stop`) and Cursor (`sessionStart`, `beforeSubmitPrompt`, `postToolUse`).
