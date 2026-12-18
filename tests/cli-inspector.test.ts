@@ -422,10 +422,19 @@ function sourceRecords(db: Database.Database) {
   };
 }
 
-function sourceFiles(path: string) {
-  return Object.fromEntries([path, `${path}-wal`, `${path}-shm`].map((file) =>
-    [file, existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : null],
-  ));
+function storedFiles(path: string) {
+  const digest = (file: string) => existsSync(file)
+    ? { bytes: statSync(file).size, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") }
+    : null;
+  return { db: digest(path), wal: digest(`${path}-wal`) };
+}
+
+// SQLite readers update -shm read marks and may create an empty -wal; neither holds memory data.
+function assertStoredDataUnchanged(path: string, before: ReturnType<typeof storedFiles>) {
+  const after = storedFiles(path);
+  assert.deepEqual(after.db, before.db, "main DB bytes changed");
+  if (before.wal) assert.deepEqual(after.wal, before.wal, "WAL bytes changed");
+  else assert.ok(after.wal === null || after.wal.bytes === 0, "a WAL created by the reader must hold no frames");
 }
 
 const TOPIC_PRIVATE_PROMPT = "Production deployment release checklist TOPIC_PRIVATE_PROMPT";
@@ -433,7 +442,7 @@ const TOPIC_PRIVATE_PROMPT = "Production deployment release checklist TOPIC_PRIV
 test("topic-recall explain reports default-off and disabled configuration without echoing prompts", () => {
   const s = setup([{ note: "Production deployment release checklist uses a canary hold." }]);
   try {
-    const before = sourceFiles(s.dbPath);
+    const before = storedFiles(s.dbPath);
     for (const config of [undefined, false]) {
       if (config !== undefined) topicConfig(s, config);
       const result = topicPreview(s, TOPIC_PRIVATE_PROMPT);
@@ -442,7 +451,8 @@ test("topic-recall explain reports default-off and disabled configuration withou
       assert.match(result.stdout, /topicRecall: disabled/);
       assert.match(result.stdout, /fossel init --topic-recall/);
       assert.doesNotMatch(result.stdout + result.stderr, /TOPIC_PRIVATE_PROMPT|Query:/);
-      assert.deepEqual(sourceFiles(s.dbPath), before);
+      assert.deepEqual(storedFiles(s.dbPath), before);
+      assert.equal(existsSync(`${s.dbPath}-shm`), false, "the disabled preview never reads the source");
     }
     assert.equal(existsSync(join(s.dir, "version.json")), false);
     assert.equal(existsSync(join(s.dir, "hook-state")), false);
@@ -511,7 +521,7 @@ test("topic-recall explain shows bounded terminal-safe eligible matches in the c
   } finally { s.cleanup(); }
 });
 
-test("topic-recall explain sees committed WAL rows while DB, sidecars, aliases, vectors and session files stay unchanged", () => {
+test("topic-recall explain sees committed WAL rows while DB and WAL bytes, aliases, vectors and session files stay unchanged", () => {
   const s = setup([{ note: "Unrelated lint convention." }]);
   const db = new Database(s.dbPath);
   try {
@@ -534,14 +544,14 @@ test("topic-recall explain sees committed WAL rows while DB, sidecars, aliases, 
     const config = join(s.project, ".fossel", "config.json");
     const sentinels = Object.fromEntries([state, version, config, hooks].map((path) => [path, readFileSync(path, "utf8")]));
     const records = sourceRecords(db);
-    const files = sourceFiles(s.dbPath);
+    const files = storedFiles(s.dbPath);
     const result = topicPreview(s, "Production deployment release checklist WAL_VISIBLE TOPIC_PRIVATE_PROMPT", { FOSSEL_EMBEDDINGS: "1" });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Result: eligible matches/);
     assert.match(result.stdout, /WAL_VISIBLE/);
     assert.doesNotMatch(result.stdout + result.stderr, /TOPIC_PRIVATE_PROMPT|Fossel was updated/);
     assert.deepEqual(sourceRecords(db), records);
-    assert.deepEqual(sourceFiles(s.dbPath), files);
+    assertStoredDataUnchanged(s.dbPath, files);
     assert.deepEqual(readdirSync(stateDir), ["sentinel.json"]);
     for (const [path, text] of Object.entries(sentinels)) assert.equal(readFileSync(path, "utf8"), text);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM repo_aliases").get() as { n: number }).n, 0);
@@ -562,7 +572,7 @@ test("topic-recall explain rejects an over-limit logical WAL database before ser
     const logical = (db.pragma("page_count", { simple: true }) as number) * (db.pragma("page_size", { simple: true }) as number);
     assert.ok(logical > MAX_TOPIC_EXPLAIN_SNAPSHOT_BYTES);
     const records = sourceRecords(db);
-    const files = sourceFiles(s.dbPath);
+    const files = storedFiles(s.dbPath);
     const serialize = t.mock.method(db, "serialize", () => { throw new Error("serialization must not be attempted"); });
     const preview = previewTopicRecall(db, s.project, TOPIC_PRIVATE_PROMPT);
     assert.equal(preview.status, "snapshot-too-large");
@@ -579,10 +589,54 @@ test("topic-recall explain rejects an over-limit logical WAL database before ser
     assert.doesNotMatch(result.stdout + result.stderr, /TOPIC_PRIVATE_PROMPT|Candidates:|Eligible matches:/);
     assert.equal(existsSync(sentinel), false);
     assert.deepEqual(sourceRecords(db), records);
-    assert.deepEqual(sourceFiles(s.dbPath), files);
+    assertStoredDataUnchanged(s.dbPath, files);
     assert.equal(existsSync(join(s.dir, "version.json")), false);
     assert.equal(existsSync(join(s.dir, "hook-state")), false);
   } finally { db.close(); s.cleanup(); }
+});
+
+test("topic-recall explain with no other connection open reads WAL-only rows and leaves DB and WAL bytes unchanged", () => {
+  const s = setup([{ note: "Production deployment release checklist CLOSED_VISIBLE." }]);
+  try {
+    topicConfig(s, true);
+    const convert = new Database(s.dbPath);
+    convert.pragma("journal_mode = WAL");
+    convert.close();
+    assert.equal(existsSync(`${s.dbPath}-wal`), false);
+    const closed = storedFiles(s.dbPath);
+    const first = topicPreview(s, TOPIC_PRIVATE_PROMPT);
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /CLOSED_VISIBLE/);
+    assertStoredDataUnchanged(s.dbPath, closed);
+
+    const note = "Production deployment release checklist WAL_ONLY_VISIBLE.";
+    const writer = [
+      `const db = new (require(${JSON.stringify(createRequire(import.meta.url).resolve("better-sqlite3"))}))(${JSON.stringify(s.dbPath)});`,
+      `db.pragma("wal_autocheckpoint = 0");`,
+      `db.prepare("INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('walonly', 'proj', 'convention', ?, '[]', 1, 200, 0, '{}', ?)").run(${JSON.stringify(note)}, ${JSON.stringify(normalizeText(note))});`,
+      // An unclean exit skips the close-time checkpoint, so the committed row stays only in the WAL.
+      `process.kill(process.pid, "SIGKILL");`,
+    ].join("\n");
+    spawnSync(process.execPath, ["-e", writer]);
+    assert.ok(!readFileSync(s.dbPath).includes(Buffer.from("WAL_ONLY_VISIBLE")));
+    assert.ok(readFileSync(`${s.dbPath}-wal`).includes(Buffer.from("WAL_ONLY_VISIBLE")));
+    const read = () => {
+      const reader = new Database(s.dbPath, { readonly: true });
+      try { return sourceRecords(reader); } finally { reader.close(); }
+    };
+    const records = read();
+    const crashed = storedFiles(s.dbPath);
+    const second = topicPreview(s, "Production deployment release checklist WAL_ONLY_VISIBLE TOPIC_PRIVATE_PROMPT", { FOSSEL_EMBEDDINGS: "1" });
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /Result: eligible matches/);
+    assert.match(second.stdout, /WAL_ONLY_VISIBLE/);
+    assert.doesNotMatch(first.stdout + first.stderr + second.stdout + second.stderr, /TOPIC_PRIVATE_PROMPT|Fossel was updated/);
+    assertStoredDataUnchanged(s.dbPath, crashed);
+    assert.deepEqual(read(), records);
+    assert.equal(records.embeddings.length, 0, "lazy backfill must stay private");
+    assert.equal(existsSync(join(s.dir, "hook-state")), false);
+    assert.equal(existsSync(join(s.dir, "version.json")), false);
+  } finally { s.cleanup(); }
 });
 
 test("topic-recall explain creates no source DB or notice state and redacts invalid prompt arguments", () => {
