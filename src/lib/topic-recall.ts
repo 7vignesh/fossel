@@ -55,6 +55,10 @@ function sharedTerms(prompt: Set<string>, memory: Set<string>): number {
   return shared;
 }
 
+function rowTerms(row: ContextRow): Set<string> {
+  return topicStems(`${row.note} ${parseTags(row.tags).join(" ")}`);
+}
+
 /**
  * Keep only fresh candidates that share at least two distinctive terms with
  * the prompt. FTS's OR tier can match on one incidental word; this gate keeps
@@ -70,10 +74,20 @@ export function selectTopicRecallRows(
   const shown = new Set(shownMemoryIds);
   return rows
     .filter((row) => !shown.has(row.row_id))
-    .filter(
-      (row) =>
-        sharedTerms(promptTerms, topicStems(`${row.note} ${parseTags(row.tags).join(" ")}`)) >=
-        TOPIC_RECALL_MIN_SHARED_TERMS,
-    )
+    .filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= TOPIC_RECALL_MIN_SHARED_TERMS)
     .slice(0, TOPIC_RECALL_MAX_MEMORIES);
+}
+
+/**
+ * First-prompt gate for topicRecall projects. Same term matching as the
+ * later-prompt gate, but a prompt with fewer than two distinctive terms only
+ * needs all of them, so short exact queries ("Redis?", "HTTP 401") still
+ * recall. A prompt with no distinctive terms recalls nothing. No new cap: the
+ * first prompt keeps its existing candidate count and context budget.
+ */
+export function selectFirstPromptRows(prompt: string, rows: ContextRow[]): ContextRow[] {
+  const promptTerms = topicStems(prompt);
+  if (promptTerms.size === 0) return [];
+  const needed = Math.min(TOPIC_RECALL_MIN_SHARED_TERMS, promptTerms.size);
+  return rows.filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= needed);
 }

@@ -247,3 +247,47 @@ test("topic recall leaves Claude Code later prompts unchanged", { timeout: 180_0
   assert.match(hook("UserPromptSubmit", { prompt: AUTH_PROMPT }, "claude"), /AUTH_MARKER/);
   assert.equal(hook("UserPromptSubmit", { prompt: DEPLOY_PROMPT }, "claude"), "");
 });
+
+// Shares only "the" with the deployment note, which the ungated first-prompt
+// recall would otherwise match through FTS's OR tier.
+const COMMON_WORD_AUTH_PROMPT = "How are authentication tokens refreshed by the session middleware?";
+const shownIds = (): number[] =>
+  (JSON.parse(readFileSync(stateFiles()[0], "utf8")) as { shownMemoryIds: number[] }).shownMemoryIds;
+
+test("opted-in first prompt recalls auth without spending the deployment note", { timeout: 180_000 }, () => {
+  const ids = seed();
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  const first = context(prompt(COMMON_WORD_AUTH_PROMPT));
+  assert.match(first, /AUTH_MARKER/);
+  assert.doesNotMatch(first, /DEPLOY_MARKER/, "deployment note is not spent on the auth prompt");
+  assert.ok(!shownIds().includes(ids.deploy), "skipped note is not added to the shown list");
+  assert.equal(access(ids.deploy), 0, "skipped note gains no access count");
+  assert.equal(access(ids.auth), 1);
+
+  const later = context(prompt(DEPLOY_PROMPT));
+  assert.match(later, /DEPLOY_MARKER/, "a later deployment prompt can still recall the note");
+  assert.equal(access(ids.deploy), 1);
+});
+
+test("opted-in off-topic first prompt stays silent and a later relevant prompt still recalls", { timeout: 180_000 }, () => {
+  const ids = seed();
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  const startupShown = shownIds();
+  assert.equal(prompt("Explain the nonexistent iguana rockets in the sky"), "{}");
+  assert.deepEqual(shownIds(), startupShown, "nothing enters the shown list");
+  assert.equal(access(ids.auth), 0);
+  assert.equal(access(ids.deploy), 0);
+  assert.match(context(prompt(AUTH_PROMPT)), /AUTH_MARKER/, "later relevant prompt still gets recall");
+  assert.equal(access(ids.auth), 1);
+  assert.equal(access(ids.deploy), 0);
+});
+
+test("default-off first prompt keeps the ungated behavior", { timeout: 180_000 }, () => {
+  seed();
+  hook("SessionStart");
+  const first = context(prompt(COMMON_WORD_AUTH_PROMPT));
+  assert.match(first, /AUTH_MARKER/);
+  assert.match(first, /DEPLOY_MARKER/, "without topicRecall the common-word match is unchanged");
+});

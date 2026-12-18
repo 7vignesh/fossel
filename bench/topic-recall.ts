@@ -61,7 +61,7 @@ function main(): void {
   }
 
   console.log(
-    `\nFirst-prompt recall (existing ungated path, for context): ${firstPrompt.ok}/${firstPrompt.steps} steps without extras; ${firstPrompt.missedNotes} missed, ${firstPrompt.unwantedNotes} unwanted notes`,
+    `\nFirst-prompt recall (gated in topicRecall projects since #237): ${firstPrompt.ok}/${firstPrompt.steps} steps without extras; ${firstPrompt.missedNotes} missed, ${firstPrompt.unwantedNotes} unwanted notes`,
   );
   for (const s of firstSteps.filter((x) => x.unwanted.length || x.missed.length)) {
     console.log(
