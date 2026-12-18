@@ -591,6 +591,50 @@
           "note": "Relevant mid-length prompt sharing two of six terms (postgres, connection)."
         }
       ]
+    },
+    {
+      "name": "rollback-after-first-delivery",
+      "category": "rollback-followup",
+      "steps": [
+        { "prompt": "What canary hold does the release checklist use?", "expect": ["deploy-rollout"] },
+        { "prompt": "How do we undo it if it goes wrong?", "expect": ["deploy-rollback"] },
+        { "prompt": "How do we undo it if it goes wrong?", "expect": [] },
+        { "prompt": "How can we roll it back?", "expect": [] }
+      ]
+    },
+    {
+      "name": "rollback-after-topic-switch",
+      "category": "rollback-followup",
+      "steps": [
+        { "prompt": "What canary hold does the release checklist use?", "expect": ["deploy-rollout"] },
+        { "prompt": "Redis catalog cache", "expect": ["cache-redis"] },
+        { "prompt": "How do we undo it if it goes wrong?", "expect": [] }
+      ]
+    },
+    {
+      "name": "rollback-without-anchor",
+      "category": "rollback-followup",
+      "steps": [
+        { "prompt": "How do we undo it if it goes wrong?", "expect": [] },
+        { "prompt": "How do we undo it if it goes wrong?", "expect": [] }
+      ]
+    },
+    {
+      "name": "rollback-mixed-intent",
+      "category": "rollback-followup",
+      "steps": [
+        { "prompt": "What canary hold does the release checklist use?", "expect": ["deploy-rollout"] },
+        { "prompt": "How do we undo it and reset authentication credentials?", "expect": [] },
+        { "prompt": "How do we undo it if it goes wrong?", "expect": [] }
+      ]
+    },
+    {
+      "name": "rollback-already-shown",
+      "category": "rollback-followup",
+      "steps": [
+        { "prompt": "How do blue-green production deployments roll out and roll back?", "expect": ["deploy-rollout", "deploy-rollback"] },
+        { "prompt": "How do we undo it if it goes wrong?", "expect": [] }
+      ]
     }
   ]
 }

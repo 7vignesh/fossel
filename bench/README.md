@@ -181,7 +181,7 @@ npm run bench -- --dataset non-ascii
 ### `topic-recall` (committed, offline)
 
 An eval for #235 of opt-in Codex topic-aware recall (`"topicRecall": true`). It
-has 11 synthetic notes, 5 startup fillers and 25 scripted sessions (61 prompts). Each session
+has 11 synthetic notes, 5 startup fillers and 30 scripted sessions (75 prompts). Each session
 is a fresh Codex session run through the real `runHook` path with a fixed
 clock and keyword-only retrieval, using its own temporary database. It runs
 startup, a first substantive prompt, then later prompts. Every step lists the
@@ -221,6 +221,21 @@ unrelated memories. The fresh `Postgres ... pods` positive remains a miss becaus
 `pods` and `pod` do not prefix-match below four characters. Vague follow-ups
 remain outside this change. Prefix matching is unchanged; the new long-prompt
 negative includes a `product`/`production` collision and now stays silent.
+
+Since #241, a narrow rollback fallback can use one complete deployment note
+delivered on the previous substantive prompt, validated by stable ID, repository,
+content fingerprint and a five-minute expiry. Normal recall and its gate are
+unchanged. On the same 25 existing sessions, wanted later recall improves from
+23/26 to 24/26: `vague-followups-isolated #3` now recovers `deploy-rollback`.
+Unwanted notes remain 3, and expected silence remains 11/12.
+
+Five new sequences cover recovery from a first-prompt anchor, repeated follow-ups,
+topic switches, no anchor, mixed intent and an already-shown rollback note. On
+identical expanded fixtures before/after, wanted recall improves 24/28 to 26/28,
+unwanted notes fall 4 to 3, and expected silence improves 17/19 to 18/19. Existing
+wanted/allowed labels are untouched. First-prompt deliveries stay unchanged;
+the remaining pool/pods miss and the backups-question noise remain visible.
+The new fallback is fixture-tested only, not separately accepted in live Codex.
 
 ## Neural comparison (`npm run bench:neural`)
 

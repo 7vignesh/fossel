@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { runHook } from "../src/lib/hook.js";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -7,7 +9,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { submitPendingProposal } from "../src/lib/proposals.js";
 import {
+  ROLLBACK_ANCHOR_TTL_SECONDS,
   selectTopicRecallRows,
+  TOPIC_RECALL_CANDIDATES,
   TOPIC_RECALL_MAX_MEMORIES,
   TOPIC_RECALL_TEXT_LIMIT,
   topicRecallRequiredTerms,
@@ -330,4 +334,221 @@ test("later prompt skips an incidental-overlap note without spending it", { time
   assert.equal(access(ids.deploy), 1);
   assert.match(context(prompt("Update the onboarding checklist for new contributors")), /ONBOARDING_MARKER/);
   assert.equal(access(onboarding), 1);
+});
+
+const DEPLOY_ANCHOR_PROMPT = "What does the deployment release checklist require?";
+const ROLLBACK_PROMPT = "How do we undo it if it goes wrong?";
+const ROLLBACK_NOTE = "Roll back a bad production deployment by switching the load balancer to the previous blue-green slot ROLLBACK_MARKER.";
+
+function seedRollback() {
+  const ids = seed();
+  const rollback = insertMemory(db.db, "app", ROLLBACK_NOTE, { updatedAt: START - 1200 });
+  return { ...ids, rollback };
+}
+
+function readSession(sessionId = "s1") {
+  const path = stateFiles().find((file) => JSON.parse(readFileSync(file, "utf8")).sessionId === sessionId);
+  assert.ok(path);
+  return { path, state: JSON.parse(readFileSync(path, "utf8")) };
+}
+
+function openDeployment(sessionId = "s1") {
+  hook("SessionStart", { session_id: sessionId });
+  const first = context(prompt(DEPLOY_ANCHOR_PROMPT, { session_id: sessionId }));
+  assert.match(first, /DEPLOY_MARKER/);
+  assert.doesNotMatch(first, /ROLLBACK_MARKER/);
+  return readSession(sessionId);
+}
+
+function memorySnapshot() {
+  return db.db.prepare("SELECT rowid, id, repo, note, updated_at, access_count, last_accessed_at FROM memories ORDER BY rowid").all();
+}
+
+test("rollback follow-up uses a single previous deployment delivery and never chains or repeats", { timeout: 180_000 }, () => {
+  const ids = seedRollback();
+  insertMemory(db.db, "other/repo", ROLLBACK_NOTE + " OTHER_ROLLBACK_MARKER.", { updatedAt: START - 1200 });
+  assert.equal(submitPendingProposal(db.db, { note: ROLLBACK_NOTE + " PENDING_ROLLBACK_MARKER." }, { repo: "app", sourceClient: "codex" }).status, "stored");
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  assert.equal(readSession().state.deploymentAnchor, undefined, "startup never establishes an anchor");
+  context(prompt(AUTH_PROMPT));
+  assert.equal(readSession().state.deploymentAnchor, undefined);
+  const deployment = context(prompt(DEPLOY_ANCHOR_PROMPT));
+  assert.match(deployment, /DEPLOY_MARKER/);
+  assert.doesNotMatch(deployment, /ROLLBACK_MARKER/);
+  const anchor = readSession().state.deploymentAnchor;
+  const memory = db.db.prepare("SELECT id, note FROM memories WHERE rowid = ?").get(ids.deploy) as { id: string; note: string };
+  assert.deepEqual(Object.keys(anchor).sort(), ["at", "fingerprint", "memoryId", "repo"]);
+  assert.equal(anchor.memoryId, memory.id);
+  assert.equal(anchor.repo, "app");
+  assert.equal(anchor.fingerprint, createHash("sha256").update(memory.note).digest("hex"));
+  assert.ok(!JSON.stringify(anchor).includes(memory.note));
+  const before = memorySnapshot();
+  const rollback = context(prompt(ROLLBACK_PROMPT));
+  assert.match(rollback, /ROLLBACK_MARKER/);
+  assert.doesNotMatch(rollback, /DEPLOY_MARKER|OTHER_ROLLBACK_MARKER|PENDING_ROLLBACK_MARKER/);
+  assert.ok(rollback.length <= TOPIC_RECALL_TEXT_LIMIT);
+  assert.ok(rollback.trimEnd().endsWith("</memory_context>"));
+  assert.equal(access(ids.rollback), 1);
+  assert.deepEqual(memorySnapshot().filter((row: any) => row.rowid !== ids.rollback), before.filter((row: any) => row.rowid !== ids.rollback));
+  assert.equal(readSession().state.deploymentAnchor, undefined, "fallback result is not another deployment anchor");
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  assert.equal(prompt("How can we roll it back?"), "{}");
+  assert.equal(access(ids.rollback), 1);
+  assert.doesNotMatch(readFileSync(readSession().path, "utf8"), /How do we undo|previous blue-green slot|release checklist/);
+});
+
+test("rollback follow-up without a prompt anchor or in a default-off project stays silent", { timeout: 180_000 }, () => {
+  const ids = seed();
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  const rollback = insertMemory(db.db, "app", ROLLBACK_NOTE, { updatedAt: START - 1200 });
+  const before = memorySnapshot();
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  assert.deepEqual(memorySnapshot(), before);
+  context(prompt(AUTH_PROMPT));
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}", "auth is not a deployment anchor");
+  assert.equal(access(rollback), 0);
+  assert.equal(access(ids.auth), 1);
+  writeConfig(repo, { topicRecall: false });
+  hook("SessionStart", { session_id: "off" });
+  context(prompt(DEPLOY_ANCHOR_PROMPT, { session_id: "off" }));
+  const beforeOffFollowup = memorySnapshot();
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "off" }), "{}");
+  assert.equal(readSession("off").state.deploymentAnchor, undefined);
+  assert.deepEqual(memorySnapshot(), beforeOffFollowup, "default-off later recall stays unchanged");
+});
+
+test("substantive topic switches and unrelated prompts invalidate the previous deployment anchor", { timeout: 180_000 }, () => {
+  const ids = seedRollback();
+  insertMemory(db.db, "app", "Redis catalog cache invalidation uses pubsub CACHE_SWITCH_MARKER.", { updatedAt: START - 1200 });
+  writeConfig(repo, { topicRecall: true });
+  openDeployment();
+  assert.match(context(prompt("Redis catalog cache")), /CACHE_SWITCH_MARKER/);
+  assert.equal(readSession().state.deploymentAnchor, undefined);
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  openDeployment("unrelated");
+  assert.equal(prompt("Explain nonexistent iguana rockets", { session_id: "unrelated" }), "{}");
+  assert.equal(readSession("unrelated").state.deploymentAnchor, undefined);
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "unrelated" }), "{}");
+  openDeployment("mixed");
+  assert.equal(prompt("How do we undo it and reset authentication credentials?", { session_id: "mixed" }), "{}");
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "mixed" }), "{}");
+  assert.equal(access(ids.rollback), 0);
+});
+
+test("rollback anchor fingerprint rejects a same-timestamp note edit", { timeout: 180_000 }, () => {
+  const ids = seedRollback();
+  writeConfig(repo, { topicRecall: true });
+  const { state } = openDeployment();
+  const before = db.db.prepare("SELECT note, updated_at FROM memories WHERE rowid = ?").get(ids.deploy) as { note: string; updated_at: number };
+  const changedNote = before.note + " Revised deployment steps.";
+  db.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run(changedNote, ids.deploy);
+  const after = db.db.prepare("SELECT note, updated_at FROM memories WHERE rowid = ?").get(ids.deploy) as { note: string; updated_at: number };
+  assert.equal(after.updated_at, before.updated_at);
+  assert.notEqual(state.deploymentAnchor.fingerprint, createHash("sha256").update(after.note).digest("hex"));
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  assert.equal(access(ids.rollback), 0);
+  assert.equal(readSession().state.deploymentAnchor, undefined);
+});
+
+test("rollback fallback refuses multi-note anchors, multiple plausible candidates and lookup overflow", { timeout: 180_000 }, () => {
+  const ids = seedRollback();
+  const secondDeployment = insertMemory(db.db, "app", "Deployment release checklist requires an operations handoff SECOND_DEPLOYMENT.", { updatedAt: START - 1200 });
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  const first = context(prompt(DEPLOY_ANCHOR_PROMPT));
+  assert.match(first, /SECOND_DEPLOYMENT/);
+  assert.equal(readSession().state.deploymentAnchor, undefined);
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  db.db.prepare("DELETE FROM memories WHERE rowid = ?").run(secondDeployment);
+  openDeployment("ambiguous");
+  const secondRollback = insertMemory(db.db, "app", "Revert a production deployment to the prior blue-green slot SECOND_ROLLBACK.", { updatedAt: START - 1200 });
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "ambiguous" }), "{}");
+  assert.equal(access(secondRollback), 0);
+  db.db.prepare("DELETE FROM memories WHERE rowid = ?").run(secondRollback);
+  openDeployment("overflow");
+  for (let i = 0; i < TOPIC_RECALL_CANDIDATES; i++) insertMemory(db.db, "app", `Undo a printer configuration setting OVERFLOW_${i}.`, { updatedAt: START - 1200 });
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "overflow" }), "{}");
+  assert.equal(access(ids.rollback), 0);
+});
+
+test("rollback anchor expiry, liveness and stable-ID repo scope are checked through the hook CLI", { timeout: 180_000 }, () => {
+  const ids = seedRollback();
+  writeConfig(repo, { topicRecall: true });
+  const mutations: Array<(anchor: any) => void> = [
+    (anchor) => { anchor.at = Math.floor(Date.now() / 1000) - ROLLBACK_ANCHOR_TTL_SECONDS - 10; },
+    (anchor) => { anchor.at = Math.floor(Date.now() / 1000) + 600; },
+    (anchor) => { anchor.repo = "other/repo"; },
+    (anchor) => { anchor.fingerprint = "invalid"; },
+  ];
+  mutations.forEach((mutate, i) => {
+    const session = `invalid-${i}`;
+    const { path, state } = openDeployment(session);
+    mutate(state.deploymentAnchor);
+    writeFileSync(path, JSON.stringify(state));
+    assert.equal(prompt(ROLLBACK_PROMPT, { session_id: session }), "{}");
+  });
+  const other = insertMemory(db.db, "other/repo", DEPLOY_NOTE, { updatedAt: START - 1200 });
+  const otherId = (db.db.prepare("SELECT id FROM memories WHERE rowid = ?").get(other) as { id: string }).id;
+  const { path, state } = openDeployment("cross");
+  state.deploymentAnchor.memoryId = otherId;
+  writeFileSync(path, JSON.stringify(state));
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "cross" }), "{}");
+  openDeployment("superseded");
+  db.db.prepare("UPDATE memories SET valid_to = ? WHERE rowid = ?").run(START, ids.deploy);
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "superseded" }), "{}");
+  db.db.prepare("UPDATE memories SET valid_to = NULL WHERE rowid = ?").run(ids.deploy);
+  openDeployment("reused");
+  db.db.prepare("DELETE FROM memories WHERE rowid = ?").run(ids.deploy);
+  db.db.prepare("INSERT INTO memories (rowid, id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, 'replacement-anchor', 'app', 'convention', ?, '[]', 1, 1, 0, '{}', ?)").run(ids.deploy, DEPLOY_NOTE, DEPLOY_NOTE);
+  assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "reused" }), "{}");
+  assert.equal(access(ids.rollback), 0);
+});
+
+test("rollback fallback fails open without access when anchor clearing cannot be saved", { timeout: 180_000, skip: process.getuid?.() === 0 }, () => {
+  const ids = seedRollback();
+  writeConfig(repo, { topicRecall: true });
+  const { path } = openDeployment();
+  const before = memorySnapshot();
+  chmodSync(path, 0o444);
+  try {
+    assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+    assert.deepEqual(memorySnapshot(), before);
+    assert.equal(access(ids.rollback), 0);
+  } finally {
+    chmodSync(path, 0o644);
+  }
+});
+
+test("a partially delivered deployment note is not a rollback anchor", { timeout: 180_000 }, () => {
+  const ids = seedRollback();
+  db.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run(DEPLOY_NOTE + " extra deployment detail".repeat(700), ids.deploy);
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  const first = context(prompt(DEPLOY_ANCHOR_PROMPT));
+  assert.match(first, /context truncated/);
+  assert.equal(readSession().state.deploymentAnchor, undefined);
+  assert.equal(prompt(ROLLBACK_PROMPT), "{}");
+  assert.equal(access(ids.rollback), 0);
+});
+
+test("rollback anchors expire at five minutes and normal matches take precedence", () => {
+  seedRollback();
+  writeConfig(repo, { topicRecall: true });
+  const fixed = (session: string, event: string, text: string, now: number) => runHook({
+    eventArg: `codex:${event}`, payload: { session_id: session, cwd: repo, hook_event_name: event, model: "synthetic", ...(event === "SessionStart" ? { source: "startup" } : { turn_id: `${now}`, prompt: text }) },
+    db: db.db, stateDir, now, env: {}, updateNotice: { statePath: join(dir, "fixed-version.json") },
+  });
+  for (const [session, elapsed] of [["boundary", ROLLBACK_ANCHOR_TTL_SECONDS], ["expired", ROLLBACK_ANCHOR_TTL_SECONDS + 1]] as const) {
+    fixed(session, "SessionStart", "", START);
+    context(fixed(session, "UserPromptSubmit", DEPLOY_ANCHOR_PROMPT, START + 1) ?? "{}");
+    const result = fixed(session, "UserPromptSubmit", ROLLBACK_PROMPT, START + 1 + elapsed);
+    if (session === "boundary") assert.match(context(result ?? "{}"), /ROLLBACK_MARKER/);
+    else assert.equal(result, "{}");
+  }
+  fixed("normal", "SessionStart", "", START);
+  context(fixed("normal", "UserPromptSubmit", DEPLOY_ANCHOR_PROMPT, START + 1) ?? "{}");
+  assert.match(context(fixed("normal", "UserPromptSubmit", "Roll back a bad production deployment", START + 2) ?? "{}"), /ROLLBACK_MARKER/);
 });
