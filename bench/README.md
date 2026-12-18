@@ -178,6 +178,35 @@ CJK run as one token, so a term inside the run is not found.
 npm run bench -- --dataset non-ascii
 ```
 
+### `topic-recall` (committed, offline)
+
+An eval for #235 of opt-in Codex topic-aware recall (`"topicRecall": true`). It
+has 11 synthetic notes, 5 startup fillers and 13 scripted sessions. Each session
+is a fresh Codex session run through the real `runHook` path with a fixed
+clock and keyword-only retrieval, using its own temporary database. It runs
+startup, a first substantive prompt, then later prompts. Every step lists the
+notes that should be injected (`expect`), acceptable extras (`allow`), or
+expects silence (both empty). Delivered notes are read from the session's
+`shownMemoryIds`. There are no model calls and runtime behavior is unchanged.
+
+```bash
+npm run bench:topic          # run and refresh bench/results/topic-recall.json
+npm run bench:topic:check    # fail if results drift from the snapshot
+```
+
+Later prompts (the topic-recall path) report three separate counts:
+
+- **missed recall**: an expected note was never delivered in the session.
+- **unwanted injection**: a note outside `expect` and `allow` was delivered.
+- **already shown**: an expected note was not delivered because an earlier
+  injection in the same session had already shown it. This is session
+  dedupe, not a gate miss.
+
+First prompts use the existing ungated path. They are reported for context,
+because their extra injections are what create "already shown" suppression
+later. `tests/topic-recall-eval.test.ts` pins the results to the committed
+snapshot, so a behavior change shows up as a reviewable diff.
+
 ## Neural comparison (`npm run bench:neural`)
 
 Compares Fossel's real `searchFts()`, its built-in hybrid path, and an external

@@ -1,0 +1,372 @@
+{
+  "name": "topic-recall",
+  "description": "Synthetic notes and Codex prompt sequences for opt-in topic-aware recall. Each scenario is one fresh session: startup, a first substantive prompt (first-prompt recall), then later prompts (topic recall). `expect` lists notes that should be injected, `allow` lists acceptable extras, and an empty `expect` with no `allow` means the hook should stay silent.",
+  "fillers": [
+    "Lint rules forbid default exports in components.",
+    "Storybook stories live beside components.",
+    "Localization strings live in the locales directory.",
+    "Analytics events use snake_case names.",
+    "Feature flags are read from flags.json."
+  ],
+  "notes": {
+    "auth-refresh": "Authentication tokens refresh in the session middleware ten minutes before expiry.",
+    "auth-401": "Login failures return HTTP 401 and the web client sends users back to the sign-in page.",
+    "deploy-rollout": "Production deployments follow the release checklist with a blue-green rollout and a 15-minute canary hold.",
+    "deploy-rollback": "Roll back a bad production deployment by switching the load balancer to the previous blue-green slot.",
+    "db-migrations": "Database migrations run in one transaction and must stay backward compatible for one release.",
+    "db-pool": "The Postgres connection pool is capped at 20 connections per API pod.",
+    "cache-redis": "Redis caches product listings for five minutes; catalog writes invalidate the cache.",
+    "ci-matrix": "CI runs the test matrix on Node 20 and 22 across Linux, Windows and macOS.",
+    "release-notes": "Release notes are drafted from merged pull request titles before tagging a version.",
+    "onboarding": "New contributors follow the onboarding checklist in docs/onboarding.md.",
+    "logging": "Production logs use JSON lines at info level; debug logging is disabled outside staging."
+  },
+  "scenarios": [
+    {
+      "name": "switch-auth-to-deploy",
+      "category": "topic-switch",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "What rollout process do production deployments follow for the release checklist?",
+          "expect": [
+            "deploy-rollout"
+          ],
+          "allow": [
+            "deploy-rollback"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "switch-deploy-to-database",
+      "category": "topic-switch",
+      "steps": [
+        {
+          "prompt": "What rollout process do production deployments follow?",
+          "expect": [
+            "deploy-rollout"
+          ],
+          "allow": [
+            "deploy-rollback"
+          ]
+        },
+        {
+          "prompt": "How do we keep database migrations backward compatible?",
+          "expect": [
+            "db-migrations"
+          ]
+        },
+        {
+          "prompt": "What is the Postgres connection pool limit per API pod?",
+          "expect": [
+            "db-pool"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "switch-deploy-to-auth-401",
+      "category": "topic-switch",
+      "steps": [
+        {
+          "prompt": "What rollout process do production deployments follow?",
+          "expect": [
+            "deploy-rollout"
+          ],
+          "allow": [
+            "deploy-rollback"
+          ]
+        },
+        {
+          "prompt": "Why does a failed login send users back to the sign-in page?",
+          "expect": [
+            "auth-401"
+          ],
+          "allow": [
+            "auth-refresh"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "repeat-deploy-prompt",
+      "category": "repeat",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "What rollout process do production deployments follow for the release checklist?",
+          "expect": [
+            "deploy-rollout"
+          ],
+          "allow": [
+            "deploy-rollback"
+          ]
+        },
+        {
+          "prompt": "What rollout process do production deployments follow for the release checklist?",
+          "expect": []
+        },
+        {
+          "prompt": "What rollout process do production deployments follow for the release checklist?",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "vague-followups",
+      "category": "vague-followup",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "What rollout process do production deployments follow for the release checklist?",
+          "expect": [
+            "deploy-rollout"
+          ]
+        },
+        {
+          "prompt": "And how do we undo it if it goes wrong?",
+          "expect": [
+            "deploy-rollback"
+          ],
+          "note": "Relevant note shares no terms with the follow-up; recall needs conversation topic, which the hook does not keep."
+        },
+        {
+          "prompt": "Why does it take that long?",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "shared-vocabulary-related",
+      "category": "shared-vocabulary",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Draft the release notes from merged pull request titles",
+          "expect": [
+            "release-notes"
+          ]
+        },
+        {
+          "prompt": "Update the onboarding checklist for new contributors",
+          "expect": [
+            "onboarding"
+          ]
+        },
+        {
+          "prompt": "Which log level should production use outside staging?",
+          "expect": [
+            "logging"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shared-vocabulary-unrelated",
+      "category": "shared-vocabulary",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "How many production release candidates did the mobile team ship last quarter?",
+          "expect": [],
+          "note": "Shares 'production' and 'release' with deploy, logging and release notes but asks about none of them."
+        },
+        {
+          "prompt": "Which checklist does the conference booth team print before the release party?",
+          "expect": [],
+          "note": "Shares 'checklist' and 'release' with unrelated notes."
+        }
+      ]
+    },
+    {
+      "name": "unrelated-and-acknowledgement",
+      "category": "silent",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "Explain nonexistent iguana rockets",
+          "expect": []
+        },
+        {
+          "prompt": "ok thanks",
+          "expect": []
+        },
+        {
+          "prompt": "Summarize what we discussed",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "multiple-plausible-matches",
+      "category": "multi-match",
+      "steps": [
+        {
+          "prompt": "How are authentication tokens refreshed by the session middleware?",
+          "expect": [
+            "auth-refresh"
+          ],
+          "allow": [
+            "auth-401"
+          ]
+        },
+        {
+          "prompt": "How do blue-green production deployments roll out and roll back?",
+          "expect": [
+            "deploy-rollout",
+            "deploy-rollback"
+          ]
+        },
+        {
+          "prompt": "How long are product listings cached in Redis?",
+          "expect": [
+            "cache-redis"
+          ]
+        },
+        {
+          "prompt": "Which Node versions and operating systems does the CI test matrix cover?",
+          "expect": [
+            "ci-matrix"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "vague-followups-isolated",
+      "category": "vague-followup",
+      "steps": [
+        {
+          "prompt": "Redis catalog cache",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "Narrow first prompt with no common words or prefix collisions, so first-prompt recall does not pre-consume other notes."
+        },
+        {
+          "prompt": "What canary hold does the release checklist use?",
+          "expect": [
+            "deploy-rollout"
+          ]
+        },
+        {
+          "prompt": "And how do we undo it if it goes wrong?",
+          "expect": [
+            "deploy-rollback"
+          ],
+          "note": "Relevant note shares no terms with the follow-up; recall needs conversation topic, which the hook does not keep."
+        },
+        {
+          "prompt": "Why does it take that long?",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "shared-vocabulary-related-isolated",
+      "category": "shared-vocabulary",
+      "steps": [
+        {
+          "prompt": "Redis catalog cache",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "Narrow first prompt with no common words or prefix collisions, so first-prompt recall does not pre-consume other notes."
+        },
+        {
+          "prompt": "Draft the release notes from merged pull request titles",
+          "expect": [
+            "release-notes"
+          ]
+        },
+        {
+          "prompt": "Update the onboarding checklist for new contributors",
+          "expect": [
+            "onboarding"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multiple-plausible-isolated",
+      "category": "multi-match",
+      "steps": [
+        {
+          "prompt": "Redis catalog cache",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "Narrow first prompt with no common words or prefix collisions, so first-prompt recall does not pre-consume other notes."
+        },
+        {
+          "prompt": "How do blue-green production deployments roll out and roll back?",
+          "expect": [
+            "deploy-rollout",
+            "deploy-rollback"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "first-prompt-prefix-collision",
+      "category": "first-prompt",
+      "steps": [
+        {
+          "prompt": "Redis product listing cache invalidation",
+          "expect": [
+            "cache-redis"
+          ],
+          "note": "Stemmed-prefix tier turns 'product' into product*, which also matches 'production'."
+        }
+      ]
+    }
+  ]
+}
