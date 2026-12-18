@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { submitPendingProposal } from "../src/lib/proposals.js";
-import { selectTopicRecallRows, TOPIC_RECALL_MAX_MEMORIES, TOPIC_RECALL_TEXT_LIMIT } from "../src/lib/topic-recall.js";
+import {
+  selectTopicRecallRows,
+  TOPIC_RECALL_MAX_MEMORIES,
+  TOPIC_RECALL_TEXT_LIMIT,
+  topicRecallRequiredTerms,
+} from "../src/lib/topic-recall.js";
 import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
@@ -15,6 +20,7 @@ const START = Math.floor(Date.now() / 1000);
 
 const AUTH_NOTE = "Authentication tokens refresh in the session middleware before expiry AUTH_MARKER.";
 const DEPLOY_NOTE = "Production deployments follow the release checklist with blue-green rollout DEPLOY_MARKER.";
+const ONBOARDING_NOTE = "New contributors follow the onboarding checklist in docs/onboarding.md ONBOARDING_MARKER.";
 const FILLERS = [
   "Lint rules forbid default exports in components FILLER_ONE.",
   "Storybook stories live beside components FILLER_TWO.",
@@ -240,6 +246,24 @@ test("topic relevance gate requires two shared distinctive terms and skips shown
   assert.deepEqual(selectTopicRecallRows(DEPLOY_PROMPT, rows, [1]), [], "already shown");
 });
 
+test("later-prompt gate scales the shared-term requirement with prompt length", () => {
+  assert.deepEqual([1, 3, 4, 6, 7, 9, 12].map(topicRecallRequiredTerms), [2, 2, 2, 2, 3, 3, 4]);
+  const row = (row_id: number, note: string) =>
+    ({ row_id, id: `m${row_id}`, repo: "app", type: "general", note, tags: "[]", created_at: 0, updated_at: 0, pinned: 0, source: "search" }) as const;
+  const rows = [row(1, DEPLOY_NOTE), row(2, ONBOARDING_NOTE)];
+  const longDeploy = "What rollout process do production deployments follow for the release checklist?";
+  assert.deepEqual(
+    selectTopicRecallRows(longDeploy, rows, []).map((r) => r.row_id),
+    [1],
+    "two incidental terms (follow, checklist) of seven are not enough",
+  );
+  assert.deepEqual(
+    selectTopicRecallRows("Update the onboarding checklist for new contributors", rows, []).map((r) => r.row_id),
+    [2],
+    "a short on-topic prompt still recalls",
+  );
+});
+
 test("topic recall leaves Claude Code later prompts unchanged", { timeout: 180_000 }, () => {
   seed();
   writeConfig(repo, { topicRecall: true });
@@ -290,4 +314,20 @@ test("default-off first prompt keeps the ungated behavior", { timeout: 180_000 }
   const first = context(prompt(COMMON_WORD_AUTH_PROMPT));
   assert.match(first, /AUTH_MARKER/);
   assert.match(first, /DEPLOY_MARKER/, "without topicRecall the common-word match is unchanged");
+});
+
+test("later prompt skips an incidental-overlap note without spending it", { timeout: 180_000 }, () => {
+  const ids = seed();
+  const onboarding = insertMemory(db.db, "app", ONBOARDING_NOTE, { updatedAt: START - 950 });
+  writeConfig(repo, { topicRecall: true });
+  hook("SessionStart");
+  context(prompt(AUTH_PROMPT));
+  const later = context(prompt("What rollout process do production deployments follow for the release checklist?"));
+  assert.match(later, /DEPLOY_MARKER/);
+  assert.doesNotMatch(later, /ONBOARDING_MARKER/, "follow + checklist alone does not qualify a seven-term prompt");
+  assert.ok(!shownIds().includes(onboarding), "skipped note is not marked shown");
+  assert.equal(access(onboarding), 0);
+  assert.equal(access(ids.deploy), 1);
+  assert.match(context(prompt("Update the onboarding checklist for new contributors")), /ONBOARDING_MARKER/);
+  assert.equal(access(onboarding), 1);
 });

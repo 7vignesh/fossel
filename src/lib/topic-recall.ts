@@ -7,6 +7,8 @@ export const TOPIC_RECALL_CONFIG_KEY = "topicRecall";
 export const TOPIC_RECALL_MAX_MEMORIES = 3;
 export const TOPIC_RECALL_TEXT_LIMIT = 2500;
 export const TOPIC_RECALL_MIN_SHARED_TERMS = 2;
+/** A later-prompt candidate must share at least 1/N of the prompt's distinctive terms. */
+export const TOPIC_RECALL_PROMPT_COVERAGE = 3;
 export const TOPIC_RECALL_CANDIDATES = 12;
 
 // Task verbs and filler that appear in most prompts and carry no topic.
@@ -60,9 +62,11 @@ function rowTerms(row: ContextRow): Set<string> {
 }
 
 /**
- * Keep only fresh candidates that share at least two distinctive terms with
- * the prompt. FTS's OR tier can match on one incidental word; this gate keeps
- * later-prompt recall quiet unless the topic clearly overlaps.
+ * Keep only fresh candidates whose shared distinctive terms cover enough of
+ * the prompt: at least two, and at least a third of the prompt's distinctive
+ * terms. FTS's OR tier can match on incidental words, and a long prompt makes
+ * two incidental overlaps likely; scaling the requirement with prompt length
+ * keeps later-prompt recall quiet unless the topic clearly overlaps.
  */
 export function selectTopicRecallRows(
   prompt: string,
@@ -71,11 +75,17 @@ export function selectTopicRecallRows(
 ): ContextRow[] {
   const promptTerms = topicStems(prompt);
   if (promptTerms.size < TOPIC_RECALL_MIN_SHARED_TERMS) return [];
+  const needed = topicRecallRequiredTerms(promptTerms.size);
   const shown = new Set(shownMemoryIds);
   return rows
     .filter((row) => !shown.has(row.row_id))
-    .filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= TOPIC_RECALL_MIN_SHARED_TERMS)
+    .filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= needed)
     .slice(0, TOPIC_RECALL_MAX_MEMORIES);
+}
+
+/** Shared distinctive terms a later-prompt candidate needs for a prompt of `promptTerms` terms. */
+export function topicRecallRequiredTerms(promptTerms: number): number {
+  return Math.max(TOPIC_RECALL_MIN_SHARED_TERMS, Math.ceil(promptTerms / TOPIC_RECALL_PROMPT_COVERAGE));
 }
 
 /**

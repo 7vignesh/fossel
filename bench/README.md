@@ -181,7 +181,7 @@ npm run bench -- --dataset non-ascii
 ### `topic-recall` (committed, offline)
 
 An eval for #235 of opt-in Codex topic-aware recall (`"topicRecall": true`). It
-has 11 synthetic notes, 5 startup fillers and 13 scripted sessions. Each session
+has 11 synthetic notes, 5 startup fillers and 25 scripted sessions (61 prompts). Each session
 is a fresh Codex session run through the real `runHook` path with a fixed
 clock and keyword-only retrieval, using its own temporary database. It runs
 startup, a first substantive prompt, then later prompts. Every step lists the
@@ -206,6 +206,21 @@ First prompts run first-prompt recall, which is gated in topicRecall projects
 since #237. They are reported separately, because any extra injection there
 causes "already shown" suppression later. `tests/topic-recall-eval.test.ts` pins the results to the committed
 snapshot, so a behavior change shows up as a reviewable diff.
+
+Since #239, later prompts require `max(2, ceil(distinctivePromptTerms / 3))`
+shared terms. The original 13-session baseline keeps 18/20 expected later notes,
+reduces unwanted notes from 5 to 0, and improves silent prompts from 7/9 to 9/9.
+Both runs use the corrected `vague-followups #2` label: its identical deployment
+prompt now allows `deploy-rollback`, just like the other occurrences. With the
+old label, unwanted counts are 6 before and 1 after. No wanted labels changed.
+
+Fresh positive/negative cases retain 5/6 expected recalls, reduce unwanted notes
+from 8 to 3, and improve silent prompts from 0/3 to 2/3. The remaining negative
+asks about production database backups: it still shares two terms with several
+unrelated memories. The fresh `Postgres ... pods` positive remains a miss because
+`pods` and `pod` do not prefix-match below four characters. Vague follow-ups
+remain outside this change. Prefix matching is unchanged; the new long-prompt
+negative includes a `product`/`production` collision and now stays silent.
 
 ## Neural comparison (`npm run bench:neural`)
 

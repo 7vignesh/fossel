@@ -30,7 +30,7 @@ function main(): void {
     `  ${Object.keys(dataset.notes).length} notes + ${dataset.fillers.length} startup fillers, ${dataset.scenarios.length} sessions, ${result.steps.length} prompts`,
   );
   console.log(
-    `  gate: >= ${result.config.minSharedTerms} shared terms; budget: ${result.config.maxMemories} memories / ${result.config.textLimit} chars`,
+    `  later gate: >= ${result.config.minSharedTerms} shared terms and >= 1/${result.config.promptCoverage} of prompt terms; budget: ${result.config.maxMemories} memories / ${result.config.textLimit} chars`,
   );
   console.log(`  startup delivered: ${list(result.startupDelivered)}`);
   console.log("\nscenario / step  phase  outcome          expected -> delivered");
