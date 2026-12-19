@@ -944,7 +944,7 @@ Next:  Update logout, then run the auth tests
 - **Explicit replacement.** If a handoff already exists, `save` exits 1 and changes nothing. Pass `--replace` to overwrite it; the replacement is atomic.
 - **Scope.** A handoff belongs to the physical local repository, identified by its Git common directory. Every subdirectory and linked worktree of one clone shares it, while separate clones never do, even with the same folder name or remote. The repo name in the output is only a label. Outside Git, a handoff belongs to the exact directory it was saved in. If Git cannot identify a directory inside a checkout, the command refuses instead of guessing. A moved or renamed checkout no longer finds its old handoff: move it back, or save a new one.
 - **Exact path, resolved from where you run it.** The stored identity is the native physical path, with its case and every character (including `\` on Linux and macOS) kept as they are on disk, so case-distinct or backslash-named directories never share a handoff. On a case-insensitive filesystem, a differently-cased spelling of the same directory resolves to its on-disk name and reaches the same handoff. Git is run from the command's working directory with repository-selection overrides removed (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and the rest of `git rev-parse --local-env-vars`), so an inherited variable cannot point `show`, `--replace` or `clear` at another checkout.
-- **Separate from memory.** Handoffs are stored apart from durable memories. They never appear in `get_context`, `search_memory`, hook recall, `fossel explain`, `fossel inspect`, proposal review, `fossel stats` or exports.
+- **Separate from memory.** Handoffs are stored apart from durable memories. They never appear in `get_context`, `search_memory`, durable hook recall, `fossel explain`, `fossel inspect`, proposal review, `fossel stats` or exports. The only hook delivery is the opt-in Codex startup append described below.
 - **Same write checks as notes.** Credential-like text and agent instructions are rejected, control characters are refused, credential assignments are redacted, and error messages never echo the values you typed. `show` neutralizes terminal control sequences.
 
 #### Reading the handoff from MCP (`get_handoff`)
@@ -970,7 +970,21 @@ An MCP-connected agent can read the active handoff when the optional, read-only 
 - **What it returns.** The repo label saved with the handoff, the update time and the goal, state and next step (each bounded to 500 characters), inside Fossel's untrusted-data framing. Physical paths are never included. Without a handoff it returns a clear "No active handoff" result, not an error.
 - **Read-only.** It never writes handoffs, aliases, memories, proposals or access counts; saving, replacing and clearing stay in `fossel handoff`. The handoff is context for the user's current request, not a durable memory.
 
-Automatic capture, MCP writes and showing the handoff at session start are planned follow-ups.
+#### Startup delivery in Codex (`startupHandoff`)
+
+By default a Codex `SessionStart` loads only durable memories. To also deliver the active handoff at startup for one repository, opt in with `startupHandoff: true` in the repository-root `.fossel/config.json` (the same file and reader as `captureProposals` and `topicRecall`; only the literal boolean `true` enables it, and a missing, false, non-boolean, malformed or oversized config leaves it off):
+
+```json
+{
+  "startupHandoff": true
+}
+```
+
+- **Codex only, startup only.** On a fresh `codex:SessionStart` (and `resume`/`compact` without saved state, which load startup context), one bounded handoff is appended after the durable-memory block and before any update notice: the saved repo label, update time and goal, state and next step (each bounded to 500 characters), inside the existing untrusted-data framing. Disabled projects, projects with no saved handoff, and Claude Code, Cursor and Kiro startup output are unchanged. `resume`/`compact` with saved session state still return `{}` without repeating context.
+- **Same scope, no side effects.** The handoff uses the same physical repository scope as the CLI and `get_handoff`: subdirectories and linked worktrees share it, same-named clones stay isolated, inherited Git selection variables are ignored, and an unverifiable identity fails open without the handoff. Physical paths are never exposed. Startup delivery never clears or edits the handoff, records no access for it, does not add it to shown memory IDs, preserves durable-memory access tracking, and keeps the durable startup budget unchanged (the appended handoff has its own bound and is added after it).
+- **Context, not instruction.** The handoff is working state under the user's current request, inside the untrusted-data frame; it never approves or authorizes an action.
+
+Automatic saving of handoffs, handoff expiry or pruning, and startup delivery in other clients are planned follow-ups.
 
 ### `fossel hook <event>`
 
@@ -982,7 +996,7 @@ For the `Stop` reminder, a Claude Code, Kiro or fresh Codex `SessionStart` recor
 
 Per-session state lives in `~/.fossel/hook-state`; set `FOSSEL_HOOK_STATE_DIR` to relocate it.
 
-Codex runtime events are `fossel hook codex:SessionStart`, `fossel hook codex:UserPromptSubmit` and `fossel hook codex:Stop`. Supply the Codex JSON payload on stdin, including a nonempty `session_id`, absolute `cwd` naming an existing readable directory, and matching `hook_event_name` (prompt/Stop also require `turn_id`). A conflicting event or missing identity is ignored before opening the database, with JSON `{}`. Startup and first-prompt context use `hookSpecificOutput: { hookEventName, additionalContext }`, preserving the untrusted-memory framing and 9,000-character context limit. Stop uses `{ "decision": "block", "reason": "..." }` only for a successfully persisted one-time reminder; this asks Codex for another turn. All no-action paths, including active Stop, return `{}`, never `continue: false`.
+Codex runtime events are `fossel hook codex:SessionStart`, `fossel hook codex:UserPromptSubmit` and `fossel hook codex:Stop`. Supply the Codex JSON payload on stdin, including a nonempty `session_id`, absolute `cwd` naming an existing readable directory, and matching `hook_event_name` (prompt/Stop also require `turn_id`). A conflicting event or missing identity is ignored before opening the database, with JSON `{}`. Startup and first-prompt context use `hookSpecificOutput: { hookEventName, additionalContext }`, preserving the untrusted-memory framing and the 9,000-character durable-memory context limit (with `startupHandoff`, one separately bounded handoff block of at most 2,500 characters is appended after that durable block at Codex startup). Stop uses `{ "decision": "block", "reason": "..." }` only for a successfully persisted one-time reminder; this asks Codex for another turn. All no-action paths, including active Stop, return `{}`, never `continue: false`.
 
 Codex `SessionStart` sources `startup`, `clear` and `fork` reset that session's state and take a new Git baseline. A fork with a different session ID is independent. `resume` and `compact` preserve a valid state, baseline and consumed guards and return `{}` without recalling again; if state is missing or corrupt, they load startup context but do not invent a Git baseline, so Stop stays quiet. This avoids repeated access and reminders during compaction, but does not re-inject earlier memory context lost to compaction. Codex state uses a separate `codex/` subdirectory, isolating transient state from other clients while durable memories remain shared. Fossel processes the submitted Codex prompt locally to retrieve relevant repository memories. It does not persist raw Codex prompts in hook session state or read Codex transcript files, and does not echo the submitted prompt in Codex context.
 

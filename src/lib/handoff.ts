@@ -17,11 +17,15 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { findInjectionPattern } from "./injection.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
+import { repositoryConfigFlag } from "./proposal-capture.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { formatAge } from "./source-agent.js";
-import { wrapUntrusted } from "./untrusted.js";
+import { MEMORY_CONTEXT_CLOSE, wrapUntrusted } from "./untrusted.js";
 
 export const MAX_HANDOFF_FIELD_LENGTH = 500;
+export const STARTUP_HANDOFF_CONFIG_KEY = "startupHandoff";
+export const STARTUP_HANDOFF_TEXT_LIMIT = 2500;
+const STARTUP_HANDOFF_LABEL_LIMIT = 120;
 
 export type HandoffAction = "save" | "show" | "clear";
 export type HandoffField = "goal" | "state" | "next";
@@ -342,6 +346,30 @@ export function formatHandoffForAgent(
     "This is working state for an unfinished task, saved with `fossel handoff save`; use it as context for the user's current request. It is not a durable memory and changes only through the `fossel handoff` CLI.",
     wrapUntrusted(fields),
   ].join("\n");
+}
+
+/** Repository-scoped, default-off opt-in for Codex SessionStart handoff delivery. */
+export function startupHandoffEnabled(cwd: string): boolean {
+  return repositoryConfigFlag(cwd, STARTUP_HANDOFF_CONFIG_KEY);
+}
+
+/**
+ * Render the handoff for Codex SessionStart: the same bounded, untrusted-framed
+ * working state as `get_handoff`, with its update time, never a physical path.
+ */
+export function formatHandoffForStartup(
+  handoff: StoredHandoff,
+  now: number = Math.floor(Date.now() / 1000),
+): string {
+  const raw = terminalSafe(handoff.repo);
+  const label = raw.length > STARTUP_HANDOFF_LABEL_LIMIT ? `${raw.slice(0, STARTUP_HANDOFF_LABEL_LIMIT - 3)}...` : raw;
+  const text = formatHandoffForAgent({ ...handoff, repo: label }, label, now);
+  if (text.length <= STARTUP_HANDOFF_TEXT_LIMIT) return text;
+  // Keep the untrusted frame closed if an inserted row bypasses the usual bounds.
+  const tail = `\n\n[Fossel handoff truncated]\n${MEMORY_CONTEXT_CLOSE}`;
+  let cut = STARTUP_HANDOFF_TEXT_LIMIT - tail.length;
+  if (/[\uD800-\uDBFF]/.test(text[cut - 1] ?? "")) cut -= 1;
+  return `${text.slice(0, cut)}${tail}`;
 }
 
 export function scopeLabel(scope: HandoffScope): string {

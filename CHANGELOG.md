@@ -2,6 +2,11 @@
 
 ### Added
 
+- **Opt-in Codex startup handoff delivery (#252).** With `{"startupHandoff": true}` in the repository-root `.fossel/config.json` (only the literal boolean enables it), a fresh Codex `SessionStart` appends one bounded handoff, with its update time, to the existing startup context in the existing untrusted-data framing. The scope is the same physical repository identity as the CLI and `get_handoff` (linked worktrees and subdirectories share it, same-named clones stay isolated, inherited Git selection variables are ignored, unresolvable identities fail open without the handoff) and physical paths are never exposed.
+  - Disabled projects, startups without a saved handoff, and Claude Code, Cursor and Kiro startup output are unchanged; `resume`/`compact` with saved state still return `{}`.
+  - The durable-memory budget and access tracking are preserved: fields are bounded to 500 characters inside a separately bounded block appended after durable memories; the handoff gets no access counts or shown IDs, is never cleared or edited by the hook, and is context under the user's current request rather than an authorization.
+  - Startup delivery only; automatic saving, expiry and pruning remain follow-ups. Verified with real hook-CLI fixtures; live Codex acceptance is still needed.
+
 - **Read-only MCP `get_handoff` (#250).** An opt-in MCP tool returns the active handoff saved with `fossel handoff save`. Enable just it with `FOSSEL_TOOLS=core,get_handoff`, or combine it as in `core,propose_memory,get_handoff`. The default five tools are unchanged, and `FOSSEL_TOOLS=all` now exposes 19.
   - It takes no arguments. The repository comes from the server's configured workspace through the CLI's physical scope resolver, so linked worktrees and subdirectories share it, same-named clones stay isolated, and inherited Git selection variables are ignored. An unverifiable identity is an error, and extra arguments are stripped by the MCP SDK with no effect.
   - It returns the saved repo label, update time and the goal, state and next step, each bounded to 500 characters, in the existing untrusted-data framing, or a clear no-handoff result whose label is derived without alias writes. Physical paths are never included.

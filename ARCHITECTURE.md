@@ -154,6 +154,12 @@ arguments, and derives a missing handoff's label with `canonicalRepoName`
 Its response omits physical paths and wraps the fields in the untrusted-data
 frame.
 
+With the repository-root opt-in `"startupHandoff": true`, a fresh Codex
+`SessionStart` appends the same bounded, untrusted-framed handoff (with its
+update time) after the durable-memory block. The scope is identical, the
+durable budget and access tracking are unchanged, and disabled projects or
+startups without a handoff are byte-identical to before.
+
 ## Agent integration
 
 Fossel does not decide when to recall or save; the client's model does. Three
