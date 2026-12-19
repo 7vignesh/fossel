@@ -7,6 +7,12 @@ import { fetchRepoContext, formatBoundedContext, formatContext, type BoundedCont
 import { findStaleFileRefs, findUnverifiedFileRefs } from "./file-refs.js";
 import { gitChangeSince, gitSnapshot, isGitSnapshot } from "./git.js";
 import {
+  formatHandoffForStartup,
+  getHandoff,
+  handoffScope,
+  startupHandoffEnabled,
+} from "./handoff.js";
+import {
   clearPendingPrompt,
   createHookState,
   defaultHookStateDir,
@@ -403,6 +409,28 @@ function hasMemoryActivitySince(
 }
 
 /**
+ * Codex startup delivery for repositories opted into startupHandoff. Returns
+ * the bounded, untrusted-framed handoff, or null when disabled, missing,
+ * unresolvable or on error, so startup output stays exactly as before.
+ */
+function codexStartupHandoff(
+  db: Database.Database,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  now: number,
+): string | null {
+  try {
+    if (!startupHandoffEnabled(cwd)) return null;
+    const located = handoffScope(cwd, env);
+    if (!located.ok) return null;
+    const handoff = getHandoff(db, located.scope.key);
+    return handoff ? formatHandoffForStartup(handoff, now) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Codex later-prompt recall for opted-in repositories. Runs only after the
  * first-prompt recall, delivers a small bounded set of fresh, clearly related
  * memories, and saves state before recording access.
@@ -592,9 +620,10 @@ function runHookEvent(options: RunHookOptions): string | null {
         if (!saveHookState(state, options.stateDir)) return null;
         recordAccess(db, delivered.deliveredIds);
         const notice = takeUpdateNotice(noticeOptions);
+        const handoffText = codexStartupHandoff(db, cwd, env, now);
         const suffixRoom = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
         const suffix = notice ? notice.slice(0, Math.max(0, suffixRoom)) : "";
-        const text = delivered.text && suffix ? `${delivered.text}\n\n${suffix}` : delivered.text || suffix;
+        const text = [delivered.text, handoffText, suffix].filter(Boolean).join("\n\n");
         return text ? codexContextOutput(eventName, text) : null;
       }
       saveHookState(state, options.stateDir);
