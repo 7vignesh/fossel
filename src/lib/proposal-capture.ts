@@ -160,7 +160,13 @@ export function installRepositoryConfig(cwd: string, optIns: RepositoryConfigOpt
 export function repositoryConfigFlag(checkoutCwd: string, key: string): boolean {
   try {
     if (!validCheckoutDirectory(checkoutCwd)) return false;
-    const root = repositoryRoot(checkoutCwd);
+    let root: string;
+    try {
+      lstatSync(join(checkoutCwd, ".git"));
+      root = checkoutCwd;
+    } catch {
+      root = repositoryRoot(checkoutCwd);
+    }
     const config = readConfigFile(join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH));
     if (config.status !== "read" || !config.text) return false;
     const parsed: unknown = JSON.parse(config.text);

@@ -179,7 +179,7 @@ test("a CLI-saved handoff arrives in the next opted-in Codex startup alongside d
   assert.equal(rowAccess(durableId), 1);
 });
 
-test("startup handoff is default-off and leaves disabled, empty and other-client output unchanged", { timeout: 180_000 }, () => {
+test("startup handoff is default-off and applies to Claude Code only when opted in", { timeout: 180_000 }, () => {
   insertMemory(db.db, "app", "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: OLD });
   const baseline = codexStartup(repo, "baseline");
   assert.match(baseline, /DURABLE_STARTUP_MARKER/);
@@ -198,14 +198,18 @@ test("startup handoff is default-off and leaves disabled, empty and other-client
     assert.doesNotMatch(text, /HANDOFF_MARKER/);
   }
 
-  // Other clients ignore the Codex opt-in even while a handoff exists.
+  const claudeBaseline = claudeStartup(repo, "claude-baseline");
+  assert.match(claudeBaseline, /DURABLE_STARTUP_MARKER/);
+  assert.doesNotMatch(claudeBaseline, /HANDOFF_MARKER/, "Claude startup is default-off without the opt-in");
+
   writeConfig(repo, { startupHandoff: true });
   const claudeWith = claudeStartup(repo, "claude-with");
   assert.match(claudeWith, /DURABLE_STARTUP_MARKER/);
-  assert.doesNotMatch(claudeWith, /HANDOFF_MARKER/);
+  assert.match(claudeWith, /HANDOFF_MARKER/);
+  assert.equal((claudeWith.match(/<memory_context trust="untrusted_data">/g) ?? []).length, 2);
   cliHandoff(repo, "clear");
   const claudeWithout = claudeStartup(repo, "claude-without");
-  assert.equal(claudeWith, claudeWithout, "Claude startup output is unchanged by the handoff");
+  assert.equal(claudeWithout, claudeBaseline, "No saved handoff leaves Claude startup back at durable-only output");
 
   const fresh = makeRepo(join(dir, "empty"));
   writeConfig(fresh, { startupHandoff: true });

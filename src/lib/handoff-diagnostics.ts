@@ -69,21 +69,27 @@ export function gatherHandoffDiagnostics(
             ? "Startup handoff eligibility: missing (no handoff for this physical scope)."
             : limit.status === "valid" && isHandoffStale(handoff, limit.hours, now)
               ? "Startup handoff eligibility: stale (not delivered automatically; inspect with `fossel handoff show`, then save --replace if the task is still current)."
-              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart (not proof of delivery). Resume/compact with saved session state do not inject again.");
+              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart or Claude Code SessionStart (not proof of delivery). Resume/compact with saved session state do not inject again.");
     } catch {
       lines.push("Handoff in current scope: unavailable (saved handoff could not be inspected). Check `fossel handoff show` and the DB path above.");
       lines.push("Startup handoff eligibility: unavailable (saved handoff lookup failed).");
     }
   }
 
-  const hooks = inspectHookConfigs({ cwd: root }).filter((config) => {
-    const platform = config.eventPlatforms?.SessionStart ?? "all";
-    return config.client === "codex" && config.status !== "disabled" &&
-      config.events?.includes("SessionStart") &&
-      (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
-  });
-  lines.push(hooks.length
-    ? `Codex SessionStart hook configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check /hooks and client event output; doctor does not run handlers.`
-    : "No usable Codex SessionStart hook confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks --codex` if needed, then review and trust /hooks. Inline TOML, plugin and system hooks are not inventoried.");
+  const hookConfigs = inspectHookConfigs({ cwd: root });
+  for (const [client, label, missingNote] of [
+    ["codex", "Codex", "Inline TOML, plugin and system hooks are not inventoried."],
+    ["claude", "Claude Code", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
+  ] as const) {
+    const hooks = hookConfigs.filter((config) => {
+      const platform = config.eventPlatforms?.SessionStart ?? "all";
+      return config.client === client && config.status !== "disabled" &&
+        config.events?.includes("SessionStart") &&
+        (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
+    });
+    lines.push(hooks.length
+      ? `${label} SessionStart hook configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check /hooks and client event output; doctor does not run handlers.`
+      : `No usable ${label} SessionStart hook confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust /hooks. ${missingNote}`);
+  }
   return lines;
 }

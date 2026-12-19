@@ -447,7 +447,7 @@ test("topic-recall explain reports default-off and disabled configuration withou
       if (config !== undefined) topicConfig(s, config);
       const result = topicPreview(s, TOPIC_PRIVATE_PROMPT);
       assert.equal(result.status, 0, result.stderr);
-      assert.match(result.stdout, /Codex topic-recall preview \(fresh session state\)/);
+      assert.match(result.stdout, /Topic-recall preview for Claude Code and Codex \(fresh session state\)/);
       assert.match(result.stdout, /topicRecall: disabled/);
       assert.match(result.stdout, /fossel init --topic-recall/);
       assert.doesNotMatch(result.stdout + result.stderr, /TOPIC_PRIVATE_PROMPT|Query:/);

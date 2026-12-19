@@ -410,11 +410,12 @@ function hasMemoryActivitySince(
 }
 
 /**
- * Codex startup delivery for repositories opted into startupHandoff. Returns
- * the bounded, untrusted-framed handoff, or null when disabled, missing,
- * unresolvable or on error, so startup output stays exactly as before.
+ * Claude Code and Codex startup delivery for repositories opted into
+ * startupHandoff. Returns the bounded, untrusted-framed handoff, or null when
+ * disabled, missing, unresolvable or on error, so startup output stays exactly
+ * as before.
  */
-function codexStartupHandoff(
+function startupHandoffContext(
   db: Database.Database,
   cwd: string,
   env: NodeJS.ProcessEnv,
@@ -441,11 +442,15 @@ function codexStartupHandoff(
 }
 
 /**
- * Codex later-prompt recall for opted-in repositories. Runs only after the
- * first-prompt recall, delivers a small bounded set of fresh, clearly related
- * memories, and saves state before recording access.
+ * Later-prompt topic recall for opted-in Claude Code and Codex sessions. Runs
+ * only after the first-prompt recall, delivers a small bounded set of fresh,
+ * clearly related memories, and saves state before recording access. The
+ * strict deployment rollback anchor stays Codex-only: Claude's documented
+ * UserPromptSubmit also fires on automatic turns and carries no equivalent
+ * human-turn marker.
  */
-function codexTopicRecall(
+function topicRecallForPrompt(
+  client: "claude" | "codex",
   db: Database.Database,
   state: HookSessionState,
   cwd: string,
@@ -455,9 +460,12 @@ function codexTopicRecall(
   now: number,
 ): string | null {
   if (!isSubstantivePrompt(prompt)) return null;
+  const anchorClient = client === "codex";
   const previousAnchor = state.deploymentAnchor;
-  delete state.deploymentAnchor;
-  if (previousAnchor !== undefined && !saveHookState(state, stateDir)) return null;
+  if (anchorClient) {
+    delete state.deploymentAnchor;
+    if (previousAnchor !== undefined && !saveHookState(state, stateDir)) return null;
+  }
   if (!topicRecallEnabled(cwd)) return null;
   const repo = resolveRepo(cwd, db).canonical;
   const rows = fetchRepoContext(db, repo, TOPIC_RECALL_CANDIDATES, prompt, {
@@ -466,12 +474,13 @@ function codexTopicRecall(
     recordAccess: false,
   });
   let selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds);
-  const fallback = selected.length === 0;
-  if (fallback) {
+  let fallback = false;
+  if (anchorClient && selected.length === 0) {
+    fallback = true;
     selected = findAnchoredRollbackRows(db, repo, prompt, previousAnchor, state.shownMemoryIds, now);
   }
   const delivered = formatRows(db, repo, cwd, selected, undefined, TOPIC_RECALL_TEXT_LIMIT);
-  if (!fallback) {
+  if (anchorClient && !fallback) {
     const anchor = createDeploymentAnchor(repo, selected, delivered.deliveredIds, delivered.truncated, now);
     if (anchor) state.deploymentAnchor = anchor;
   }
@@ -479,7 +488,7 @@ function codexTopicRecall(
   state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
   if (!saveHookState(state, stateDir)) return null;
   recordAccess(db, delivered.deliveredIds);
-  return codexContextOutput(eventName, delivered.text);
+  return contextOutput(client, delivered.text, eventName);
 }
 
 /**
@@ -605,7 +614,7 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     let state = loadHookState(sessionId, cwd, options.stateDir);
-    const continuing = codex && (payload.source === "resume" || payload.source === "compact");
+    const continuing = (codex || client === "claude") && (payload.source === "resume" || payload.source === "compact");
     if (kind === "session_start" && continuing && state) return null;
     if ((kind === "session_start" && !continuing) || !state) {
       state = createHookState(sessionId, cwd, now);
@@ -613,7 +622,8 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "session_start") {
       const repo = resolveRepo(cwd, db).canonical;
-      const rows = fetchRepoContext(db, repo, 5, undefined, { recordAccess: !codex });
+      const claudeHandoff = client === "claude" && startupHandoffEnabled(cwd);
+      const rows = fetchRepoContext(db, repo, 5, undefined, { recordAccess: !codex && !claudeHandoff });
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
       if (client === "claude" || client === "kiro" || (codex && !continuing)) {
         const baseline = gitSnapshot(cwd);
@@ -630,11 +640,23 @@ function runHookEvent(options: RunHookOptions): string | null {
         if (!saveHookState(state, options.stateDir)) return null;
         recordAccess(db, delivered.deliveredIds);
         const notice = takeUpdateNotice(noticeOptions);
-        const handoff = codexStartupHandoff(db, cwd, env, now);
+        const handoff = startupHandoffContext(db, cwd, env, now);
         const suffixRoom = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
         const suffix = notice ? notice.slice(0, Math.max(0, suffixRoom)) : "";
         const text = [delivered.text, handoff.text, handoff.warning, suffix].filter(Boolean).join("\n\n");
         return text ? codexContextOutput(eventName, text) : null;
+      }
+      if (claudeHandoff) {
+        if (!saveHookState(state, options.stateDir)) return null;
+        recordAccess(db, rows.map((row) => row.row_id));
+        const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
+        const durableText = rows.length === 0 ? "" : formatRows(db, repo, cwd, rows).text;
+        const durableWithNotice = durableText && notice ? `${durableText}\n\n${notice}` : durableText || notice;
+        const durable = durableWithNotice ? capHookText(durableWithNotice) : "";
+        const handoff = startupHandoffContext(db, cwd, env, now);
+        const handoffText = [handoff.text, handoff.warning].filter(Boolean).join("\n\n");
+        const text = [durable, handoffText].filter(Boolean).join("\n\n");
+        return text || null;
       }
       saveHookState(state, options.stateDir);
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
@@ -672,9 +694,13 @@ function runHookEvent(options: RunHookOptions): string | null {
         return null;
       }
       if (state.promptRecallDone) {
-        return codex
-          ? codexTopicRecall(db, state, cwd, payload.prompt as string, eventName, options.stateDir, now)
-          : null;
+        if (codex) {
+          return topicRecallForPrompt("codex", db, state, cwd, payload.prompt as string, eventName, options.stateDir, now);
+        }
+        if (client === "claude") {
+          return topicRecallForPrompt("claude", db, state, cwd, payloadPrompt(payload, env), eventName, options.stateDir, now);
+        }
+        return null;
       }
       const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (!isSubstantivePrompt(prompt)) {
@@ -690,20 +716,23 @@ function runHookEvent(options: RunHookOptions): string | null {
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
-      if (codex) {
+      const enabled = topicRecallEnabled(cwd);
+      if (codex || (client === "claude" && enabled)) {
         // topicRecall projects also gate the first prompt, so common-word
         // matches are neither injected nor marked shown for later prompts.
-        const enabled = topicRecallEnabled(cwd);
         const candidates = enabled ? selectFirstPromptRows(prompt, fresh) : fresh;
         const delivered = formatRows(db, repo, cwd, candidates, undefined, HOOK_TEXT_LIMIT);
-        if (enabled) {
+        if (codex && enabled) {
           const anchor = createDeploymentAnchor(repo, candidates, delivered.deliveredIds, delivered.truncated, now);
           if (anchor) state.deploymentAnchor = anchor;
         }
         state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
         if (!saveHookState(state, options.stateDir)) return null;
         recordAccess(db, delivered.deliveredIds);
-        return delivered.text ? codexContextOutput(eventName, delivered.text) : null;
+        if (!delivered.text) return null;
+        return client === "codex"
+          ? codexContextOutput(eventName, delivered.text)
+          : contextOutput(client, delivered.text, eventName);
       }
       if (fresh.length === 0) {
         saveHookState(state, options.stateDir);

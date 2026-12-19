@@ -268,12 +268,24 @@ test("later-prompt gate scales the shared-term requirement with prompt length", 
   );
 });
 
-test("topic recall leaves Claude Code later prompts unchanged", { timeout: 180_000 }, () => {
-  seed();
+test("topic recall extends to Claude Code later prompts under the same gate and budget", { timeout: 180_000 }, () => {
+  const ids = seed();
   writeConfig(repo, { topicRecall: true });
   hook("SessionStart", {}, "claude");
-  assert.match(hook("UserPromptSubmit", { prompt: AUTH_PROMPT }, "claude"), /AUTH_MARKER/);
-  assert.equal(hook("UserPromptSubmit", { prompt: DEPLOY_PROMPT }, "claude"), "");
+  const first = hook("UserPromptSubmit", { prompt: AUTH_PROMPT }, "claude");
+  assert.match(first, /AUTH_MARKER/);
+  assert.doesNotMatch(first, /DEPLOY_MARKER/);
+  assert.equal(hook("UserPromptSubmit", { prompt: "Production logging levels" }, "claude"), "");
+  assert.equal(hook("UserPromptSubmit", { prompt: "Explain nonexistent iguana rockets" }, "claude"), "");
+  const later = hook("UserPromptSubmit", { prompt: DEPLOY_PROMPT }, "claude");
+  assert.match(later, /DEPLOY_MARKER/);
+  assert.doesNotMatch(later, /AUTH_MARKER|FILLER_/);
+  assert.match(later, /<memory_context trust="untrusted_data">/);
+  assert.ok(later.length <= TOPIC_RECALL_TEXT_LIMIT);
+  assert.equal(hook("UserPromptSubmit", { prompt: DEPLOY_PROMPT }, "claude"), "", "repeated prompt is silent");
+  assert.equal(access(ids.auth), 1);
+  assert.equal(access(ids.deploy), 1);
+  assert.doesNotMatch(stateFiles().map((path) => readFileSync(path, "utf8")).join("\n"), /authentication token refresh|production deployment|iguana/i);
 });
 
 // Shares only "the" with the deployment note, which the ungated first-prompt

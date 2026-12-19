@@ -285,7 +285,7 @@ export function formatTopicRecallPreview(report: TopicRecallPreview): string[] {
     eligible: "eligible matches",
   };
   const lines = [
-    "Codex topic-recall preview (fresh session state)",
+    "Topic-recall preview for Claude Code and Codex (fresh session state)",
     `Repo: ${safeTopicLine(report.repo, 120)}`,
     `topicRecall: ${report.enabled ? "enabled" : "disabled"}`,
     `Result: ${labels[report.status]}`,
@@ -300,6 +300,11 @@ export function formatTopicRecallPreview(report: TopicRecallPreview): string[] {
       lines.push(...wrapUntrusted(notes).split("\n"));
     }
   }
-  lines.push("", "Preview only: no previously shown memories, existing session dedupe or rollback anchor.", "This does not prove hook delivery.");
+  lines.push(
+    "",
+    "Preview only: no previously shown memories, existing session dedupe or rollback anchor. Previewed with the production later-prompt relevance gate; the first-prompt gate still applies first-substantive-prompt recall.",
+    "Strict deployment rollback-anchor fallback is Codex-only: Claude Code UserPromptSubmit can also fire on automatic turns and its documented payload does not establish a human turn.",
+    "This does not prove hook delivery.",
+  );
   return lines;
 }
