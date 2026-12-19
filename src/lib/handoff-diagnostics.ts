@@ -1,0 +1,89 @@
+import type Database from "better-sqlite3";
+import { join } from "node:path";
+import { readConfigFile } from "./config-inspection.js";
+import { inspectHookConfigs } from "./hook-config.js";
+import {
+  getHandoff,
+  handoffScope,
+  isHandoffStale,
+  scopeLabel,
+  startupHandoffAgeLimit,
+  startupHandoffEnabled,
+  STARTUP_HANDOFF_CONFIG_KEY,
+} from "./handoff.js";
+import { PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH, repositoryRoot } from "./proposal-capture.js";
+import { formatAge } from "./source-agent.js";
+
+export function gatherHandoffDiagnostics(
+  db: Database.Database,
+  cwd: string,
+  now: number = Math.floor(Date.now() / 1000),
+): string[] {
+  const root = repositoryRoot(cwd);
+  const file = readConfigFile(join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH));
+  let configProblem: string | undefined;
+  if (file.status !== "read" && file.status !== "missing") {
+    configProblem = "repository config is unreadable or exceeds the inspection limit";
+  } else if (file.status === "read") {
+    try {
+      const value: unknown = JSON.parse(file.text!);
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        configProblem = "repository config must be a JSON object";
+      } else if (Object.hasOwn(value, STARTUP_HANDOFF_CONFIG_KEY) &&
+        typeof (value as Record<string, unknown>)[STARTUP_HANDOFF_CONFIG_KEY] !== "boolean") {
+        configProblem = "startupHandoff must be the literal boolean true to enable delivery";
+      }
+    } catch {
+      configProblem = "repository config is invalid JSON";
+    }
+  }
+  const enabled = startupHandoffEnabled(cwd);
+  const limit = startupHandoffAgeLimit(cwd);
+  const lines = [configProblem
+    ? `Startup handoff: unavailable (${configProblem}; automatic delivery is off). Check the repository-root .fossel/config.json.`
+    : enabled
+      ? "Startup handoff: enabled (repository configuration only)."
+      : "Startup handoff: disabled (default off; set startupHandoff: true in the repository-root .fossel/config.json)."];
+  lines.push(limit.status === "valid"
+    ? `Startup handoff freshness: ${limit.hours} hours (inclusive cutoff, using saved update time).`
+    : limit.status === "invalid"
+      ? `Startup handoff freshness: invalid setting. ${limit.warning}`
+      : "Startup handoff freshness: no age limit configured.");
+
+  const located = handoffScope(cwd);
+  if (!located.ok) {
+    lines.push("Handoff in current scope: unavailable (physical repository identity could not be verified). Check Git availability and repository ownership from this directory; no scope is guessed.");
+    lines.push("Startup handoff eligibility: unavailable (unverifiable physical scope).");
+  } else {
+    lines.push(`Handoff scope: ${scopeLabel(located.scope)}`);
+    try {
+      const handoff = getHandoff(db, located.scope.key);
+      lines.push(handoff
+        ? `Handoff in current scope: saved (updated ${new Date(handoff.updatedAt * 1000).toISOString()}, ${formatAge(handoff.updatedAt, now)}). Full text: \`fossel handoff show\`.`
+        : 'Handoff in current scope: missing. Save with `fossel handoff save --goal "<text>" --state "<text>" --next "<text>"` from this repository.');
+      lines.push(configProblem || (enabled && limit.status === "invalid")
+        ? "Startup handoff eligibility: unavailable (invalid or unreadable setting; automatic delivery suppressed)."
+        : !enabled
+          ? "Startup handoff eligibility: disabled (saved handoffs remain explicitly readable)."
+          : !handoff
+            ? "Startup handoff eligibility: missing (no handoff for this physical scope)."
+            : limit.status === "valid" && isHandoffStale(handoff, limit.hours, now)
+              ? "Startup handoff eligibility: stale (not delivered automatically; inspect with `fossel handoff show`, then save --replace if the task is still current)."
+              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart (not proof of delivery). Resume/compact with saved session state do not inject again.");
+    } catch {
+      lines.push("Handoff in current scope: unavailable (saved handoff could not be inspected). Check `fossel handoff show` and the DB path above.");
+      lines.push("Startup handoff eligibility: unavailable (saved handoff lookup failed).");
+    }
+  }
+
+  const hooks = inspectHookConfigs({ cwd: root }).filter((config) => {
+    const platform = config.eventPlatforms?.SessionStart ?? "all";
+    return config.client === "codex" && config.status !== "disabled" &&
+      config.events?.includes("SessionStart") &&
+      (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
+  });
+  lines.push(hooks.length
+    ? `Codex SessionStart hook configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check /hooks and client event output; doctor does not run handlers.`
+    : "No usable Codex SessionStart hook confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks --codex` if needed, then review and trust /hooks. Inline TOML, plugin and system hooks are not inventoried.");
+  return lines;
+}
