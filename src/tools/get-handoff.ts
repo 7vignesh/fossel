@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getDb } from "../db/client.js";
-import { formatHandoffForAgent, getHandoff, gitDiscoveryEnv, handoffScope } from "../lib/handoff.js";
+import { formatHandoffForAgent, getHandoff, gitDiscoveryEnv, handoffScope, startupHandoffAgeLimit } from "../lib/handoff.js";
 import { canonicalRepoName } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
@@ -31,7 +31,9 @@ export function registerGetHandoffTool(server: McpServer): void {
         const handoff = getHandoff(getDb(), located.scope.key);
         // Only a missing handoff needs a derived label; it is computed without alias writes.
         const label = handoff ? handoff.repo : canonicalRepoName(workspace, { gitEnv }).canonical;
-        return { content: [{ type: "text", text: formatHandoffForAgent(handoff, label) }] };
+        const ageLimit = startupHandoffAgeLimit(workspace);
+        const staleHours = ageLimit.status === "valid" ? ageLimit.hours : undefined;
+        return { content: [{ type: "text", text: formatHandoffForAgent(handoff, label, Math.floor(Date.now() / 1000), { staleHours }) }] };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error while reading the handoff.";
         return { isError: true, content: [{ type: "text", text: `Failed to read the handoff: ${message}` }] };
