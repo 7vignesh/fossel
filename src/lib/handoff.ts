@@ -362,7 +362,7 @@ export function formatHandoffForAgent(
     `Next: ${bounded(handoff.next)}`,
   ].join("\n");
   const lines = [`Active handoff for ${handoff.repo} (updated ${isoSeconds(handoff.updatedAt)}, ${formatAge(handoff.updatedAt, now)}).`];
-  if (options.staleHours !== undefined && isStale(handoff, options.staleHours, now)) {
+  if (options.staleHours !== undefined && isHandoffStale(handoff, options.staleHours, now)) {
     lines.push(staleSentence(options.staleHours));
   }
   lines.push(
@@ -412,7 +412,7 @@ function staleSentence(hours: number): string {
   return `This handoff is stale: its last update is older than the configured ${STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY} limit of ${hours} hour${hours === 1 ? "" : "s"}, so it is not eligible for automatic startup delivery. It is still returned here.`;
 }
 
-function isStale(handoff: StoredHandoff, hours: number, now: number): boolean {
+export function isHandoffStale(handoff: StoredHandoff, hours: number, now: number): boolean {
   // Inclusive cutoff: exactly the configured age is still fresh.
   return now - handoff.updatedAt > hours * 3600;
 }
@@ -461,7 +461,7 @@ export function formatHandoff(
     `Scope: ${scopeLabel(scope)}`,
     `Updated: ${isoSeconds(handoff.updatedAt)} (${formatAge(handoff.updatedAt, now)})`,
   ];
-  if (options.staleHours !== undefined && isStale(handoff, options.staleHours, now)) {
+  if (options.staleHours !== undefined && isHandoffStale(handoff, options.staleHours, now)) {
     lines.push(staleLabel(options.staleHours));
   }
   return [

@@ -29,6 +29,7 @@ import {
   validateHandoffFields,
 } from "./lib/handoff.js";
 import { formatAge } from "./lib/source-agent.js";
+import { gatherHandoffDiagnostics } from "./lib/handoff-diagnostics.js";
 import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } from "./lib/proposal-capture.js";
 import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
@@ -404,6 +405,8 @@ function gatherDoctorReport(): DoctorReport {
       ? `Codex UserPromptSubmit hook configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
       : "No usable Codex UserPromptSubmit hook confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks --codex` if needed, then review and trust /hooks. Inline TOML, plugin and system hooks are not inventoried.");
   }
+
+  lines.push(...gatherHandoffDiagnostics(db, process.cwd()));
 
   const totalRow = db
     .prepare("SELECT COUNT(*) AS count FROM memories")
