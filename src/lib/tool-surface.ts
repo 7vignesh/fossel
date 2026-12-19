@@ -17,6 +17,7 @@ export const CORE_TOOL_NAMES = [
 export const ALL_TOOL_NAMES = [
   ...CORE_TOOL_NAMES,
   "propose_memory",
+  "get_handoff",
   "resolve_repo",
   "dedupe_repo",
   "consolidate_memory",
@@ -69,7 +70,7 @@ export function resolveToolSelection(raw: string | undefined): ToolSelection {
       surface: "core",
       toolNames: CORE_TOOL_NAMES,
       warning:
-        'Fossel: unrecognized FOSSEL_TOOLS value; exposing only the five core tools. Use "all" or "core,propose_memory".',
+        'Fossel: unrecognized FOSSEL_TOOLS value; exposing only the five core tools. Use "all", or "core" plus optional tools such as "core,propose_memory" or "core,get_handoff".',
     };
   }
   if (unique.length === 1) {

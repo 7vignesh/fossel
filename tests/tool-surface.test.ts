@@ -28,6 +28,17 @@ test("FOSSEL_TOOLS defaults to core, supports selective core,propose_memory and 
     assert.deepEqual(selection.toolNames, [...core, "propose_memory"]);
     assert.equal(selection.warning, undefined);
   }
+  for (const [raw, extra] of [
+    ["core,get_handoff", ["get_handoff"]],
+    ["core,get_handoff,propose_memory", ["propose_memory", "get_handoff"]],
+  ] as const) {
+    const selection = resolveToolSelection(raw);
+    assert.equal(selection.surface, "selective", raw);
+    assert.deepEqual(selection.toolNames, [...core, ...extra], raw);
+    assert.equal(selection.warning, undefined, raw);
+  }
+  assert.equal(resolveToolSelection("core,get_handof").toolNames.includes("get_handoff"), false);
+  assert.match(resolveToolSelection("core,get_handof").warning ?? "", /core,get_handoff/);
   assert.equal(resolveToolSurface("all"), "all");
   assert.equal(resolveToolSurface("core,propose_memory"), "selective");
   assert.equal(resolveToolSurface("core"), "core");

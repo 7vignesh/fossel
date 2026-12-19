@@ -16,6 +16,7 @@ import { registerConsolidateTool } from "./tools/consolidate.js";
 import { registerDedupeRepoTool } from "./tools/dedupe-repo.js";
 import { registerDeleteMemoryTool } from "./tools/delete.js";
 import { registerGetContextTool } from "./tools/get-context.js";
+import { registerGetHandoffTool } from "./tools/get-handoff.js";
 import { registerGetRepoContextTool } from "./tools/get-repo.js";
 import { registerListReposTool } from "./tools/list-repos.js";
 import { registerPinMemoryTool, registerUnpinMemoryTool } from "./tools/pin.js";
@@ -48,6 +49,7 @@ const TOOL_REGISTRARS: Record<ToolName, ToolRegistrar> = {
   supersede_memory: registerSupersedeMemoryTool,
   delete_memory: registerDeleteMemoryTool,
   propose_memory: registerProposeMemoryTool,
+  get_handoff: registerGetHandoffTool,
   resolve_repo: registerResolveRepoTool,
   dedupe_repo: registerDedupeRepoTool,
   consolidate_memory: registerConsolidateTool,
@@ -129,8 +131,9 @@ export async function startServer(): Promise<void> {
   );
 
   // Keep the default surface small so agents can choose reliably. Set
-  // FOSSEL_TOOLS=all for all 18 tools or FOSSEL_TOOLS=core,propose_memory for
-  // selective opt-in; unrecognized values stay on the five core tools.
+  // FOSSEL_TOOLS=all for all 19 tools, or a selective list such as
+  // FOSSEL_TOOLS=core,propose_memory or core,get_handoff; unrecognized values
+  // stay on the five core tools.
   const selection = resolveToolSelection(process.env.FOSSEL_TOOLS);
   if (selection.warning) {
     console.error(selection.warning);

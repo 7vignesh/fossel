@@ -19,6 +19,7 @@ import { findInjectionPattern } from "./injection.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { formatAge } from "./source-agent.js";
+import { wrapUntrusted } from "./untrusted.js";
 
 export const MAX_HANDOFF_FIELD_LENGTH = 500;
 
@@ -312,6 +313,35 @@ export function clearHandoff(db: Database.Database, scope: string): StoredHandof
 
 function isoSeconds(seconds: number): string {
   return new Date(seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function bounded(text: string): string {
+  return text.length > MAX_HANDOFF_FIELD_LENGTH ? `${text.slice(0, MAX_HANDOFF_FIELD_LENGTH - 3)}...` : text;
+}
+
+/**
+ * Render a handoff for an MCP client. A found handoff carries the label saved
+ * with it; `missingLabel` names the repository when there is none. The
+ * physical scope path is deliberately left out of what an agent sees.
+ */
+export function formatHandoffForAgent(
+  handoff: StoredHandoff | null,
+  missingLabel: string,
+  now: number = Math.floor(Date.now() / 1000),
+): string {
+  if (!handoff) {
+    return `No active handoff for ${missingLabel}. A handoff is saved from a terminal with \`fossel handoff save --goal "<text>" --state "<text>" --next "<text>"\`.`;
+  }
+  const fields = [
+    `Goal: ${bounded(handoff.goal)}`,
+    `State: ${bounded(handoff.state)}`,
+    `Next: ${bounded(handoff.next)}`,
+  ].join("\n");
+  return [
+    `Active handoff for ${handoff.repo} (updated ${isoSeconds(handoff.updatedAt)}, ${formatAge(handoff.updatedAt, now)}).`,
+    "This is working state for an unfinished task, saved with `fossel handoff save`; use it as context for the user's current request. It is not a durable memory and changes only through the `fossel handoff` CLI.",
+    wrapUntrusted(fields),
+  ].join("\n");
 }
 
 export function scopeLabel(scope: HandoffScope): string {

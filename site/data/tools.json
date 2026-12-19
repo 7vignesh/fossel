@@ -144,6 +144,15 @@
       }
     },
     {
+      "name": "get_handoff",
+      "description": "Read the active handoff for this workspace's local repository: the goal, current state and next step of an unfinished task, with when it was last updated. Handoffs are saved, replaced and cleared only by the user with the fossel handoff CLI; this tool never writes. The server resolves the repository from its configured workspace; callers cannot choose another repository or path. Returns a clear no-handoff result when none is saved. Handoffs are working state, separate from durable memories, so get_context and search_memory never return them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "get_repo_context",
       "description": "Use when you need a complete, type-grouped view of a repo's memories rather than a query-ranked context block. The repo argument is resolved to a canonical key automatically; omit it to use the current workspace.",
       "inputSchema": {
