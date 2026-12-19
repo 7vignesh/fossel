@@ -27,6 +27,9 @@ export interface HookSessionState {
   /** SHA-256 proposal dedupe keys already queued from Stop capture in this
    * session. Keeps same-session retries from re-queuing a decided proposal. */
   proposalCaptureKeys?: string[];
+  /** SHA-256 keys of handoffs already captured from Stop in this session, so a
+   * replayed Stop cannot recreate a handoff the user has since cleared. */
+  handoffCaptureKeys?: string[];
   deploymentAnchor?: DeploymentRecallAnchor;
 }
 

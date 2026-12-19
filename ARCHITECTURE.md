@@ -202,7 +202,15 @@ layers tell it how, and each works without the others:
   writes the same repository-root opt-in safely and `fossel inspect` surfaces
   pending counts in its banner. Opted-in Claude/Codex Stop
   reminders add durable-fact/marker guidance without changing the one-shot
-  guard. `init --hooks --codex`
+  guard. With the repository-root `"captureHandoffs": true` opt-in,
+  `handoff-capture.ts` reads the same Stop `last_assistant_message` for one
+  strict `fossel-handoff` fence (exactly `goal`, `state`, `next`), reuses the
+  CLI field validation and create-only `saveHandoff`, binds scope from the
+  validated session checkout, and records a hashed per-session replay ledger
+  before capturing. It never replaces or clears a handoff, never emits its own
+  continuation, and fails open on any parse, scope, state or storage failure.
+  The shared fence parser in `proposal-capture.ts` takes the marker name, so
+  each marker skips the other's fence. `init --hooks --codex`
   installs standalone project/user hooks atomically without changing inline
   TOML or granting trust. Codex is not added to unfiltered `--hooks` defaults;
   hook-client filters remain independent of MCP detection. Installer matching

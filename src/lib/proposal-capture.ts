@@ -30,7 +30,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function validCheckoutDirectory(path: string): boolean {
+export function validCheckoutDirectory(path: string): boolean {
   if (!path || path.includes("\0") || !isAbsolute(path)) return false;
   try {
     if (!statSync(path).isDirectory()) return false;
@@ -175,12 +175,6 @@ export function proposalCaptureEnabled(checkoutCwd: string): boolean {
   return repositoryConfigFlag(checkoutCwd, "captureProposals");
 }
 
-/**
- * Extract at most one top-level, standalone ```fossel-memory fenced JSON
- * object. The proposal fence itself must start at column 0; ordinary Markdown
- * fences indented 0-3 spaces hide nested examples. Quoted, indented, nested,
- * multiple, malformed, unclosed or oversized candidates are ignored.
- */
 /** Guidance appended to the one-shot Stop reminder when capture is opted in for Claude Code or Codex. */
 export function stopProposalGuidance(): string {
   return [
@@ -193,7 +187,17 @@ export function stopProposalGuidance(): string {
   ].join("\n");
 }
 
-export function extractStopProposalCandidate(message: unknown): Record<string, unknown> | null {
+/**
+ * Extract at most one top-level, standalone fenced JSON object whose opening
+ * line is exactly three backticks and `marker`, at column 0. Ordinary Markdown
+ * fences indented 0-3 spaces hide nested examples, including other markers.
+ * Quoted, indented, nested, multiple, malformed, unclosed or oversized
+ * candidates are ignored.
+ */
+export function extractStopFence(
+  message: unknown,
+  marker: string,
+): { body: string; value: Record<string, unknown> } | null {
   if (typeof message !== "string" || message.length === 0 || message.length > MAX_STOP_MESSAGE_LENGTH) {
     return null;
   }
@@ -226,23 +230,23 @@ export function extractStopProposalCandidate(message: unknown): Record<string, u
     const opening = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
     if (opening) {
       const indent = opening[1].length;
-      const marker = opening[2];
-      const char = marker[0] as "`" | "~";
-      const ticks = marker.length;
+      const fenceRun = opening[2];
+      const char = fenceRun[0] as "`" | "~";
+      const ticks = fenceRun.length;
       const info = opening[3].trim();
-      if (info === "fossel-memory") {
+      if (info === marker) {
         if (
           indent !== 0 ||
           char !== "`" ||
           ticks !== 3 ||
-          line !== "```fossel-memory" ||
+          line !== `\`\`\`${marker}` ||
           candidateBody !== null
         ) {
           return null;
         }
         fence = { char: "`", ticks: 3, proposal: true, body: [], size: 0 };
       } else {
-        if (/(?:^|\s)fossel-memory(?:\s|$)/.test(info)) return null;
+        if (info.split(/\s+/).includes(marker)) return null;
         fence = { char, ticks, proposal: false, body: [], size: 0 };
       }
     }
@@ -255,7 +259,12 @@ export function extractStopProposalCandidate(message: unknown): Record<string, u
   } catch {
     return null;
   }
-  return isPlainObject(parsed) ? parsed : null;
+  return isPlainObject(parsed) ? { body: candidateBody, value: parsed } : null;
+}
+
+/** The single standalone ```fossel-memory proposal candidate, if any. */
+export function extractStopProposalCandidate(message: unknown): Record<string, unknown> | null {
+  return extractStopFence(message, "fossel-memory")?.value ?? null;
 }
 
 function captureKeys(state: HookSessionState): string[] {
