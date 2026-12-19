@@ -145,7 +145,7 @@
     },
     {
       "name": "get_handoff",
-      "description": "Read the active handoff for this workspace's local repository: the goal, current state and next step of an unfinished task, with when it was last updated. Handoffs are saved, replaced and cleared only by the user with the fossel handoff CLI; this tool never writes. The server resolves the repository from its configured workspace; callers cannot choose another repository or path. Returns a clear no-handoff result when none is saved. Handoffs are working state, separate from durable memories, so get_context and search_memory never return them.",
+      "description": "Read the active handoff for this workspace's local repository: the goal, current state and next step of an unfinished task, with when it was last updated. Handoffs are saved with the fossel handoff CLI or the opt-in save_handoff tool, and replaced or cleared only with the CLI; this tool never writes. The server resolves the repository from its configured workspace; callers cannot choose another repository or path. Returns a clear no-handoff result when none is saved. Handoffs are working state, separate from durable memories, so get_context and search_memory never return them.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -445,6 +445,33 @@
             "minLength": 1
           }
         },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "save_handoff",
+      "description": "Save where the user left off on an unfinished task in this workspace's local repository: the goal, the current state and the next step, so a later session (get_handoff) or the user's terminal (fossel handoff show) can pick it up. Use it as an explicit save action when the user asks to save a handoff or where they left off; it is working state, not a durable memory, so use remember for durable facts. It only creates a handoff: if one already exists, fresh or stale, it is kept unchanged and the result explains how the user can replace or clear it with the fossel handoff CLI. This tool never replaces or clears a handoff. The server resolves the repository from its configured workspace; callers cannot choose another repository or path. Each field is up to 500 characters; text that looks like a credential or an agent instruction is rejected, and credential assignments are redacted before saving.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string",
+            "description": "What the unfinished task is trying to achieve."
+          },
+          "state": {
+            "type": "string",
+            "description": "Where the work stands now: what is done and what is not."
+          },
+          "next": {
+            "type": "string",
+            "description": "The next concrete step to take when the work resumes."
+          }
+        },
+        "required": [
+          "goal",
+          "state",
+          "next"
+        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },

@@ -27,6 +27,7 @@ import {
 import { registerProposeMemoryTool } from "./tools/propose.js";
 import { registerRememberTool } from "./tools/remember.js";
 import { registerResolveRepoTool } from "./tools/resolve-repo.js";
+import { registerSaveHandoffTool } from "./tools/save-handoff.js";
 import { registerSearchMemoryTool } from "./tools/search.js";
 import { registerStoreContextTool } from "./tools/store.js";
 import { registerSummarizeRepoContextTool } from "./tools/summarize.js";
@@ -50,6 +51,7 @@ const TOOL_REGISTRARS: Record<ToolName, ToolRegistrar> = {
   delete_memory: registerDeleteMemoryTool,
   propose_memory: registerProposeMemoryTool,
   get_handoff: registerGetHandoffTool,
+  save_handoff: registerSaveHandoffTool,
   resolve_repo: registerResolveRepoTool,
   dedupe_repo: registerDedupeRepoTool,
   consolidate_memory: registerConsolidateTool,
@@ -131,8 +133,8 @@ export async function startServer(): Promise<void> {
   );
 
   // Keep the default surface small so agents can choose reliably. Set
-  // FOSSEL_TOOLS=all for all 19 tools, or a selective list such as
-  // FOSSEL_TOOLS=core,propose_memory or core,get_handoff; unrecognized values
+  // FOSSEL_TOOLS=all for all 20 tools, or a selective list such as
+  // FOSSEL_TOOLS=core,propose_memory or core,get_handoff,save_handoff; unrecognized values
   // stay on the five core tools.
   const selection = resolveToolSelection(process.env.FOSSEL_TOOLS);
   if (selection.warning) {

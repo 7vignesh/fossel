@@ -5,7 +5,7 @@ import { canonicalRepoName } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 
 export const GET_HANDOFF_DESCRIPTION =
-  "Read the active handoff for this workspace's local repository: the goal, current state and next step of an unfinished task, with when it was last updated. Handoffs are saved, replaced and cleared only by the user with the fossel handoff CLI; this tool never writes. The server resolves the repository from its configured workspace; callers cannot choose another repository or path. Returns a clear no-handoff result when none is saved. Handoffs are working state, separate from durable memories, so get_context and search_memory never return them.";
+  "Read the active handoff for this workspace's local repository: the goal, current state and next step of an unfinished task, with when it was last updated. Handoffs are saved with the fossel handoff CLI or the opt-in save_handoff tool, and replaced or cleared only with the CLI; this tool never writes. The server resolves the repository from its configured workspace; callers cannot choose another repository or path. Returns a clear no-handoff result when none is saved. Handoffs are working state, separate from durable memories, so get_context and search_memory never return them.";
 
 export function registerGetHandoffTool(server: McpServer): void {
   server.registerTool(

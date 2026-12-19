@@ -169,7 +169,7 @@ test("propose_memory follows default, selective FOSSEL_TOOLS=core,propose_memory
   const all = await connectSession({ tools: "all" });
   try {
     const tools = (await all.client.listTools()).tools;
-    assert.equal(tools.length, 19);
+    assert.equal(tools.length, 20);
     const propose = tools.find((tool) => tool.name === "propose_memory");
     assert.ok(propose, "propose_memory must be exposed with FOSSEL_TOOLS=all");
     const schema = propose.inputSchema as {

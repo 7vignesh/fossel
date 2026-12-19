@@ -907,12 +907,12 @@
         <div class="stat-lbl">cloud calls</div>
       </div>
       <div>
-        <div class="stat-num"><em>825</em></div>
+        <div class="stat-num"><em>832</em></div>
         <div class="stat-lbl">tests · CI gated</div>
       </div>
       <div>
         <div class="stat-num"><em>5</em></div>
-        <div class="stat-lbl">core MCP tools · 19 in all</div>
+        <div class="stat-lbl">core MCP tools · 20 in all</div>
       </div>
     </div>
     <p class="stats-note">Measured on an i5-1135G7, Node 22: 0.76 ms p50 search over 1,000 memories, 93.9% hit@5 on 33 queries. Latency varies by run, and paraphrase and synonym queries are the weak spot. <a href="https://github.com/7vignesh/fossel/tree/main/bench">Method and results</a></p>
@@ -1141,7 +1141,7 @@ and 401 redirects to /login</pre>
 
     <div class="head-row">
       <h2 class="display">Two tools daily.<br>The rest on tap.</h2>
-      <p><code>remember</code> and <code>get_context</code> are all you need. The server loads five core tools by default. Set <code>FOSSEL_TOOLS=core,propose_memory</code> to add just <code>propose_memory</code>, <code>FOSSEL_TOOLS=core,get_handoff</code> to add just the read-only <code>get_handoff</code>, or <code>FOSSEL_TOOLS=all</code> to add the other fourteen. <code>fossel doctor</code> is a command, not a tool.</p>
+      <p><code>remember</code> and <code>get_context</code> are all you need. The server loads five core tools by default. Set <code>FOSSEL_TOOLS=core,propose_memory</code> to add just <code>propose_memory</code>, <code>FOSSEL_TOOLS=core,get_handoff,save_handoff</code> to add just the handoff tools, or <code>FOSSEL_TOOLS=all</code> to add the other fifteen. <code>fossel doctor</code> is a command, not a tool.</p>
     </div>
 
     <div class="tool-grid" role="tablist" aria-label="Fossel MCP tools">
@@ -1152,6 +1152,7 @@ and 401 redirects to /login</pre>
       <button class="tool fade-in" data-tool="delete_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">delete_memory</span><span class="tool-status new">core</span></button>
       <button class="tool fade-in" data-tool="propose_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">propose_memory</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="get_handoff" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">get_handoff</span><span class="tool-status">all</span></button>
+      <button class="tool fade-in" data-tool="save_handoff" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">save_handoff</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="consolidate_memory" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">consolidate_memory</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="export_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">export_memories</span><span class="tool-status">all</span></button>
       <button class="tool fade-in" data-tool="import_memories" role="tab" aria-pressed="false"><span class="tool-dot"></span><span class="tool-name">import_memories</span><span class="tool-status">all</span></button>
@@ -1282,6 +1283,11 @@ const TOOL_INFO = {
     tag: 'all',
     desc: 'Read the active handoff (goal, current state, next step) that the user saved with fossel handoff save for this workspace\'s local repository. Read-only and workspace-scoped: no repo or path arguments, no writes, returned as untrusted context. Enable alone with FOSSEL_TOOLS=core,get_handoff.',
     example: 'get_handoff()\n<span class="cmt"># → Active handoff for acme/storefront (updated 12m ago)</span>\n<span class="cmt">#   Goal / State / Next</span>'
+  },
+  save_handoff: {
+    tag: 'all',
+    desc: 'Explicitly save where an unfinished task left off (goal, current state, next step) for this workspace\'s local repository, readable later with get_handoff or fossel handoff show. Create-only and workspace-scoped: an existing handoff is kept, and replacing or clearing stays in the CLI. Enable with FOSSEL_TOOLS=core,get_handoff,save_handoff.',
+    example: 'save_handoff({ goal: <span class="accent">"Move sessions to httpOnly cookies"</span>,\n  state: <span class="accent">"Logout still clears localStorage"</span>, next: <span class="accent">"Update logout"</span> })\n<span class="cmt"># → Saved the handoff for acme/storefront</span>'
   },
   get_context: {
     tag: 'core',

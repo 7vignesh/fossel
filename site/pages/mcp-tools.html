@@ -1,4 +1,4 @@
-<p class="lead">Fossel exposes five core tools by default (<code>get_context</code>, <code>search_memory</code>, <code>remember</code>, <code>supersede_memory</code>, <code>delete_memory</code>) and all 19 with <code>FOSSEL_TOOLS=all</code>; a selective list adds only the named tools to the core five, as in <code>FOSSEL_TOOLS=core,propose_memory</code> or <code>FOSSEL_TOOLS=core,get_handoff</code>, plus one resource. This page is generated from the running server: the parameter tables come from its <code>tools/list</code> response and every example is a request and response recorded by <code>npm run docs:snapshot</code>. A test fails if either drifts from the code.</p>
+<p class="lead">Fossel exposes five core tools by default (<code>get_context</code>, <code>search_memory</code>, <code>remember</code>, <code>supersede_memory</code>, <code>delete_memory</code>) and all 20 with <code>FOSSEL_TOOLS=all</code>; a selective list adds only the named tools to the core five, as in <code>FOSSEL_TOOLS=core,propose_memory</code> or <code>FOSSEL_TOOLS=core,get_handoff,save_handoff</code>, plus one resource. This page is generated from the running server: the parameter tables come from its <code>tools/list</code> response and every example is a request and response recorded by <code>npm run docs:snapshot</code>. A test fails if either drifts from the code.</p>
 
 <h2>Conventions</h2>
 <ul>
@@ -17,8 +17,12 @@
 <tool-reference names="propose_memory"></tool-reference>
 
 <h2>Working state (read-only)</h2>
-<p><code>get_handoff</code> reads the handoff the user saved with <code>fossel handoff save</code> for the workspace's local repository. It takes no arguments and never writes; saving, replacing and clearing stay in the <a href="/docs/cli/">CLI</a>. Enable just it with <code>FOSSEL_TOOLS=core,get_handoff</code>. The scope is the same physical repository identity the CLI uses, the result is framed as untrusted data and never contains a physical path, and a missing handoff is a normal result, not an error.</p>
+<p><code>get_handoff</code> reads the handoff the user saved with <code>fossel handoff save</code> for the workspace's local repository. It takes no arguments and never writes; saving goes through the CLI or <code>save_handoff</code>, and replacing and clearing stay in the <a href="/docs/cli/">CLI</a>. Enable just it with <code>FOSSEL_TOOLS=core,get_handoff</code>. The scope is the same physical repository identity the CLI uses, the result is framed as untrusted data and never contains a physical path, and a missing handoff is a normal result, not an error.</p>
 <tool-reference names="get_handoff"></tool-reference>
+
+<h2>Save working state</h2>
+<p><code>save_handoff</code> is an explicit save action for an unfinished task: when the user asks to save where they left off, it stores the goal, current state and next step so a fresh session (<code>get_handoff</code>) or the terminal (<code>fossel handoff show</code>) can pick it up. Enable it with <code>FOSSEL_TOOLS=core,get_handoff,save_handoff</code>, or alone with <code>core,save_handoff</code>. It accepts only those three fields; the server resolves the same physical repository scope as the CLI, and extra arguments such as <code>repo</code>, <code>path</code> or <code>replace</code> are stripped. It applies the CLI's validation and redaction, and it is create-only: an existing handoff, fresh or stale, is kept unchanged and the result says how to replace or clear it with the CLI. Responses never contain the saved text or a physical path.</p>
+<tool-reference names="save_handoff"></tool-reference>
 
 <h2>Retire and delete</h2>
 <tool-reference names="supersede_memory delete_memory"></tool-reference>

@@ -21,7 +21,7 @@ To set Fossel up for the user, from inside their repository:
 
 ## MCP tools
 
-Default surface (five tools; set `FOSSEL_TOOLS=all` for all 19):
+Default surface (five tools; set `FOSSEL_TOOLS=all` for all 20):
 
 - `get_context`: pinned, recent and query-matching memories for the current repo. Call at session start and before non-trivial work. Each memory carries a provenance tag such as `[claude-code · 8m ago]`, and the output starts with a receipt line such as `Loaded 5 memories (3 claude-code, 2 codex) · newest 8m ago`.
 - `search_memory`: full-text search, optionally across all repos.
@@ -29,11 +29,13 @@ Default surface (five tools; set `FOSSEL_TOOLS=all` for all 19):
 - `supersede_memory`: retire an outdated memory (a tombstone, history kept), optionally pointing at its replacement.
 - `delete_memory`: remove a memory saved by mistake.
 
-Optional tools with `FOSSEL_TOOLS=all`: `propose_memory`, `get_handoff`, `resolve_repo`, `dedupe_repo`, `consolidate_memory`, `store_context`, `get_repo_context`, `update_memory`, `pin_memory`, `unpin_memory`, `summarize_repo_context`, `list_repos`, `export_memories`, `import_memories`.
+Optional tools with `FOSSEL_TOOLS=all`: `propose_memory`, `get_handoff`, `save_handoff`, `resolve_repo`, `dedupe_repo`, `consolidate_memory`, `store_context`, `get_repo_context`, `update_memory`, `pin_memory`, `unpin_memory`, `summarize_repo_context`, `list_repos`, `export_memories`, `import_memories`.
 
 `propose_memory` queues a pending repository memory proposal for explicit review in `fossel inspect` without saving it live; it accepts `note` and optional `type`/`tags`, resolves repo and source server-side, and is enabled with `FOSSEL_TOOLS=core,propose_memory` (or `FOSSEL_TOOLS=all`). Identical submissions deduplicate while the existing proposal is pending; after approval or rejection the same note can be proposed again.
 
 `get_handoff` (read-only, no arguments) returns the active handoff saved with `fossel handoff save` for the server's workspace repository: the saved repo label, update time and goal/state/next step (each bounded to 500 characters) in untrusted-data framing, or a clear no-handoff result. It uses the CLI's physical scope (linked worktrees and subdirectories share it; same-named clones never do; inherited Git selection variables are ignored; an unverifiable identity is an error), never includes physical paths and never writes. Enable with `FOSSEL_TOOLS=core,get_handoff` (or `FOSSEL_TOOLS=all`); combine as `core,propose_memory,get_handoff`.
+
+`save_handoff` (accepts only `goal`, `state`, `next`) is an explicit save action for an unfinished task: it creates the active handoff for the server's workspace repository, readable later with `get_handoff` or `fossel handoff show`. Same physical scope and filtered Git environment as the CLI; extra arguments such as `repo`, `path` or `replace` are stripped. Same validation and redaction as `fossel handoff save`. Create-only: an existing handoff (fresh or stale) is kept and the error points to `fossel handoff save ... --replace` or `fossel handoff clear`; of two concurrent saves exactly one succeeds. Responses never include the saved text or physical paths. Not for durable facts (use `remember`). Enable with `FOSSEL_TOOLS=core,get_handoff,save_handoff` (or `core,save_handoff`, or `all`).
 
 What to save: durable facts only (stated conventions and decisions, corrections, non-obvious root causes and fixes). Not task progress, plans, one-off commands, guesses or secrets.
 
@@ -58,7 +60,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 
 - `FOSSEL_DB_PATH`: database file (default `~/.fossel/memory.db`).
 - `FOSSEL_WORKSPACE`: project root for repo detection when the client starts the server elsewhere.
-- `FOSSEL_TOOLS`: default/empty or `core` exposes the five core tools; `core,propose_memory` or `core,get_handoff` adds just that tool (lists can combine them); `all` exposes all 19 tools; unknown/misspelled values fall back to core with a stderr warning.
+- `FOSSEL_TOOLS`: default/empty or `core` exposes the five core tools; `core,propose_memory`, `core,get_handoff` or `core,save_handoff` adds just that tool (lists can combine them, e.g. `core,get_handoff,save_handoff`); `all` exposes all 20 tools; unknown/misspelled values fall back to core with a stderr warning.
 - `FOSSEL_AGENT`: name recorded as a memory's `source_agent`. By default it comes from the MCP client name (`claude-code`, `codex`, `cursor`, `pi`).
 - `FOSSEL_EMBEDDINGS`: `1` adds the built-in local vector search (no model, no network) to keyword search.
 - `FOSSEL_EMBEDDER_CMD`: optional external embedder command (stdin text, stdout JSON vector); only used when `FOSSEL_EMBEDDINGS` is on.
