@@ -133,10 +133,13 @@ export function parseHandoffArgs(args: string[]): HandoffArgs {
 }
 
 export type HandoffValidation =
-  | { ok: true; fields: HandoffFields }
+  | { ok: true; fields: HandoffFields; redacted: boolean }
   | { ok: false; message: string };
 
-function validateField(option: string, raw: string): { ok: true; value: string } | { ok: false; message: string } {
+function validateField(
+  option: string,
+  raw: string,
+): { ok: true; value: string; redacted: boolean } | { ok: false; message: string } {
   const value = raw.trim().replace(/\r\n?/g, "\n");
   if (!value) return { ok: false, message: `${option} is empty.` };
   if (value.length > MAX_HANDOFF_FIELD_LENGTH) {
@@ -150,22 +153,31 @@ function validateField(option: string, raw: string): { ok: true; value: string }
   const injection = findInjectionPattern(value);
   if (injection) return { ok: false, message: `${option} appears to contain ${injection.label}; not saved.` };
   // Only the scrubbed text is stored.
-  const scrubbed = scrubSecrets(value).text;
-  if (scrubbed.length > MAX_HANDOFF_FIELD_LENGTH) {
+  const scrubbed = scrubSecrets(value);
+  if (scrubbed.text.length > MAX_HANDOFF_FIELD_LENGTH) {
     return { ok: false, message: `${option} is too long (max ${MAX_HANDOFF_FIELD_LENGTH} characters).` };
   }
-  return { ok: true, value: scrubbed };
+  return { ok: true, value: scrubbed.text, redacted: scrubbed.redactions > 0 };
 }
 
-/** Apply the proposal-note write rules to each field, before any storage is opened. */
-export function validateHandoffFields(fields: Partial<HandoffFields>): HandoffValidation {
+/**
+ * Apply the proposal-note write rules to each field, before any storage is
+ * opened. Messages name fields as CLI options unless `optionPrefix` says otherwise.
+ */
+export function validateHandoffFields(
+  fields: Partial<HandoffFields>,
+  options: { optionPrefix?: string } = {},
+): HandoffValidation {
+  const prefix = options.optionPrefix ?? "--";
   const out: Partial<HandoffFields> = {};
+  let redacted = false;
   for (const name of ["goal", "state", "next"] as const) {
-    const result = validateField(`--${name}`, fields[name] ?? "");
+    const result = validateField(`${prefix}${name}`, fields[name] ?? "");
     if (!result.ok) return result;
     out[name] = result.value;
+    redacted ||= result.redacted;
   }
-  return { ok: true, fields: out as HandoffFields };
+  return { ok: true, fields: out as HandoffFields, redacted };
 }
 
 export interface HandoffScope {

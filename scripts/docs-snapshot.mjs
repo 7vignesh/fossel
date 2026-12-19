@@ -184,17 +184,39 @@ const MCP_STEPS = [
     args: {},
   },
   {
+    id: "save-handoff",
+    title: "Save where an unfinished task left off, when the user asks. The server picks the repository.",
+    tool: "save_handoff",
+    args: {
+      goal: "Move sessions to httpOnly cookies",
+      state: "Login uses cookies; logout still clears localStorage",
+      next: "Update logout, then run the auth tests",
+    },
+  },
+  {
+    id: "save-handoff-exists",
+    title: "save_handoff never replaces a handoff. It keeps the existing one and points to the CLI.",
+    tool: "save_handoff",
+    args: {
+      goal: "Add refresh-token rotation",
+      state: "Not started",
+      next: "Sketch the rotation flow",
+    },
+  },
+  {
     id: "get-handoff",
-    title: "Read the handoff the user saved with fossel handoff save. Writes stay in the CLI.",
+    title: "Read the handoff the user saved with fossel handoff save. Replacing and clearing stay in the CLI.",
     tool: "get_handoff",
     args: {},
-    before: (ctx) =>
+    before: (ctx) => {
+      ctx.cli(["handoff", "clear"]);
       ctx.cli([
         "handoff", "save",
         "--goal", "Move sessions to httpOnly cookies",
         "--state", "Login uses cookies; logout still clears localStorage",
         "--next", "Update logout, then run the auth tests",
-      ]),
+      ]);
+    },
   },
   {
     id: "remember-conflict",
@@ -462,7 +484,7 @@ async function runMcpSession(base, normalize, setClock) {
     FOSSEL_DB_PATH: join(base, "mcp.db"),
     FOSSEL_WORKSPACE: repo,
     FOSSEL_DOCS_CLOCK_FILE: join(base, "clock"),
-    // The scripted session exercises every tool, including the 14 hidden by
+    // The scripted session exercises every tool, including the 15 hidden by
     // the default core surface.
     FOSSEL_TOOLS: "all",
     // Provenance shown in get_context output, as a Claude Code session.

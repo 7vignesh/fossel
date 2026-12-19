@@ -154,6 +154,14 @@ arguments, and derives a missing handoff's label with `canonicalRepoName`
 Its response omits physical paths and wraps the fields in the untrusted-data
 frame.
 
+The opt-in MCP tool `save_handoff` (`src/tools/save-handoff.ts`) is the only
+MCP write path. It takes `goal`, `state` and `next`, resolves the same scope
+from the configured workspace with the filtered Git environment, labels the
+row with `resolveRepo` as the CLI does, and reuses `validateHandoffFields` and
+`saveHandoff` with `replace` fixed to false. An existing handoff is never
+replaced or cleared over MCP; responses carry neither the saved text nor
+physical paths, and unexpected errors surface only a SQLite code.
+
 With the repository-root opt-in `"startupHandoff": true`, a fresh Codex
 `SessionStart` appends the same bounded, untrusted-framed handoff (with its
 update time) after the durable-memory block. The scope is identical, the

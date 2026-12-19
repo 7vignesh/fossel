@@ -404,13 +404,14 @@ The tool never auto-edits or auto-deletes; it flags and the model judges.
 
 ## Advanced mode
 
-Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 19, or a selective list such as `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff` to add only those tools to the five core tools.
+Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 20, or a selective list such as `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff,save_handoff` to add only those tools to the five core tools.
 
 | Tool | Purpose |
 |------|---------|
 | `remember` | Save a memory in natural language — auto-infers type, tags, and repo |
 | `propose_memory` | Queue a pending memory proposal for review in `fossel inspect` without saving it live (enable with `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=all`) |
 | `get_handoff` | Read-only: the active [handoff](#fossel-handoff) (goal, current state, next step) saved with `fossel handoff save` for the workspace's repository (enable with `FOSSEL_TOOLS=core,get_handoff` or `FOSSEL_TOOLS=all`) |
+| `save_handoff` | Explicitly save where an unfinished task left off: a new [handoff](#fossel-handoff) (goal, current state, next step) for the workspace's repository. Create-only; it never replaces or clears one (enable with `FOSSEL_TOOLS=core,save_handoff` or `FOSSEL_TOOLS=all`) |
 | `store_context` | Store a memory in explicit form with `type`, `note`, and `tags` |
 | `get_context` | Retrieve relevant memories, pinned first then recent |
 | `search_memory` | FTS search across notes, optional repo filter |
@@ -968,7 +969,34 @@ An MCP-connected agent can read the active handoff when the optional, read-only 
 
 - **No arguments.** The server resolves the repository from its configured workspace (`FOSSEL_WORKSPACE`, otherwise its working directory) with the same physical scope as the CLI, so a linked worktree or subdirectory reads the shared handoff and a same-named clone never does. Inherited `GIT_DIR`-style variables are ignored, and an unverifiable identity is an error. Extra arguments are stripped by the MCP SDK and have no effect.
 - **What it returns.** The repo label saved with the handoff, the update time and the goal, state and next step (each bounded to 500 characters), inside Fossel's untrusted-data framing. Physical paths are never included. Without a handoff it returns a clear "No active handoff" result, not an error.
-- **Read-only.** It never writes handoffs, aliases, memories, proposals or access counts; saving, replacing and clearing stay in `fossel handoff`. The handoff is context for the user's current request, not a durable memory.
+- **Read-only.** It never writes handoffs, aliases, memories, proposals or access counts. Saving goes through `fossel handoff save` or the opt-in `save_handoff` below; replacing and clearing stay in `fossel handoff`. The handoff is context for the user's current request, not a durable memory.
+
+#### Saving the handoff from MCP (`save_handoff`)
+
+When the user asks the agent to save where they left off, the optional `save_handoff` tool creates the handoff from the session. It is not part of the default five-tool surface; enable it together with `get_handoff` so a later session can read it back:
+
+```json
+"env": {
+  "FOSSEL_WORKSPACE": "${workspaceFolder}",
+  "FOSSEL_TOOLS": "core,get_handoff,save_handoff"
+}
+```
+
+`FOSSEL_TOOLS=core,save_handoff` enables it alone. A short session:
+
+```text
+You:   Save where we left off, I'll pick this up tomorrow.
+Agent: save_handoff({ goal: "Move sessions to httpOnly cookies",
+                      state: "Login uses cookies; logout still clears localStorage",
+                      next: "Update logout, then run the auth tests" })
+       → Saved the handoff for acme/storefront. Read it with get_handoff or `fossel handoff show`; ...
+$ fossel handoff show      # the same handoff, from a terminal
+```
+
+- **An explicit save action.** It takes exactly `goal`, `state` and `next`, for an unfinished task the user wants to resume. It is working state, not a durable memory; durable facts still go through `remember`.
+- **Scope comes from the server.** The repository is resolved from the server's configured workspace with the same physical scope and filtered Git environment as the CLI. Extra arguments such as `repo`, `path` or `replace` are stripped by the MCP SDK, so they cannot select another repository or enable replacing or clearing.
+- **Same checks as the CLI.** Each field is trimmed and limited to 500 characters. Credential-like text and agent instructions are rejected, control characters are refused, and credential assignments are redacted (the result says when that happened). Errors name the field but never echo its value, and no response contains the saved text or a physical path.
+- **Create-only.** If a handoff already exists, fresh or stale, it is kept unchanged and the tool returns an error that points the user to `fossel handoff save ... --replace` or `fossel handoff clear`. Of two concurrent saves, exactly one creates the handoff and the other gets that existing-handoff result. An unverifiable repository identity is an error and nothing is saved. Replacing and clearing stay in the CLI.
 
 #### Startup delivery in Codex (`startupHandoff`)
 
@@ -1288,7 +1316,7 @@ npm run ci           # typecheck + tests + build + smoke
 - **Search:** FTS5 keyword search by default. `FOSSEL_EMBEDDINGS=1` adds the built-in
   local vector search (no model, no network). `FOSSEL_EMBEDDER_CMD` optionally swaps
   in your own embedding command (see below).
-- **Tools:** five core tools by default; `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff` adds just that tool, and `FOSSEL_TOOLS=all` exposes all 19.
+- **Tools:** five core tools by default; `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff` adds just that tool (lists such as `core,get_handoff,save_handoff` combine them), and `FOSSEL_TOOLS=all` exposes all 20.
 - **Node.js:** 20 or newer.
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.

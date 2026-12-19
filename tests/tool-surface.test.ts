@@ -31,6 +31,8 @@ test("FOSSEL_TOOLS defaults to core, supports selective core,propose_memory and 
   for (const [raw, extra] of [
     ["core,get_handoff", ["get_handoff"]],
     ["core,get_handoff,propose_memory", ["propose_memory", "get_handoff"]],
+    ["core,save_handoff", ["save_handoff"]],
+    ["core,save_handoff,get_handoff", ["get_handoff", "save_handoff"]],
   ] as const) {
     const selection = resolveToolSelection(raw);
     assert.equal(selection.surface, "selective", raw);
@@ -39,6 +41,8 @@ test("FOSSEL_TOOLS defaults to core, supports selective core,propose_memory and 
   }
   assert.equal(resolveToolSelection("core,get_handof").toolNames.includes("get_handoff"), false);
   assert.match(resolveToolSelection("core,get_handof").warning ?? "", /core,get_handoff/);
+  assert.equal(resolveToolSelection("core,save_handof").toolNames.includes("save_handoff"), false);
+  assert.equal(resolveToolSelection("save_handoff").toolNames.includes("save_handoff"), false, "a list without core stays on core");
   assert.equal(resolveToolSurface("all"), "all");
   assert.equal(resolveToolSurface("core,propose_memory"), "selective");
   assert.equal(resolveToolSurface("core"), "core");

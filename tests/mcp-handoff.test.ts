@@ -123,7 +123,7 @@ test("get_handoff is opt-in: hidden by default, added by core,get_handoff, and r
     const both = (await names("core,propose_memory,get_handoff")).map((entry) => entry.name);
     assert.ok(both.includes("get_handoff") && both.includes("propose_memory") && both.length === 7);
     const all = (await names("all")).map((entry) => entry.name);
-    assert.equal(all.length, 19);
+    assert.equal(all.length, 20);
     assert.ok(all.includes("get_handoff"));
   } finally { await s.cleanup(); }
 });
