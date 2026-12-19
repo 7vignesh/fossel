@@ -178,6 +178,25 @@ const MCP_STEPS = [
     },
   },
   {
+    id: "get-handoff-none",
+    title: "No handoff is saved yet. That is a normal result, not an error.",
+    tool: "get_handoff",
+    args: {},
+  },
+  {
+    id: "get-handoff",
+    title: "Read the handoff the user saved with fossel handoff save. Writes stay in the CLI.",
+    tool: "get_handoff",
+    args: {},
+    before: (ctx) =>
+      ctx.cli([
+        "handoff", "save",
+        "--goal", "Move sessions to httpOnly cookies",
+        "--state", "Login uses cookies; logout still clears localStorage",
+        "--next", "Update logout, then run the auth tests",
+      ]),
+  },
+  {
     id: "remember-conflict",
     title: "A related note that may contradict an older one is flagged for review.",
     tool: "remember",
@@ -443,7 +462,7 @@ async function runMcpSession(base, normalize, setClock) {
     FOSSEL_DB_PATH: join(base, "mcp.db"),
     FOSSEL_WORKSPACE: repo,
     FOSSEL_DOCS_CLOCK_FILE: join(base, "clock"),
-    // The scripted session exercises every tool, including the 12 hidden by
+    // The scripted session exercises every tool, including the 14 hidden by
     // the default core surface.
     FOSSEL_TOOLS: "all",
     // Provenance shown in get_context output, as a Claude Code session.
@@ -485,7 +504,18 @@ async function runMcpSession(base, normalize, setClock) {
       for (const pre of step.setup ?? []) {
         await call(pre.tool, pre.args);
       }
-      step.before?.({ repo });
+      step.before?.({
+        repo,
+        // The real CLI against the session's database and frozen clock.
+        cli: (argv) => {
+          const result = spawnSync(process.execPath, [...nodeArgs(env.FOSSEL_DOCS_CLOCK_FILE, join(ROOT, "src", "cli.ts")), ...argv], {
+            cwd: repo,
+            env: { ...env, FOSSEL_NO_UPDATE_NOTICE: "1" },
+            encoding: "utf8",
+          });
+          if (result.status !== 0) throw new Error(`fossel ${argv.join(" ")} failed: ${result.stderr}`);
+        },
+      });
       const args = typeof step.args === "function" ? step.args(state) : step.args;
       let response;
       try {

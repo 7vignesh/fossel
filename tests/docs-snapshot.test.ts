@@ -41,7 +41,7 @@ test("the committed snapshot carries no machine-specific text", () => {
 test("the snapshot covers every registered tool and the scripted session reaches each one", () => {
   const tools = JSON.parse(readCommitted("tools.json") ?? "{}").tools as Array<{ name: string }>;
   const session = JSON.parse(readCommitted("session.json") ?? "{}") as { steps: Array<{ tool: string }> };
-  assert.equal(tools.length, 18);
+  assert.equal(tools.length, 19);
   const exercised = new Set(session.steps.map((step) => step.tool));
   for (const tool of tools) {
     assert.ok(exercised.has(tool.name), `no scripted example calls ${tool.name}`);

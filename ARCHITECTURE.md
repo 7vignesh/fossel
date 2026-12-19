@@ -147,6 +147,13 @@ injection, control characters, redaction). Without `--replace`, `save` is a
 plain INSERT in an immediate transaction, so a concurrent second save fails
 rather than overwriting.
 
+The opt-in MCP tool `get_handoff` (`src/tools/get-handoff.ts`) only reads it.
+It resolves the same scope from the server's configured workspace, takes no
+arguments, and derives a missing handoff's label with `canonicalRepoName`
+(the side-effect-free half of `resolveRepo`), so a read never writes aliases.
+Its response omits physical paths and wraps the fields in the untrusted-data
+frame.
+
 ## Agent integration
 
 Fossel does not decide when to recall or save; the client's model does. Three

@@ -150,38 +150,53 @@ function lookupAlias(db: Database.Database, alias: string): AliasRow | null {
   return row ?? null;
 }
 
+export interface CanonicalRepoName {
+  canonical: string;
+  source: "git-remote" | "folder";
+  gitRemote: string | null;
+  folder: string;
+}
+
 /**
- * Resolve the canonical repo key for a working directory.
- * Order of precedence:
+ * The canonical repo key for a working directory, computed without touching
+ * the database. Order of precedence:
  *   1. git remote → owner/repo (if mappable). Linked worktrees share the main
  *      checkout's remote, so they resolve to the same key.
  *   2. without a remote, the main checkout's folder name, so worktrees and
  *      subdirectories still share one key
  *   3. folder basename outside git
  *
- * The result is recorded as an alias entry so future lookups by either form
- * (folder name or owner/repo) collapse to the same canonical key. `gitEnv`
- * overrides the environment Git runs with; by default it is inherited.
+ * `gitEnv` overrides the environment Git runs with; by default it is inherited.
+ */
+export function canonicalRepoName(
+  cwd: string,
+  options: { gitEnv?: NodeJS.ProcessEnv } = {},
+): CanonicalRepoName {
+  const gitRemote = readGitRemote(cwd, options.gitEnv);
+  const fromRemote = gitRemote ? normalizeGitRemote(gitRemote) : null;
+  const folder = detectFolderName(cwd);
+  if (fromRemote) {
+    return { canonical: fromRemote, source: "git-remote", gitRemote, folder };
+  }
+  return {
+    canonical: detectMainCheckoutName(cwd, options.gitEnv) ?? folder,
+    source: "folder",
+    gitRemote,
+    folder,
+  };
+}
+
+/**
+ * Resolve the canonical repo key for a working directory (see
+ * `canonicalRepoName`) and record it as an alias entry, so future lookups by
+ * either form (folder name or owner/repo) collapse to the same canonical key.
  */
 export function resolveRepo(
   cwd: string,
   db: Database.Database,
   options: { gitEnv?: NodeJS.ProcessEnv } = {},
 ): ResolvedRepo {
-  const gitRemote = readGitRemote(cwd, options.gitEnv);
-  const fromRemote = gitRemote ? normalizeGitRemote(gitRemote) : null;
-  const folder = detectFolderName(cwd);
-
-  let canonical: string;
-  let source: ResolvedRepo["source"];
-
-  if (fromRemote) {
-    canonical = fromRemote;
-    source = "git-remote";
-  } else {
-    canonical = detectMainCheckoutName(cwd, options.gitEnv) ?? folder;
-    source = "folder";
-  }
+  const { canonical, source, gitRemote, folder } = canonicalRepoName(cwd, options);
 
   // Persist self-alias and folder-name alias so subsequent lookups by either
   // form resolve to the same canonical id without re-shelling to git.

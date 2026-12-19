@@ -404,12 +404,13 @@ The tool never auto-edits or auto-deletes; it flags and the model judges.
 
 ## Advanced mode
 
-Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 18, or `FOSSEL_TOOLS=core,propose_memory` to add only `propose_memory` to the five core tools.
+Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 19, or a selective list such as `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff` to add only those tools to the five core tools.
 
 | Tool | Purpose |
 |------|---------|
 | `remember` | Save a memory in natural language — auto-infers type, tags, and repo |
 | `propose_memory` | Queue a pending memory proposal for review in `fossel inspect` without saving it live (enable with `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=all`) |
+| `get_handoff` | Read-only: the active [handoff](#fossel-handoff) (goal, current state, next step) saved with `fossel handoff save` for the workspace's repository (enable with `FOSSEL_TOOLS=core,get_handoff` or `FOSSEL_TOOLS=all`) |
 | `store_context` | Store a memory in explicit form with `type`, `note`, and `tags` |
 | `get_context` | Retrieve relevant memories, pinned first then recent |
 | `search_memory` | FTS search across notes, optional repo filter |
@@ -946,7 +947,30 @@ Next:  Update logout, then run the auth tests
 - **Separate from memory.** Handoffs are stored apart from durable memories. They never appear in `get_context`, `search_memory`, hook recall, `fossel explain`, `fossel inspect`, proposal review, `fossel stats` or exports.
 - **Same write checks as notes.** Credential-like text and agent instructions are rejected, control characters are refused, credential assignments are redacted, and error messages never echo the values you typed. `show` neutralizes terminal control sequences.
 
-Automatic capture, MCP tools and showing the handoff at session start are planned follow-ups.
+#### Reading the handoff from MCP (`get_handoff`)
+
+An MCP-connected agent can read the active handoff when the optional, read-only `get_handoff` tool is enabled. It is not part of the default five-tool surface; enable just it with `FOSSEL_TOOLS=core,get_handoff`, or combine it, as in `core,propose_memory,get_handoff`:
+
+```json
+{
+  "mcpServers": {
+    "fossel": {
+      "command": "npx",
+      "args": ["-y", "fossel"],
+      "env": {
+        "FOSSEL_WORKSPACE": "${workspaceFolder}",
+        "FOSSEL_TOOLS": "core,get_handoff"
+      }
+    }
+  }
+}
+```
+
+- **No arguments.** The server resolves the repository from its configured workspace (`FOSSEL_WORKSPACE`, otherwise its working directory) with the same physical scope as the CLI, so a linked worktree or subdirectory reads the shared handoff and a same-named clone never does. Inherited `GIT_DIR`-style variables are ignored, and an unverifiable identity is an error. Extra arguments are stripped by the MCP SDK and have no effect.
+- **What it returns.** The repo label saved with the handoff, the update time and the goal, state and next step (each bounded to 500 characters), inside Fossel's untrusted-data framing. Physical paths are never included. Without a handoff it returns a clear "No active handoff" result, not an error.
+- **Read-only.** It never writes handoffs, aliases, memories, proposals or access counts; saving, replacing and clearing stay in `fossel handoff`. The handoff is context for the user's current request, not a durable memory.
+
+Automatic capture, MCP writes and showing the handoff at session start are planned follow-ups.
 
 ### `fossel hook <event>`
 
@@ -1242,7 +1266,7 @@ npm run ci           # typecheck + tests + build + smoke
 - **Search:** FTS5 keyword search by default. `FOSSEL_EMBEDDINGS=1` adds the built-in
   local vector search (no model, no network). `FOSSEL_EMBEDDER_CMD` optionally swaps
   in your own embedding command (see below).
-- **Tools:** five core tools by default; `FOSSEL_TOOLS=core,propose_memory` adds `propose_memory` only, and `FOSSEL_TOOLS=all` exposes all 18.
+- **Tools:** five core tools by default; `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff` adds just that tool, and `FOSSEL_TOOLS=all` exposes all 19.
 - **Node.js:** 20 or newer.
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.
