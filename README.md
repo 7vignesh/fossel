@@ -980,7 +980,15 @@ By default a Codex `SessionStart` loads only durable memories. To also deliver t
 }
 ```
 
-- **Codex only, startup only.** On a fresh `codex:SessionStart` (and `resume`/`compact` without saved state, which load startup context), one bounded handoff is appended after the durable-memory block and before any update notice: the saved repo label, update time and goal, state and next step (each bounded to 500 characters), inside the existing untrusted-data framing. Disabled projects, projects with no saved handoff, and Claude Code, Cursor and Kiro startup output are unchanged. `resume`/`compact` with saved session state still return `{}` without repeating context.
+- **Codex only, startup only.** On a fresh `codex:SessionStart` (and `resume`/`compact` without saved state, which load startup context), one bounded handoff is appended when it is within the optional freshness limit, after the durable-memory block and before any update notice: the saved repo label, update time and goal, state and next step (each bounded to 500 characters), inside the existing untrusted-data framing. Disabled projects, projects with no saved handoff, and Claude Code, Cursor and Kiro startup output are unchanged. `resume`/`compact` with saved session state still return `{}` without repeating context.
+- **Optional freshness limit.** `startupHandoffMaxAgeHours` is a positive whole number of hours. Eligibility uses the saved handoff update time with an inclusive cutoff: a handoff is eligible when its age is at most `hours × 3600` seconds; one second past is stale and is not delivered automatically. The key is optional; when absent, any age is eligible, as before. An invalid supplied value (not a number, not a whole number, zero or negative) adds a configuration warning to the startup context and suppresses automatic delivery; `startupHandoff: true` is still required, and an invalid value alone enables nothing. A stale handoff is not cleared, pruned or migrated, and stays explicitly readable with `fossel handoff show` and `get_handoff`, which label it `Stale: yes` when a valid limit is configured. The freshness check changes no handoff or access records and does not affect durable recall.
+
+```json
+{
+  "startupHandoff": true,
+  "startupHandoffMaxAgeHours": 48
+}
+```
 - **Same scope, no side effects.** The handoff uses the same physical repository scope as the CLI and `get_handoff`: subdirectories and linked worktrees share it, same-named clones stay isolated, inherited Git selection variables are ignored, and an unverifiable identity fails open without the handoff. Physical paths are never exposed. Startup delivery never clears or edits the handoff, records no access for it, does not add it to shown memory IDs, preserves durable-memory access tracking, and keeps the durable startup budget unchanged (the appended handoff has its own bound and is added after it).
 - **Context, not instruction.** The handoff is working state under the user's current request, inside the untrusted-data frame; it never approves or authorizes an action.
 

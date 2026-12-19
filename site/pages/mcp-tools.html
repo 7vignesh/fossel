@@ -17,7 +17,7 @@
 <tool-reference names="propose_memory"></tool-reference>
 
 <h2>Working state (read-only)</h2>
-<p><code>get_handoff</code> reads the handoff the user saved with <code>fossel handoff save</code> for the workspace's local repository. It takes no arguments and never writes; saving, replacing and clearing stay in the <a href="/docs/cli/">CLI</a>. Enable just it with <code>FOSSEL_TOOLS=core,get_handoff</code>. The scope is the same physical repository identity the CLI uses, the result is framed as untrusted data and never contains a physical path, and a missing handoff is a normal result, not an error.</p>
+<p><code>get_handoff</code> reads the handoff the user saved with <code>fossel handoff save</code> for the workspace's local repository. It takes no arguments and never writes; saving, replacing and clearing stay in the <a href="/docs/cli/">CLI</a>. Enable just it with <code>FOSSEL_TOOLS=core,get_handoff</code>. The scope is the same physical repository identity the CLI uses, the result is framed as untrusted data and never contains a physical path, and a missing handoff is a normal result, not an error. When the repository configures a valid <code>startupHandoffMaxAgeHours</code> limit and the handoff is past it, the tool still returns the handoff and labels it stale; automatic startup delivery is what the limit suppresses.</p>
 <tool-reference names="get_handoff"></tool-reference>
 
 <h2>Retire and delete</h2>
