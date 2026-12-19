@@ -25,6 +25,7 @@ import {
   parseHandoffArgs,
   saveHandoff,
   scopeLabel,
+  startupHandoffAgeLimit,
   validateHandoffFields,
 } from "./lib/handoff.js";
 import { formatAge } from "./lib/source-agent.js";
@@ -734,8 +735,10 @@ function runHandoff(args: string[]): void {
     const now = Math.floor(Date.now() / 1000);
     if (parsed.action === "show") {
       const handoff = getHandoff(db, scope.key);
+      const ageLimit = startupHandoffAgeLimit(process.cwd());
+      const staleHours = ageLimit.status === "valid" ? ageLimit.hours : undefined;
       console.log(handoff
-        ? formatHandoff(handoff, label, scope, now).join("\n")
+        ? formatHandoff(handoff, label, scope, now, { staleHours }).join("\n")
         : `No active handoff for ${label}.\nScope: ${scopeLabel(scope)}`);
     } else if (parsed.action === "clear") {
       const removed = clearHandoff(db, scope.key);

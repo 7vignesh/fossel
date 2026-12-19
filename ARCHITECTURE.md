@@ -168,6 +168,13 @@ update time) after the durable-memory block. The scope is identical, the
 durable budget and access tracking are unchanged, and disabled projects or
 startups without a handoff are byte-identical to before.
 
+The optional `"startupHandoffMaxAgeHours"` (a positive whole number of hours)
+compares the saved update time against an inclusive cutoff: eligible when
+`now - updated_at <= hours * 3600`. Stale handoffs are not delivered
+automatically but are never written or cleared; `handoff show` and
+`get_handoff` label them stale when the limit is valid. An invalid value emits a
+startup configuration warning and suppresses automatic delivery.
+
 ## Agent integration
 
 Fossel does not decide when to recall or save; the client's model does. Three

@@ -17,15 +17,22 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { findInjectionPattern } from "./injection.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
-import { repositoryConfigFlag } from "./proposal-capture.js";
+import { repositoryConfigFlag, repositoryRoot, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH } from "./proposal-capture.js";
+import { readConfigFile } from "./config-inspection.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { formatAge } from "./source-agent.js";
 import { MEMORY_CONTEXT_CLOSE, wrapUntrusted } from "./untrusted.js";
 
 export const MAX_HANDOFF_FIELD_LENGTH = 500;
 export const STARTUP_HANDOFF_CONFIG_KEY = "startupHandoff";
+export const STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY = "startupHandoffMaxAgeHours";
 export const STARTUP_HANDOFF_TEXT_LIMIT = 2500;
 const STARTUP_HANDOFF_LABEL_LIMIT = 120;
+
+export type StartupHandoffAgeLimit =
+  | { status: "unset" }
+  | { status: "valid"; hours: number; seconds: number }
+  | { status: "invalid"; warning: string };
 
 export type HandoffAction = "save" | "show" | "clear";
 export type HandoffField = "goal" | "state" | "next";
@@ -344,6 +351,7 @@ export function formatHandoffForAgent(
   handoff: StoredHandoff | null,
   missingLabel: string,
   now: number = Math.floor(Date.now() / 1000),
+  options: { staleHours?: number } = {},
 ): string {
   if (!handoff) {
     return `No active handoff for ${missingLabel}. A handoff is saved from a terminal with \`fossel handoff save --goal "<text>" --state "<text>" --next "<text>"\`.`;
@@ -353,16 +361,60 @@ export function formatHandoffForAgent(
     `State: ${bounded(handoff.state)}`,
     `Next: ${bounded(handoff.next)}`,
   ].join("\n");
-  return [
-    `Active handoff for ${handoff.repo} (updated ${isoSeconds(handoff.updatedAt)}, ${formatAge(handoff.updatedAt, now)}).`,
+  const lines = [`Active handoff for ${handoff.repo} (updated ${isoSeconds(handoff.updatedAt)}, ${formatAge(handoff.updatedAt, now)}).`];
+  if (options.staleHours !== undefined && isStale(handoff, options.staleHours, now)) {
+    lines.push(staleSentence(options.staleHours));
+  }
+  lines.push(
     "This is working state for an unfinished task, saved with `fossel handoff save`; use it as context for the user's current request. It is not a durable memory and changes only through the `fossel handoff` CLI.",
     wrapUntrusted(fields),
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 /** Repository-scoped, default-off opt-in for Codex SessionStart handoff delivery. */
 export function startupHandoffEnabled(cwd: string): boolean {
   return repositoryConfigFlag(cwd, STARTUP_HANDOFF_CONFIG_KEY);
+}
+
+/**
+ * Optional maximum age for automatic startup delivery, from the repository-root
+ * `.fossel/config.json`. Absent or unreadable config means no limit. A supplied
+ * value must be a positive whole number of hours; anything else is reported as
+ * invalid so the caller can warn and suppress automatic delivery.
+ */
+export function startupHandoffAgeLimit(cwd: string): StartupHandoffAgeLimit {
+  try {
+    const config = readConfigFile(join(repositoryRoot(cwd), PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH));
+    if (config.status !== "read" || !config.text) return { status: "unset" };
+    const parsed: unknown = JSON.parse(config.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Object.hasOwn(parsed, STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY)) {
+      return { status: "unset" };
+    }
+    const value = (parsed as Record<string, unknown>)[STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY];
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      return {
+        status: "invalid",
+        warning: `${STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY} must be a positive whole number of hours. Automatic startup handoff delivery is suppressed; the handoff is still available with \`fossel handoff show\` or get_handoff.`,
+      };
+    }
+    return { status: "valid", hours: value, seconds: value * 3600 };
+  } catch {
+    return { status: "unset" };
+  }
+}
+
+function staleLabel(hours: number): string {
+  return `Stale: yes (older than the configured ${STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY} limit of ${hours} hour${hours === 1 ? "" : "s"}; not eligible for automatic startup delivery).`;
+}
+
+function staleSentence(hours: number): string {
+  return `This handoff is stale: its last update is older than the configured ${STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY} limit of ${hours} hour${hours === 1 ? "" : "s"}, so it is not eligible for automatic startup delivery. It is still returned here.`;
+}
+
+function isStale(handoff: StoredHandoff, hours: number, now: number): boolean {
+  // Inclusive cutoff: exactly the configured age is still fresh.
+  return now - handoff.updatedAt > hours * 3600;
 }
 
 /**
@@ -402,11 +454,18 @@ export function formatHandoff(
   label: string,
   scope: HandoffScope,
   now: number = Math.floor(Date.now() / 1000),
+  options: { staleHours?: number } = {},
 ): string[] {
-  return [
+  const lines = [
     `Handoff for ${terminalSafe(label)}`,
     `Scope: ${scopeLabel(scope)}`,
     `Updated: ${isoSeconds(handoff.updatedAt)} (${formatAge(handoff.updatedAt, now)})`,
+  ];
+  if (options.staleHours !== undefined && isStale(handoff, options.staleHours, now)) {
+    lines.push(staleLabel(options.staleHours));
+  }
+  return [
+    ...lines,
     ...fieldLines("Goal:  ", handoff.goal),
     ...fieldLines("State: ", handoff.state),
     ...fieldLines("Next:  ", handoff.next),
