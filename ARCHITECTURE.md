@@ -207,7 +207,9 @@ layers tell it how, and each works without the others:
   strict `fossel-handoff` fence (exactly `goal`, `state`, `next`), reuses the
   CLI field validation and create-only `saveHandoff`, binds scope from the
   validated session checkout, and records a hashed per-session replay ledger
-  before capturing. It never replaces or clears a handoff, never emits its own
+  before capturing. Hook-state writes go through a temp file and rename under a
+  per-session lock file and keep replay keys already on disk, so a stale copy
+  of the state cannot drop a claimed key. It never replaces or clears a handoff, never emits its own
   continuation, and fails open on any parse, scope, state or storage failure.
   The shared fence parser in `proposal-capture.ts` takes the marker name, so
   each marker skips the other's fence. `init --hooks --codex`

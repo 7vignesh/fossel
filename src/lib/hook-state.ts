@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { GitSnapshot } from "./git.js";
@@ -117,16 +117,18 @@ function isState(value: unknown): value is HookSessionState {
   );
 }
 
-/** Load state for this session, or null when missing/corrupt/stale. */
-export function loadHookState(
-  sessionId: string,
-  cwd: string,
-  dir: string = defaultHookStateDir(),
-): HookSessionState | null {
+/** Most recent handoff replay keys kept per session; see handoff-capture.ts. */
+export const MAX_SESSION_HANDOFF_KEYS = 32;
+
+// A writer holds the lock only for one small read and rename, so a lock older
+// than this belongs to a crashed process and may be broken.
+const LOCK_STALE_MS = 2000;
+const LOCK_WAIT_MS = 3000;
+const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+
+function parseState(path: string, sessionId: string, cwd: string): HookSessionState | null {
   try {
-    const parsed: unknown = JSON.parse(
-      readFileSync(statePath(sessionId, cwd, dir), "utf8"),
-    );
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!isState(parsed) || parsed.sessionId !== sessionId || parsed.cwd !== cwd) {
       return null;
     }
@@ -136,20 +138,121 @@ export function loadHookState(
   }
 }
 
-/** Persist state. Failure is non-fatal: hooks always fail open. */
+/** Load state for this session, or null when missing/corrupt/stale. */
+export function loadHookState(
+  sessionId: string,
+  cwd: string,
+  dir: string = defaultHookStateDir(),
+): HookSessionState | null {
+  return parseState(statePath(sessionId, cwd, dir), sessionId, cwd);
+}
+
+function validKeys(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((key): key is string => typeof key === "string" && /^[0-9a-f]{64}$/.test(key))
+    : [];
+}
+
+/** Run `fn` while holding the per-session lock file; null when it cannot be taken. */
+function withStateLock<T>(path: string, fn: () => T): T | null {
+  const lock = `${path}.lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true });
+      } catch {
+        // Released between the open and the stat; retry.
+      }
+      if (Date.now() > deadline) return null;
+      Atomics.wait(sleepCell, 0, 0, 10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+// Write to a unique temp file and rename it over the state, so a reader never
+// sees a torn file. Windows can briefly refuse the rename while another
+// process has the old file open, so it is retried a few times.
+function writeAtomically(path: string, text: string): void {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        renameSync(temp, path);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
+        Atomics.wait(sleepCell, 0, 0, 20);
+      }
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+/**
+ * Persist state. Failure is non-fatal: hooks always fail open. Handoff replay
+ * keys already on disk are kept, so a writer holding an older copy of the
+ * state (another hook process, or a session reset) cannot drop a key that a
+ * concurrent Stop recorded.
+ */
 export function saveHookState(
   state: HookSessionState,
   dir: string = defaultHookStateDir(),
 ): boolean {
   try {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      statePath(state.sessionId, state.cwd, dir),
-      JSON.stringify(state),
-      "utf8",
-    );
-    return true;
+    const path = statePath(state.sessionId, state.cwd, dir);
+    return withStateLock(path, () => {
+      const onDisk = validKeys(parseState(path, state.sessionId, state.cwd)?.handoffCaptureKeys);
+      const merged = [...new Set([...onDisk, ...validKeys(state.handoffCaptureKeys)])].slice(-MAX_SESSION_HANDOFF_KEYS);
+      const next: HookSessionState = { ...state };
+      if (merged.length > 0) next.handoffCaptureKeys = merged;
+      else delete next.handoffCaptureKeys;
+      writeAtomically(path, JSON.stringify(next));
+      return true;
+    }) ?? false;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Locked read-modify-write of one session's state. `update` receives the
+ * current state and returns the exact state to write, or null to write
+ * nothing; the result is null when there is no valid state or the lock or
+ * write fails.
+ */
+export function updateHookState<T>(
+  sessionId: string,
+  cwd: string,
+  dir: string | undefined,
+  update: (current: HookSessionState) => { state: HookSessionState | null; result: T },
+): T | null {
+  try {
+    const stateDir = dir ?? defaultHookStateDir();
+    mkdirSync(stateDir, { recursive: true });
+    const path = statePath(sessionId, cwd, stateDir);
+    const outcome = withStateLock(path, () => {
+      const current = parseState(path, sessionId, cwd);
+      if (!current) return null;
+      const { state, result } = update(current);
+      if (state) writeAtomically(path, JSON.stringify(state));
+      return { result };
+    });
+    return outcome ? outcome.result : null;
+  } catch {
+    return null;
   }
 }

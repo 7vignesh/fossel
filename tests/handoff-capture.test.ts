@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
-import { extractStopHandoffCandidate } from "../src/lib/handoff-capture.js";
+import { commitStopHandoffCapture, extractStopHandoffCandidate, prepareStopHandoffCapture } from "../src/lib/handoff-capture.js";
+import { clearHandoff, handoffScope } from "../src/lib/handoff.js";
+import { createHookState, loadHookState, saveHookState } from "../src/lib/hook-state.js";
 import { exportMemories } from "../src/lib/portability.js";
+import { createTestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -650,5 +653,109 @@ test("doctor reports capture configuration and refuses a non-boolean setting", a
 
     writeConfig(h.repo, { captureHandoffs: false });
     assert.match(doctor(), /Handoff capture: disabled \(default off; set captureHandoffs: true/);
+  } finally { cleanup(h); }
+});
+
+test("a stale session-state writer cannot drop a claimed replay key, and a storage failure releases it", () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fossel-handoff-ledger-")));
+  const tdb = createTestDb();
+  try {
+    const repo = makeRepo(dir, "app", { captureHandoffs: true });
+    const stateDir = join(dir, "state");
+    const env = cleanEnv();
+    const located = handoffScope(repo, env);
+    assert.ok(located.ok);
+    assert.ok(saveHookState(createHookState("s1", repo, 1), stateDir));
+    const prepare = (goal: string) => prepareStopHandoffCapture({
+      client: "claude",
+      payload: { session_id: "s1", cwd: repo, last_assistant_message: fence(handoff(goal, "s", "n")) },
+      cwd: repo,
+      stateDir,
+    });
+
+    // Another hook process for the same session loaded its copy before the claim and saves after it.
+    const stale = loadHookState("s1", repo, stateDir)!;
+    const request = prepare("Ledger goal")!;
+    assert.equal(commitStopHandoffCapture(tdb.db, request, env).status, "saved");
+    stale.stopNudgeFired = true;
+    assert.ok(saveHookState(stale, stateDir));
+    const after = loadHookState("s1", repo, stateDir)!;
+    assert.equal(after.stopNudgeFired, true, "the stale writer's own change is kept");
+    assert.deepEqual(after.handoffCaptureKeys, [request.captureKey], "the claimed key survives the stale write");
+
+    assert.ok(clearHandoff(tdb.db, located.scope.key));
+    assert.equal(prepare("Ledger goal"), null, "a replay after clear is still recognised");
+    // A session reset for the same session and checkout keeps the ledger too.
+    assert.ok(saveHookState(createHookState("s1", repo, 2), stateDir));
+    assert.equal(prepare("Ledger goal"), null);
+
+    // A storage failure after the claim releases it, so the same Stop can retry.
+    const retry = prepare("Retry goal")!;
+    const closed = createTestDb();
+    closed.db.close();
+    assert.equal(commitStopHandoffCapture(closed.db, retry, env).status, "failed");
+    closed.cleanup();
+    assert.deepEqual(loadHookState("s1", repo, stateDir)!.handoffCaptureKeys, [request.captureKey]);
+    const again = prepare("Retry goal")!;
+    assert.equal(commitStopHandoffCapture(tdb.db, again, env).status, "saved");
+
+    // A lock that cannot be taken fails the claim open with no handoff; a crashed
+    // holder's stale lock file is broken; no temp or lock files remain.
+    const [stateFile] = readdirSync(stateDir).filter((name) => name.endsWith(".json"));
+    const lock = join(stateDir, `${stateFile}.lock`);
+    mkdirSync(lock);
+    assert.ok(clearHandoff(tdb.db, located.scope.key));
+    const held = prepare("Held goal")!;
+    assert.equal(commitStopHandoffCapture(tdb.db, held, env).status, "failed");
+    assert.equal((tdb.db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs").get() as { n: number }).n, 0);
+    rmSync(lock, { recursive: true });
+    writeFileSync(lock, "");
+    const past = new Date(Date.now() - 10_000);
+    utimesSync(lock, past, past);
+    assert.equal(commitStopHandoffCapture(tdb.db, prepare("Held goal")!, env).status, "saved");
+    assert.deepEqual(readdirSync(stateDir).filter((name) => !name.endsWith(".json")), []);
+  } finally {
+    tdb.cleanup();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("concurrent same-session Stop processes record every replay key and none recreates a cleared handoff", async () => {
+  const h = makeHarness({ config: { captureHandoffs: true, captureProposals: true } });
+  try {
+    const session = "claude-race";
+    h.start("claude", session);
+    const env = {
+      ...cleanEnv(), HOME: h.home, USERPROFILE: h.home, CODEX_HOME: join(h.home, ".codex"),
+      FOSSEL_DB_PATH: h.dbPath, FOSSEL_HOOK_STATE_DIR: h.stateDir, FOSSEL_NO_UPDATE_NOTICE: "1",
+    };
+    const message = (i: number) => [
+      fence(handoff(`Race goal ${i}`, "s", "n")),
+      "```fossel-memory",
+      JSON.stringify({ note: `Concurrent durable fact number ${i} for the race fixture.` }),
+      "```",
+    ].join("\n");
+    const spawnStop = (i: number) => new Promise<number | null>((resolve) => {
+      const payload = {
+        session_id: session, cwd: h.repo, hook_event_name: "Stop", model: "synthetic-model", permission_mode: "default",
+        transcript_path: join(h.dir, "never-read.jsonl"), stop_hook_active: false,
+        last_assistant_message: message(i), background_tasks: [], session_crons: [],
+      };
+      const child = spawn(process.execPath, [tsxCli, CLI, "hook", "claude:Stop"], { cwd: h.repo, env, stdio: ["pipe", "ignore", "ignore"] });
+      child.stdin.end(JSON.stringify(payload));
+      child.on("close", resolve);
+    });
+    const runs = [0, 1, 2, 3];
+    assert.deepEqual(await Promise.all(runs.map(spawnStop)), [0, 0, 0, 0]);
+    savedOnce(h);
+    const state = JSON.parse(stateText(h)) as { handoffCaptureKeys?: string[] };
+    assert.equal(state.handoffCaptureKeys?.length, runs.length, "every concurrent Stop's replay key is recorded");
+    assert.deepEqual(readdirSync(h.stateDir).filter((name) => !name.endsWith(".json")), [], "no lock or temp files remain");
+
+    assert.equal(h.runCli(["handoff", "clear"]).status, 0);
+    for (const i of runs) {
+      assertCleanStop(h.stop("claude", session, message(i)), "claude");
+      assert.deepEqual(handoffs(h), [], `replay ${i} after clear does not recreate a handoff`);
+    }
   } finally { cleanup(h); }
 });

@@ -19,14 +19,14 @@ import {
   validateHandoffFields,
   type HandoffFields,
 } from "./handoff.js";
-import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
+import { loadHookState, MAX_SESSION_HANDOFF_KEYS, updateHookState, type HookSessionState } from "./hook-state.js";
 import { terminalSafe } from "./inspector.js";
 import { extractStopFence, repositoryConfigFlag, validCheckoutDirectory } from "./proposal-capture.js";
 import { resolveRepo } from "./repo.js";
 
 export const CAPTURE_HANDOFFS_CONFIG_KEY = "captureHandoffs";
 export const HANDOFF_FENCE_MARKER = "fossel-handoff";
-export const MAX_SESSION_HANDOFF_KEYS = 32;
+export { MAX_SESSION_HANDOFF_KEYS };
 
 const FIELDS = ["goal", "state", "next"] as const;
 
@@ -145,24 +145,21 @@ export function prepareStopHandoffCapture(options: {
 }
 
 function releaseClaim(request: StopHandoffCaptureRequest): void {
-  try {
-    const current = loadHookState(request.sessionId, request.checkoutCwd, request.stateDir);
-    if (!current) return;
+  // Exact write: the claim is removed so a later Stop can retry after a storage failure.
+  updateHookState(request.sessionId, request.checkoutCwd, request.stateDir, (current) => {
     const keys = handoffKeys(current).filter((key) => key !== request.captureKey);
     const restored: HookSessionState = { ...current };
     if (keys.length > 0) restored.handoffCaptureKeys = keys;
     else delete restored.handoffCaptureKeys;
-    saveHookState(restored, request.stateDir);
-  } catch {
-    // Best effort; the failed capture already wrote no handoff.
-  }
+    return { state: restored, result: true };
+  });
 }
 
 /**
- * Resolve the physical scope, claim the replay key in session state, then
- * create the handoff only if the scope has none. The claim is kept when a
- * handoff already exists, so a replay cannot create one after the user clears
- * it, and released only when storage fails.
+ * Resolve the physical scope, claim the replay key under the session-state
+ * lock, then create the handoff only if the scope has none. The claim is kept
+ * when a handoff already exists, so a replay cannot create one after the user
+ * clears it, and released only when storage fails.
  */
 export function commitStopHandoffCapture(
   db: Database.Database,
@@ -174,15 +171,16 @@ export function commitStopHandoffCapture(
     const gitEnv = gitDiscoveryEnv(env);
     const located = handoffScope(request.checkoutCwd, gitEnv);
     if (!located.ok) return { status: "failed" };
-    const current = loadHookState(request.sessionId, request.checkoutCwd, request.stateDir);
-    if (!current) return { status: "failed" };
-    const keys = handoffKeys(current);
-    if (keys.includes(request.captureKey)) return { status: "skipped" };
-    const next: HookSessionState = {
-      ...current,
-      handoffCaptureKeys: [...keys, request.captureKey].slice(-MAX_SESSION_HANDOFF_KEYS),
-    };
-    if (!saveHookState(next, request.stateDir)) return { status: "failed" };
+    const claim = updateHookState(request.sessionId, request.checkoutCwd, request.stateDir, (current) => {
+      const keys = handoffKeys(current);
+      if (keys.includes(request.captureKey)) return { state: null, result: "skipped" as const };
+      return {
+        state: { ...current, handoffCaptureKeys: [...keys, request.captureKey].slice(-MAX_SESSION_HANDOFF_KEYS) },
+        result: "claimed" as const,
+      };
+    });
+    if (claim === null) return { status: "failed" };
+    if (claim === "skipped") return { status: "skipped" };
     claimed = true;
 
     const label = terminalSafe(resolveRepo(request.checkoutCwd, db, { gitEnv }).canonical);
