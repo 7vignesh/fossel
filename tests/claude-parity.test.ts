@@ -654,3 +654,52 @@ test("cross-client topic-recall evaluation matches Codex except the documented C
   assert.equal(claude.summary.byCategory["shared-vocabulary"].ok, codex.summary.byCategory["shared-vocabulary"].ok);
   assert.equal(claude.summary.byCategory["silent"].ok, codex.summary.byCategory["silent"].ok);
 });
+
+test("default-off Claude startup, resume and compact keep the original reset-and-reload lifecycle", { timeout: 180_000 }, () => {
+  const durable = insertMemory(db.db, "app", "Lifecycle durable note LIFECYCLE_MARKER.", { updatedAt: START - 20 });
+  const startup = hook("claude", "SessionStart", { session_id: "life" }, START);
+  assert.match(text("claude", startup), /LIFECYCLE_MARKER/);
+  assert.equal(access(durable), 1);
+  for (const [i, source] of (["resume", "compact"] as const).entries()) {
+    hook("claude", "UserPromptSubmit", { session_id: "life", prompt: AUTH_PROMPT }, START + 1);
+    assert.equal(state("claude", "life")?.promptRecallDone, true);
+    // The original implementation reset Claude state and reloaded startup context on every SessionStart.
+    const resumed = hook("claude", "SessionStart", { session_id: "life", source }, START);
+    assert.equal(resumed, startup, `default-off ${source} re-delivers the same startup context`);
+    const after = state("claude", "life")!;
+    assert.equal(after.promptRecallDone, false, `default-off ${source} resets first-prompt recall`);
+    assert.deepEqual(after.shownMemoryIds, [durable]);
+    assert.equal(access(durable), 2 + i, `default-off ${source} records startup access as before`);
+  }
+  // Opting in to a Claude feature that relies on session state keeps resume/compact quiet.
+  writeConfig(repo, { topicRecall: true });
+  hook("claude", "SessionStart", { session_id: "opted" }, START);
+  const before = access(durable);
+  for (const source of ["resume", "compact"]) {
+    assert.equal(hook("claude", "SessionStart", { session_id: "opted", source }, START + 5), null, `opted-in ${source} with state is silent`);
+  }
+  assert.equal(access(durable), before);
+});
+
+test("opted-in Claude startup marks and access-counts only the durable memories it actually delivers", { timeout: 180_000 }, () => {
+  writeConfig(repo, { startupHandoff: true });
+  storeHandoff("Budgeted goal BUDGET_GOAL", START - 5);
+  const ids = [0, 1, 2, 3].map((i) =>
+    insertMemory(db.db, "app", `LONGNOTE_${i} ${"word ".repeat(700)}end.`, { updatedAt: START - 100 + i }));
+  const raw = hook("claude", "SessionStart", { session_id: "long" }, START);
+  const output = text("claude", raw);
+  const handoffAt = output.indexOf("Active handoff for app");
+  assert.ok(handoffAt > 0, "the handoff block follows the durable block");
+  const durableBlock = output.slice(0, handoffAt - 2);
+  assert.ok(durableBlock.length <= 9000, `durable block is ${durableBlock.length} chars`);
+  assert.ok(durableBlock.endsWith("</memory_context>"));
+  assert.ok(output.slice(handoffAt).length <= STARTUP_HANDOFF_TEXT_LIMIT, "the handoff keeps its own bound");
+  assert.match(output, /Goal: Budgeted goal BUDGET_GOAL/);
+
+  const shown = ids.filter((_, i) => durableBlock.includes(`LONGNOTE_${i}`));
+  const hidden = ids.filter((_, i) => !durableBlock.includes(`LONGNOTE_${i}`));
+  assert.ok(shown.length > 0 && hidden.length > 0, "the fixture overflows the durable budget");
+  assert.deepEqual([...state("claude", "long")!.shownMemoryIds].sort(), [...shown].sort(), "only delivered memories are marked shown");
+  for (const id of shown) assert.equal(access(id), 1, `delivered memory ${id} is access-counted`);
+  for (const id of hidden) assert.equal(access(id), 0, `undelivered memory ${id} is not access-counted`);
+});

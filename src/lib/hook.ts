@@ -614,7 +614,11 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     let state = loadHookState(sessionId, cwd, options.stateDir);
-    const continuing = (codex || client === "claude") && (payload.source === "resume" || payload.source === "compact");
+    // Claude keeps resume/compact state only where an opt-in relies on it
+    // (later-prompt dedupe, one startup handoff); default-off projects keep
+    // the original reset-and-reload behavior.
+    const resumable = codex || (client === "claude" && (topicRecallEnabled(cwd) || startupHandoffEnabled(cwd)));
+    const continuing = resumable && (payload.source === "resume" || payload.source === "compact");
     if (kind === "session_start" && continuing && state) return null;
     if ((kind === "session_start" && !continuing) || !state) {
       state = createHookState(sessionId, cwd, now);
@@ -647,12 +651,20 @@ function runHookEvent(options: RunHookOptions): string | null {
         return text ? codexContextOutput(eventName, text) : null;
       }
       if (claudeHandoff) {
+        // Bound the durable block before recording anything, so only memories
+        // that are actually delivered are marked shown and access-counted. The
+        // handoff keeps its own separate bound after it.
+        const noticeOptions = { env: options.env, ...options.updateNotice };
+        const preview = takeUpdateNotice({ ...noticeOptions, preview: true });
+        const reserve = preview ? Math.min(preview.length + 2, HOOK_TEXT_LIMIT) : 0;
+        const delivered = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
+        state.shownMemoryIds = delivered.deliveredIds;
         if (!saveHookState(state, options.stateDir)) return null;
-        recordAccess(db, rows.map((row) => row.row_id));
-        const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
-        const durableText = rows.length === 0 ? "" : formatRows(db, repo, cwd, rows).text;
-        const durableWithNotice = durableText && notice ? `${durableText}\n\n${notice}` : durableText || notice;
-        const durable = durableWithNotice ? capHookText(durableWithNotice) : "";
+        recordAccess(db, delivered.deliveredIds);
+        const notice = takeUpdateNotice(noticeOptions);
+        const room = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
+        const suffix = notice ? notice.slice(0, Math.max(0, room)) : "";
+        const durable = [delivered.text, suffix].filter(Boolean).join("\n\n");
         const handoff = startupHandoffContext(db, cwd, env, now);
         const handoffText = [handoff.text, handoff.warning].filter(Boolean).join("\n\n");
         const text = [durable, handoffText].filter(Boolean).join("\n\n");
