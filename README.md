@@ -551,6 +551,7 @@ Reports on:
 - project and user standalone hook configuration for Claude Code, Codex, Cursor and Kiro: complete registrations, missing events, malformed/unreadable files and uncertain or disabled handlers.
 - a Claude Code scope whose settings set `disableAllHooks: true` as `disabled`: its configured handlers are listed but not treated as available, and doctor does not suggest reinstalling them. This is scope-local evidence, not a statement about other settings sources.
 - the repository-root `topicRecall` setting, read-only: enabled or default-off, with a hint when no usable Codex `UserPromptSubmit` handler is confirmed in the repo-root project or user standalone configs. Enabling the setting does not prove hook trust, execution or delivered recall.
+- handoff capture opt-in: enabled, default-off, or unavailable when `captureHandoffs` is not a boolean. When enabled it reports whether a usable Claude Code or Codex `Stop` hook is confirmed in repo-root project/user standalone files for this platform, with `fossel init --hooks` guidance when none is; trust, execution and capture stay unverified.
 - startup handoff opt-in, physical scope, saved update time and freshness: eligible, stale, missing, disabled or unavailable (invalid/unreadable setting or unverifiable scope). Only metadata is shown; use `fossel handoff show` for the saved text. Eligibility uses the same opt-in, scope and freshness rules as Codex startup, not the canonical repo label. If no usable `SessionStart` handler is confirmed in repo-root project/user standalone files for this platform, doctor gives `fossel init --hooks --codex` and `/hooks` review/trust guidance. A configured hook is not proof of runtime delivery; resume/compact with existing state do not inject again.
 - potential duplicate hook events for the same client across distinct files. Disjoint events, different clients, complementary platform-only registrations and aliases of one physical file are not duplicates; a Windows-only overlap is labeled.
 
@@ -1023,7 +1024,33 @@ By default a Codex `SessionStart` loads only durable memories. To also deliver t
 - **Same scope, no side effects.** The handoff uses the same physical repository scope as the CLI and `get_handoff`: subdirectories and linked worktrees share it, same-named clones stay isolated, inherited Git selection variables are ignored, and an unverifiable identity fails open without the handoff. Physical paths are never exposed. Startup delivery never clears or edits the handoff, records no access for it, does not add it to shown memory IDs, preserves durable-memory access tracking, and keeps the durable startup budget unchanged (the appended handoff has its own bound and is added after it).
 - **Context, not instruction.** The handoff is working state under the user's current request, inside the untrusted-data frame; it never approves or authorizes an action.
 
-Automatic saving of handoffs, handoff expiry or pruning, and startup delivery in other clients are planned follow-ups.
+Handoff expiry or pruning, automatic capture for other clients, and startup delivery in other clients are planned follow-ups.
+
+#### Automatic capture from Stop hooks (`captureHandoffs`)
+
+When the user opted in, Claude Code and Codex `Stop` hooks can create the handoff from the agent's final message for an unfinished task, so a completed task does not need the user to ask. It is default off; opt in per repository in the repository-root `.fossel/config.json` (the same file and reader as the other repository opt-ins):
+
+```json
+{
+  "captureHandoffs": true
+}
+```
+
+Only the literal boolean `true` enables capture; a missing, false, string, number, malformed or oversized config leaves it off. Existing `fossel init --hooks` registrations already include `Stop` for Claude Code, and `--codex` for Codex; no new hook event or configuration is added.
+
+- **Structured marker only.** With capture enabled, the one-shot Stop reminder tells the agent to keep durable facts in memory (`remember` or a `fossel-memory` proposal) and, only when the task is unfinished and meaningful work remains, end with exactly one standalone block at column 0:
+
+  ````markdown
+  ```fossel-handoff
+  {"goal": "The task being attempted", "state": "What has been done and what remains unresolved", "next": "The next concrete action"}
+  ```
+  ````
+
+  Fossel reads only `last_assistant_message` from the documented Stop payload and only a `fossel-handoff` fence: never transcripts, diffs or arbitrary prose. Exactly `goal`, `state` and `next` are accepted, each a string; extra, duplicate (including escaped duplicate) or non-string keys are rejected. The block is strict: column 0, exactly three backticks, no trailing text, no nested or quoted example, at most one; malformed, unclosed, oversized or placeholder blocks are ignored. A `fossel-memory` proposal block may appear in the same message and is handled separately.
+- **Same checks as the CLI.** Fields are trimmed, newline-normalized and limited to 500 characters each. Secrets, injection or exfiltration patterns and disallowed control characters reject the whole block; credential assignments are redacted before saving. Rejections are silent and never echo the content.
+- **Create-only and bound to the session.** The repository and physical scope come from the validated session checkout, exactly as the CLI resolves them; `repo`, `path` or `scope` keys cannot be supplied. An existing handoff, fresh or stale, is never replaced or cleared automatically. Two concurrent Stops in one repository leave one complete handoff and no lost update. A Stop for an unknown session, another checkout, or a Codex payload missing its routing fields is ignored. Storage, state or Git failures fail open: the hook exits 0, saves nothing and emits no diagnostics.
+- **Replay and lifecycle.** Session state records only SHA-256 keys (most recent 32) of captured handoffs, never message text. Session-state writes are atomic and serialized by a short per-session lock (a lock left by a crashed process is broken after 2 seconds), and every write keeps the keys already on disk, so concurrent Stops or a session reset for the same session and checkout cannot drop a recorded key. A replayed Stop in that session does not recreate a handoff the user cleared, and a new session may save the same content again. If the lock cannot be taken, nothing is captured. When a handoff already exists the reminder says not to emit a block and points to `fossel handoff save --replace` and `fossel handoff clear`. The existing one-shot reminder and its continuation limit are unchanged: the guidance is delivered only on that reminder (Git changes since `SessionStart`, no memory activity, once per session); an active Stop captures silently and never emits a continuation, and the saved next step is never executed.
+- **Separate from memory.** Capture writes only `repo_handoffs`; durable recall, search, FTS, embeddings, proposals and exports are untouched. Combine with `"startupHandoff": true` to deliver an automatically captured handoff at the next Codex startup. Fixture runs (`fossel hook` payloads and tests) prove parsing, scope and storage only; they are not live authenticated client acceptance.
 
 ### `fossel hook <event>`
 
