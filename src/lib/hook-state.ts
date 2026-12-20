@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { GitSnapshot } from "./git.js";
@@ -183,6 +183,12 @@ function withStateLock<T>(path: string, fn: () => T): T | null {
 // sees a torn file. Windows can briefly refuse the rename while another
 // process has the old file open, so it is retried a few times.
 function writeAtomically(path: string, text: string): void {
+  // A read-only state file stays read-only: the rename must not bypass it.
+  try {
+    accessSync(path, constants.W_OK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
