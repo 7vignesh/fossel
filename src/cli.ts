@@ -34,6 +34,7 @@ import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } 
 import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
+  hasCapturableStopHandoff,
   hasCapturableStopProposal,
   isStopHookActive,
   isSupportedHookEvent,
@@ -794,11 +795,15 @@ async function runHookCommand(eventArg: string): Promise<void> {
     const raw = await readStdin();
     const payload = parseHookPayload(raw);
     // Reject unusable input before opening the DB. Active Stop exits before
-    // storage unless an opt-in Stop proposal candidate is actually present.
+    // storage unless an opt-in Stop proposal or handoff candidate is present.
     if (!payload || (codex && !validCodexHookPayload(eventArg, payload))) {
       return;
     }
-    if (isStopHookActive(payload) && !hasCapturableStopProposal(eventArg, payload)) {
+    if (
+      isStopHookActive(payload) &&
+      !hasCapturableStopProposal(eventArg, payload) &&
+      !hasCapturableStopHandoff(eventArg, payload)
+    ) {
       return;
     }
     initDb(resolveDbPath());

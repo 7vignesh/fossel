@@ -11,6 +11,7 @@ import {
   startupHandoffEnabled,
   STARTUP_HANDOFF_CONFIG_KEY,
 } from "./handoff.js";
+import { CAPTURE_HANDOFFS_CONFIG_KEY, handoffCaptureEnabled } from "./handoff-capture.js";
 import { PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH, repositoryRoot } from "./proposal-capture.js";
 import { formatAge } from "./source-agent.js";
 
@@ -22,19 +23,30 @@ export function gatherHandoffDiagnostics(
   const root = repositoryRoot(cwd);
   const file = readConfigFile(join(root, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH));
   let configProblem: string | undefined;
+  let captureProblem: string | undefined;
   if (file.status !== "read" && file.status !== "missing") {
     configProblem = "repository config is unreadable or exceeds the inspection limit";
+    captureProblem = configProblem;
   } else if (file.status === "read") {
     try {
       const value: unknown = JSON.parse(file.text!);
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         configProblem = "repository config must be a JSON object";
-      } else if (Object.hasOwn(value, STARTUP_HANDOFF_CONFIG_KEY) &&
-        typeof (value as Record<string, unknown>)[STARTUP_HANDOFF_CONFIG_KEY] !== "boolean") {
-        configProblem = "startupHandoff must be the literal boolean true to enable delivery";
+        captureProblem = configProblem;
+      } else {
+        const config = value as Record<string, unknown>;
+        if (Object.hasOwn(config, STARTUP_HANDOFF_CONFIG_KEY) &&
+          typeof config[STARTUP_HANDOFF_CONFIG_KEY] !== "boolean") {
+          configProblem = "startupHandoff must be the literal boolean true to enable delivery";
+        }
+        if (Object.hasOwn(config, CAPTURE_HANDOFFS_CONFIG_KEY) &&
+          typeof config[CAPTURE_HANDOFFS_CONFIG_KEY] !== "boolean") {
+          captureProblem = "captureHandoffs must be the literal boolean true to enable capture";
+        }
       }
     } catch {
       configProblem = "repository config is invalid JSON";
+      captureProblem = configProblem;
     }
   }
   const enabled = startupHandoffEnabled(cwd);
@@ -77,6 +89,22 @@ export function gatherHandoffDiagnostics(
   }
 
   const hookConfigs = inspectHookConfigs({ cwd: root });
+  if (captureProblem) {
+    lines.push(`Handoff capture: unavailable (${captureProblem}; automatic capture is off).`);
+  } else if (!handoffCaptureEnabled(cwd)) {
+    lines.push(`Handoff capture: disabled (default off; set ${CAPTURE_HANDOFFS_CONFIG_KEY}: true in the repository-root .fossel/config.json).`);
+  } else {
+    const stopHooks = hookConfigs.filter((config) => {
+      const platform = config.eventPlatforms?.Stop ?? "all";
+      return (config.client === "claude" || config.client === "codex") && config.status !== "disabled" &&
+        config.events?.includes("Stop") &&
+        (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
+    });
+    lines.push(stopHooks.length
+      ? `Handoff capture: enabled (repository configuration only; Claude Code and Codex Stop hooks configured in ${[...new Set(stopHooks.map((config) => config.scope))].join(" and ")} scope; trust, execution and capture remain unverified).`
+      : "Handoff capture: enabled (repository configuration only), but no usable Claude Code or Codex Stop hook was confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks` (and `--codex` for Codex) if needed. Inline TOML, plugin and system hooks are not inventoried.");
+  }
+
   for (const [client, label, missingNote] of [
     ["codex", "Codex", "Inline TOML, plugin and system hooks are not inventoried."],
     ["claude", "Claude Code", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],

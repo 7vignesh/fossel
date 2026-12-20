@@ -14,6 +14,12 @@ import {
   startupHandoffEnabled,
 } from "./handoff.js";
 import {
+  commitStopHandoffCapture,
+  prepareStopHandoffCapture,
+  stopHandoffGuidance,
+  type StopHandoffCaptureRequest,
+} from "./handoff-capture.js";
+import {
   clearPendingPrompt,
   createHookState,
   defaultHookStateDir,
@@ -529,6 +535,28 @@ export function hasCapturableStopProposal(
   }
 }
 
+/** Like hasCapturableStopProposal, for an opt-in, well-scoped handoff candidate. */
+export function hasCapturableStopHandoff(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    const codex = isCodexHookArg(eventArg);
+    if (codex && !validCodexHookPayload(eventArg, payload)) return false;
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    if (resolveHookEventKind(client, eventName) !== "stop") return false;
+    const cwd = payloadCwd(payload);
+    if (!cwd) return false;
+    const stateDir = codex
+      ? join(defaultHookStateDir(), "codex")
+      : defaultHookStateDir();
+    return prepareStopHandoffCapture({ client, payload, cwd, stateDir }) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function runHookEvent(options: RunHookOptions): string | null {
   try {
     const payload = options.payload;
@@ -547,6 +575,7 @@ function runHookEvent(options: RunHookOptions): string | null {
     // Prepare capture before opening storage: no-candidate/off Stops keep
     // their original early-exit behavior, including active Stops.
     let captureRequest: StopProposalCaptureRequest | null = null;
+    let handoffRequest: StopHandoffCaptureRequest | null = null;
     if (kind === "stop") {
       captureRequest = prepareStopProposalCapture({
         client,
@@ -554,12 +583,13 @@ function runHookEvent(options: RunHookOptions): string | null {
         cwd,
         stateDir: options.stateDir,
       });
+      handoffRequest = prepareStopHandoffCapture({ client, payload, cwd, stateDir: options.stateDir });
     }
 
     // Claude/Codex set stop_hook_active when a Stop hook already forced another
     // turn. Capture may observe that final message silently, but never emit
     // another continuation or nudge from an active Stop.
-    if (stopActive && !captureRequest) {
+    if (stopActive && !captureRequest && !handoffRequest) {
       return null;
     }
 
@@ -570,6 +600,9 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (captureRequest) {
       commitStopProposalCapture(db, captureRequest);
+    }
+    if (handoffRequest) {
+      commitStopHandoffCapture(db, handoffRequest, env);
     }
     if (stopActive) {
       return null;
@@ -603,10 +636,11 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       // Observed facts only: Git cannot say which agent made a change. Claude
       // continues the turn with this reason; Kiro uses the same shape.
-      const guidance =
-        (client === "claude" || client === "codex") && proposalCaptureEnabled(cwd)
-          ? `\n\n${stopProposalGuidance()}`
-          : "";
+      const capturing = client === "claude" || client === "codex";
+      const guidance = [
+        capturing && proposalCaptureEnabled(cwd) ? stopProposalGuidance() : "",
+        capturing ? stopHandoffGuidance(db, cwd, env) : "",
+      ].filter(Boolean).map((text) => `\n\n${text}`).join("");
       return JSON.stringify({
         decision: "block",
         reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`,
