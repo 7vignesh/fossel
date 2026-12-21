@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -30,6 +30,8 @@ interface Seed {
   repo?: string;
   pinned?: boolean;
   supersede?: boolean;
+  updatedAt?: number;
+  metadataJson?: string;
 }
 
 const DEFAULT_SEED: Seed[] = [
@@ -49,15 +51,16 @@ function setup(seed: Seed[] = DEFAULT_SEED) {
   const db = new Database(dbPath);
   runMigrations(db);
   const insert = db.prepare(
-    "INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, valid_to) VALUES (?, ?, 'convention', ?, '[]', 1, ?, ?, '{}', ?, ?)",
+    "INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized, valid_to) VALUES (?, ?, 'convention', ?, '[]', 1, ?, ?, ?, ?, ?)",
   );
   seed.forEach((row, index) => {
     insert.run(
       `id${index}`,
       row.repo ?? "proj",
       row.note,
-      100 + index,
+      row.updatedAt ?? 100 + index,
       row.pinned ? 1 : 0,
+      row.metadataJson ?? "{}",
       normalizeText(row.note),
       row.supersede ? 5 : null,
     );
@@ -675,4 +678,287 @@ test("ordinary explain results are unchanged after a topic-recall preview", () =
     assert.equal(stable(after.stdout), stable(before.stdout));
     assert.equal(s.count("access_count > 0"), 0);
   } finally { s.cleanup(); }
+});
+
+// --- inspector consolidate and supersede -----------------------------------
+
+const NOW = Math.floor(Date.now() / 1000);
+const STALE_NOTE = "Old unused deploy convention nobody looks at";
+const REDUNDANT_A = "JWT token lives in localStorage and 401 redirects to /login page";
+const REDUNDANT_B = "JWT token lives in localStorage and 401 redirects to the /login page";
+const CONTRADICTED_A = "JWT no longer lives in localStorage; we moved to httpOnly cookies";
+const CONTRADICTED_B = "JWT lives in localStorage and 401 redirects to /login";
+const OTHER_NOTE = "Other repo stale note OTHER_REPO_ONLY";
+
+function consolidationSeed(): Seed[] {
+  return [
+    { note: STALE_NOTE, updatedAt: NOW - 120 * 86400 },
+    { note: REDUNDANT_A, updatedAt: NOW - 100 },
+    { note: REDUNDANT_B, updatedAt: NOW - 99 },
+    { note: CONTRADICTED_A, updatedAt: NOW - 98 },
+    { note: CONTRADICTED_B, updatedAt: NOW - 97 },
+    { note: OTHER_NOTE, repo: "other/repo", updatedAt: NOW - 120 * 86400 },
+  ];
+}
+
+function snapshotRows(dbPath: string, table: string): unknown[] {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all();
+  } finally {
+    db.close();
+  }
+}
+
+function memoryRow(dbPath: string, rowId: number): Record<string, unknown> {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return db.prepare("SELECT rowid AS row_id, * FROM memories WHERE rowid = ?").get(rowId) as Record<string, unknown>;
+  } finally {
+    db.close();
+  }
+}
+
+test("inspect consolidate reports stale, redundant and possibly contradicted findings for the selected repo only", () => {
+  const s = setup(consolidationSeed());
+  try {
+    const result = run(s.dbPath, s.project, ["inspect"], "consolidate\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Consolidation report: proj/);
+    assert.match(result.stdout, /Analyzed 5 live memories\. Read-only; nothing was changed\./);
+    assert.match(result.stdout, /\[stale\] #1\s+Old unused deploy convention/);
+    assert.match(result.stdout, /Why: Never retrieved since creation \(120 days old\)/);
+    assert.match(result.stdout, /Found \d+ findings \(up to 20\): 1 stale, \d+ redundant, \d+ possibly contradicted\./);
+    assert.match(result.stdout, /\[redundant, heuristic\] #\d+ \(related: #\d+\)\s+JWT token lives in localStorage/);
+    assert.match(result.stdout, /Why: \d+% similar to memory #\d+: "JWT token lives/);
+    assert.match(result.stdout, /\[possibly contradicted, heuristic\] #\d+ \(related: #\d+\)\s+JWT lives in localStorage/);
+    assert.match(result.stdout, /Why: May be contradicted by memory #\d+: "JWT no longer lives in localStorage/);
+    assert.match(result.stdout, /heuristic text-similarity guesses, not confirmed contradictions/);
+    assert.match(result.stdout, /`supersede <old-id> <new-id>`/);
+    assert.doesNotMatch(result.stdout, /OTHER_REPO_ONLY/, "findings stay in the selected repo");
+
+    // Switching scope to the other repository reports only its finding; all-repo scope is refused.
+    const scoped = run(s.dbPath, s.project, ["inspect"], "repo other/repo\nconsolidate\nquit\n");
+    assert.match(scoped.stdout, /Consolidation report: other\/repo/);
+    assert.match(scoped.stdout, /OTHER_REPO_ONLY/);
+    assert.doesNotMatch(scoped.stdout, /JWT token lives|Old unused deploy/);
+
+    const everywhere = run(s.dbPath, s.project, ["inspect"], "repo all\nconsolidate\nquit\n");
+    assert.match(everywhere.stdout, /Consolidate needs one repo\. Run `repo <key>` first \(see `repos`\)\./);
+
+    // Bound: the optional limit caps findings shown.
+    const limited = run(s.dbPath, s.project, ["inspect"], "consolidate 2\nquit\n");
+    assert.match(limited.stdout, /Found 2 findings \(up to 2\):/);
+    assert.equal((limited.stdout.match(/^\[(?:stale|redundant|possibly contradicted)/gm) ?? []).length, 2);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect consolidate is read-only, clear on clean repos, and validates the limit", () => {
+  const s = setup(consolidationSeed());
+  try {
+    const beforeMemories = snapshotRows(s.dbPath, "memories");
+    const beforeEdges = snapshotRows(s.dbPath, "memory_edges");
+    const result = run(s.dbPath, s.project, ["inspect"], "consolidate\nshow 2\nstale\nconsolidate\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(snapshotRows(s.dbPath, "memories"), beforeMemories, "reports leave memories and access counts unchanged");
+    assert.deepEqual(snapshotRows(s.dbPath, "memory_edges"), beforeEdges);
+
+    const bad = run(s.dbPath, s.project, ["inspect"], "consolidate abc\nconsolidate 0\nquit\n");
+    assert.match(bad.stdout, /Expected a positive whole number, got "abc"\./);
+    assert.match(bad.stdout, /Expected a positive whole number, got "0"\./);
+
+    const clean = setup([{ note: "Pinned convention people rely on", pinned: true, updatedAt: NOW - 120 * 86400 }]);
+    try {
+      const cleanResult = run(clean.dbPath, clean.project, ["inspect"], "consolidate\nquit\n");
+      assert.match(cleanResult.stdout, /Analyzed 1 live memory\. Read-only; nothing was changed\./);
+      assert.match(cleanResult.stdout, /No stale, redundant or possibly contradicted findings\./);
+    } finally {
+      clean.cleanup();
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect supersede confirms, tombstones with history, and keeps the memory out of live recall", () => {
+  const s = setup([
+    { note: "Deploys go out every Friday morning" },
+    { note: "Use yarn workspaces for the monorepo" },
+    { note: "Use pnpm workspaces for the monorepo" },
+  ]);
+  try {
+    const result = run(s.dbPath, s.project, ["inspect"], "supersede 2 3\ny\nrepos\nlist\nsearch yarn\nsearch yarn workspaces\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Supersede memory 2 with memory 3 in proj\?/);
+    assert.match(result.stdout, /Old \(becomes historical\): #2 \[convention\] \(live, updated 1970-01-01\) Use yarn workspaces/);
+    assert.match(result.stdout, /Replacement \(stays live\): #3 \[convention\] \(live, updated 1970-01-01\) Use pnpm workspaces/);
+    assert.match(result.stdout, /Effect: the old memory stops appearing in recall, search and context output/);
+    assert.match(result.stdout, /Type y to supersede, anything else to cancel:/);
+    assert.match(result.stdout, /Superseded memory 2 with memory 3\. Recall, search and context no longer return the old memory; its row and history are preserved\./);
+    assert.match(result.stdout, /proj \(current\)\s+2\s+1\s+0/, "repos counts the superseded memory");
+    assert.doesNotMatch(result.stdout, /^\s*2\s+convention/m, "list omits the superseded memory");
+    assert.match(result.stdout, /No memory matched in any tier/, "live recall no longer returns the superseded memory");
+    const searchPart = result.stdout.slice(result.stdout.indexOf('Query: "yarn workspaces"'));
+    assert.match(searchPart, /Use pnpm workspaces for the monorepo/, "the replacement still matches");
+    assert.doesNotMatch(searchPart, /Use yarn workspaces for the monorepo/, "only the replacement is returned");
+
+    const oldRow = memoryRow(s.dbPath, 2);
+    assert.ok(oldRow.valid_to, "the row is preserved and tombstoned");
+    const metadata = JSON.parse(String(oldRow.metadata_json)) as { changelog: Array<{ action: string; superseded_by?: number }> };
+    assert.equal(metadata.changelog.at(-1)?.action, "superseded");
+    assert.equal(metadata.changelog.at(-1)?.superseded_by, 3);
+    const db = new Database(s.dbPath, { readonly: true });
+    try {
+      const edge = db.prepare("SELECT src_id, dst_id, type FROM memory_edges WHERE type = 'supersedes'").all();
+      assert.deepEqual(edge, [{ src_id: "id2", dst_id: "id1", type: "supersedes" }], "replacement -> old edge is recorded");
+      assert.equal((db.prepare("SELECT COUNT(*) AS n FROM memories").get() as { n: number }).n, 3, "nothing is deleted");
+    } finally {
+      db.close();
+    }
+    assert.equal((memoryRow(s.dbPath, 3) as { valid_to: unknown }).valid_to, null, "the replacement stays live");
+
+    // Repeating the action does not write again or duplicate the changelog entry.
+    const before = snapshotRows(s.dbPath, "memories");
+    const repeat = run(s.dbPath, s.project, ["inspect"], "supersede 2 3\ny\nquit\n");
+    assert.match(repeat.stdout, /Memory 2 is already superseded; nothing was changed\./);
+    assert.deepEqual(snapshotRows(s.dbPath, "memories"), before);
+    assert.equal(JSON.parse(String(memoryRow(s.dbPath, 2).metadata_json)).changelog.length, metadata.changelog.length);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect supersede cancels safely on anything but y/yes and accepts yes", () => {
+  for (const [answer, expectSuccess] of [["n", false], ["", false], ["YEP", false], ["yes", true]] as const) {
+    const s = setup([{ note: "Old note" }, { note: "New note" }]);
+    try {
+      const input = answer === "" ? "supersede 1 2\n\nquit\n" : `supersede 1 2\n${answer}\nquit\n`;
+      const result = run(s.dbPath, s.project, ["inspect"], input);
+      assert.equal(result.status, 0, result.stderr);
+      if (expectSuccess) {
+        assert.match(result.stdout, /Superseded memory 1 with memory 2\./);
+        assert.ok(memoryRow(s.dbPath, 1).valid_to, "yes confirms");
+      } else {
+        assert.match(result.stdout, /Cancelled\. Nothing was superseded\./);
+        assert.equal(memoryRow(s.dbPath, 1).valid_to, null, `answer ${JSON.stringify(answer)} cancels`);
+      }
+    } finally {
+      s.cleanup();
+    }
+  }
+  const eof = setup([{ note: "Old note" }, { note: "New note" }]);
+  try {
+    const before = snapshotRows(eof.dbPath, "memories");
+    const result = run(eof.dbPath, eof.project, ["inspect"], "supersede 1 2\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Input ended before confirmation\. Nothing was superseded\./);
+    assert.deepEqual(snapshotRows(eof.dbPath, "memories"), before, "EOF cancels without writing");
+  } finally {
+    eof.cleanup();
+  }
+});
+
+test("inspect supersede refuses bad usage, missing ids, self, cross-repo and invalid lifecycle states", () => {
+  const s = setup([
+    { note: "Live old candidate" },
+    { note: "Live replacement candidate" },
+    { note: "Already retired old candidate", supersede: true },
+    { note: "Already retired replacement", supersede: true },
+    { note: "Other repo candidate", repo: "other/repo" },
+    { note: "Cycle candidate", metadataJson: JSON.stringify({ changelog: [{ at: 1, action: "superseded", superseded_by: 1 }] }) },
+  ]);
+  try {
+    const before = snapshotRows(s.dbPath, "memories");
+    const cases: Array<[string, RegExp]> = [
+      ["supersede", /Usage: supersede <old-id> <new-id>/],
+      ["supersede 1", /Usage: supersede <old-id> <new-id>/],
+      ["supersede 1 2 3", /Usage: supersede <old-id> <new-id>/],
+      ["supersede 1 999", /Memory 999 not found\. Nothing was changed\./],
+      ["supersede 999 1", /Memory 999 not found\. Nothing was changed\./],
+      ["supersede 1 1", /Memory 1 cannot supersede itself\. Nothing was changed\./],
+      ["supersede 3 1", /Memory 3 is already superseded; nothing was changed\./],
+      ["supersede 1 4", /Memory 4 is already superseded and cannot replace memory 1\. Nothing was changed\./],
+      ["supersede 1 5", /Memory 5 belongs to other\/repo, not proj\. Run `repo other\/repo` or `repo all` first\. Nothing was changed\./],
+      ["supersede 1 6", /Superseding memory 1 with memory 6 would create a supersession cycle\. Nothing was changed\./],
+    ];
+    for (const [line, expected] of cases) {
+      const result = run(s.dbPath, s.project, ["inspect"], `${line}\nquit\n`);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, expected, line);
+      assert.doesNotMatch(result.stdout, /Type y to supersede/, `${line} must not prompt`);
+      assert.deepEqual(snapshotRows(s.dbPath, "memories"), before, `${line} must change nothing`);
+    }
+    for (const line of ["supersede 1 3", "supersede 5 1"]) {
+      const all = run(s.dbPath, s.project, ["inspect"], `repo all\n${line}\nquit\n`);
+      assert.match(all.stdout, /Supersede needs one repo\. Run `repo <key>` first \(see `repos`\)\./, line);
+      assert.deepEqual(snapshotRows(s.dbPath, "memories"), before);
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect supersede refuses when either memory changes between preview and confirmation", async () => {
+  for (const change of ["old", "replacement"] as const) {
+    const s = setup([{ note: "Old memory note" }, { note: "New memory note" }]);
+    try {
+      const child = spawn(process.execPath, [tsxCli, join(ROOT, "src", "cli.ts"), "inspect"], {
+        cwd: s.project,
+        env: { ...process.env, FOSSEL_DB_PATH: s.dbPath },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+      const previewed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`preview timed out: ${stdout}\n${stderr}`)), 30_000);
+        child.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+          if (stdout.includes("Type y to supersede")) { clearTimeout(timer); resolve(); }
+        });
+      });
+      child.stdin.write("supersede 1 2\n");
+      await previewed;
+      const db = new Database(s.dbPath);
+      try {
+        const rowId = change === "old" ? 1 : 2;
+        db.prepare("UPDATE memories SET note = note || ' EDITED', updated_at = updated_at + 5 WHERE rowid = ?").run(rowId);
+      } finally {
+        db.close();
+      }
+      child.stdin.write("y\nquit\n");
+      await new Promise<void>((resolve) => child.on("close", () => resolve()));
+      assert.equal(stderr, "");
+      assert.match(stdout, /changed after the preview\. Nothing was superseded\. Run `supersede 1 2` again to review and reconfirm\./, change);
+      const oldRow = memoryRow(s.dbPath, 1);
+      assert.equal(oldRow.valid_to, null, `${change} change leaves the old memory live`);
+      assert.equal(String(memoryRow(s.dbPath, 2).note).includes("EDITED"), change === "replacement");
+    } finally {
+      s.cleanup();
+    }
+  }
+});
+
+test("inspect consolidate and supersede sanitize terminal-unsafe text", () => {
+  const escape = "\u001b[31m";
+  const bell = "\u0007";
+  const s = setup([
+    { note: `Old ${escape}red${bell} note`, updatedAt: NOW - 120 * 86400 },
+    { note: `New ${escape}green${bell} note`, updatedAt: NOW - 10 },
+  ]);
+  try {
+    const consolidate = run(s.dbPath, s.project, ["inspect"], "consolidate\nquit\n");
+    const preview = run(s.dbPath, s.project, ["inspect"], "supersede 1 2\nn\nquit\n");
+    for (const [name, result] of [["consolidate", consolidate], ["supersede preview", preview]] as const) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stdout, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/, `${name} output is terminal-safe`);
+      assert.match(result.stdout, /Old \?\[31mred\? note/, `${name} renders control characters as ?`);
+    }
+  } finally {
+    s.cleanup();
+  }
 });

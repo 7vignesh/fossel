@@ -19,7 +19,15 @@
 
 import type Database from "better-sqlite3";
 import { findDuplicate, findRelatedCandidates } from "./dedupe.js";
-import { findMemoryByAnyId } from "./memory.js";
+import { analyzeRepo } from "./consolidate.js";
+import {
+  findMemoryByAnyId,
+  getMemoryLifecycleRecord,
+  memoryLifecycleFingerprint,
+  supersedeMemory,
+  wouldCreateSupersedeCycle,
+  type MemoryLifecycleRecord,
+} from "./memory.js";
 import { explainQuery, formatExplainReport } from "./explain.js";
 import { parseMetadata } from "./merge.js";
 import {
@@ -58,6 +66,15 @@ export type PendingProposalDecision =
       newNote: string;
     };
 
+export interface PendingSupersedeDecision {
+  oldRowId: number;
+  newRowId: number;
+  repo: string;
+  /** Fingerprints of both previewed records; the write refuses if either changes. */
+  oldFingerprint: string;
+  newFingerprint: string;
+}
+
 export interface InspectorState {
   /** Repo key the commands are limited to; null means every repo. */
   scope: string | null;
@@ -65,6 +82,8 @@ export interface InspectorState {
   pendingDelete: number | null;
   /** Proposal decision waiting for a `y` on the next line, or null. */
   pendingProposal: PendingProposalDecision | null;
+  /** Supersession waiting for a `y` on the next line, or null. */
+  pendingSupersede: PendingSupersedeDecision | null;
 }
 
 export interface InspectorOptions {
@@ -80,12 +99,13 @@ export interface InspectorResult {
 }
 
 export function createInspectorState(scope: string | null): InspectorState {
-  return { scope, pendingDelete: null, pendingProposal: null };
+  return { scope, pendingDelete: null, pendingProposal: null, pendingSupersede: null };
 }
 
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 200;
 const DEFAULT_STALE_DAYS = 90;
+const DEFAULT_CONSOLIDATE_LIMIT = 20;
 
 export const INSPECTOR_HELP = [
   "Commands:",
@@ -96,6 +116,8 @@ export const INSPECTOR_HELP = [
   "  search <query>      run a live query and show how it was matched (like `fossel explain`)",
   `  stale [days]        memories never returned by a query and older than N days (default ${DEFAULT_STALE_DAYS})`,
   "  delete <id>         delete a memory after a y/N confirmation",
+  `  consolidate [n]     read-only stale, redundant and possibly contradicted findings in scope (default ${DEFAULT_CONSOLIDATE_LIMIT})`,
+  "  supersede <old> <new> tombstone an outdated memory with its replacement after a y/N confirmation",
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
   "  proposal-next       open the oldest pending proposal and its next commands",
@@ -714,6 +736,194 @@ function cmdProposalDecision(
   ];
 }
 
+const CONSOLIDATE_SCOPE_MESSAGE = "Consolidate needs one repo. Run `repo <key>` first (see `repos`).";
+const MAX_CONSOLIDATE_LIMIT = 100;
+
+function cmdConsolidate(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) return [CONSOLIDATE_SCOPE_MESSAGE];
+  const requested = positiveInt(arg, DEFAULT_CONSOLIDATE_LIMIT);
+  if (typeof requested === "string") return [requested];
+  const maxCandidates = Math.min(requested, MAX_CONSOLIDATE_LIMIT);
+  let report;
+  try {
+    report = analyzeRepo(db, state.scope, { maxCandidates });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [`Could not analyze ${safeOneLine(state.scope, 120)}: ${safeOneLine(message, 160)}`];
+  }
+  const repo = safeOneLine(state.scope, 120);
+  const lines = [
+    paint.bold(`Consolidation report: ${repo}`),
+    `Analyzed ${report.totalMemories} live memor${report.totalMemories === 1 ? "y" : "ies"}. Read-only; nothing was changed.`,
+  ];
+  if (report.candidates.length === 0) {
+    lines.push("No stale, redundant or possibly contradicted findings.");
+    return lines;
+  }
+  const count = (issue: string) => report.candidates.filter((c) => c.issue === issue).length;
+  const parts = [
+    count("stale") > 0 ? `${count("stale")} stale` : "",
+    count("redundant") > 0 ? `${count("redundant")} redundant` : "",
+    count("contradicted") > 0 ? `${count("contradicted")} possibly contradicted` : "",
+  ].filter(Boolean);
+  lines.push(
+    `Found ${report.candidates.length} finding${report.candidates.length === 1 ? "" : "s"} (up to ${maxCandidates}): ${parts.join(", ")}.`,
+    "",
+  );
+  for (const candidate of report.candidates) {
+    const label =
+      candidate.issue === "stale"
+        ? "stale"
+        : candidate.issue === "redundant"
+          ? "redundant, heuristic"
+          : "possibly contradicted, heuristic";
+    const related = candidate.relatedIds && candidate.relatedIds.length > 0
+      ? ` (related: ${candidate.relatedIds.map((id) => `#${id}`).join(", ")})`
+      : "";
+    lines.push(
+      `[${label}] #${candidate.memory.row_id}${related}  ${safeOneLine(candidate.memory.note, 90)}`,
+      `  Why: ${safeOneLine(candidate.details, 160)}`,
+    );
+  }
+  lines.push(
+    "",
+    "Redundant and possibly contradicted findings are heuristic text-similarity guesses, not confirmed contradictions; review each with `show <id>`.",
+    "To retire an outdated memory with its replacement: `supersede <old-id> <new-id>` (asks first). Nothing is changed automatically.",
+  );
+  return lines;
+}
+
+const SUPERSEDE_USAGE = "Usage: supersede <old-id> <new-id>";
+
+function parseSupersedeArgs(arg: string): { oldId: string; newId: string } | string {
+  const parts = arg.trim().split(/\s+/).filter(Boolean);
+  if (parts.length !== 2) return SUPERSEDE_USAGE;
+  return { oldId: parts[0], newId: parts[1] };
+}
+
+function supersedeTarget(
+  db: Database.Database,
+  state: InspectorState,
+  rawId: string,
+): MemoryLifecycleRecord | string {
+  const record = getMemoryLifecycleRecord(db, rawId);
+  if (!record) return `Memory ${safeOneLine(rawId, 80)} not found. Nothing was changed.`;
+  if (state.scope && record.repo !== state.scope) {
+    return (
+      `Memory ${record.row_id} belongs to ${safeOneLine(record.repo, 120)}, not ${safeOneLine(state.scope, 120)}. ` +
+      `Run \`repo ${safeOneLine(record.repo, 120)}\` or \`repo all\` first. Nothing was changed.`
+    );
+  }
+  return record;
+}
+
+function describeLifecycleRecord(record: MemoryLifecycleRecord, role: string): string {
+  const state = record.valid_to === null ? "live" : `superseded ${isoDate(record.valid_to)}`;
+  return (
+    `${role}: #${record.row_id} [${safeOneLine(record.type, 30)}] (${state}, updated ${isoDate(record.updated_at)}) ` +
+    safeOneLine(record.note, 100)
+  );
+}
+
+function cmdSupersedePreview(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) {
+    return ["Supersede needs one repo. Run `repo <key>` first (see `repos`)."];
+  }
+  const parsed = parseSupersedeArgs(arg);
+  if (typeof parsed === "string") return [parsed];
+  const oldTarget = supersedeTarget(db, state, parsed.oldId);
+  if (typeof oldTarget === "string") return [oldTarget];
+  if (oldTarget.valid_to !== null) {
+    return [`Memory ${oldTarget.row_id} is already superseded; nothing was changed.`];
+  }
+  const newTarget = supersedeTarget(db, state, parsed.newId);
+  if (typeof newTarget === "string") return [newTarget];
+  if (newTarget.valid_to !== null) {
+    return [
+      `Memory ${newTarget.row_id} is already superseded and cannot replace memory ${oldTarget.row_id}. Nothing was changed.`,
+    ];
+  }
+  if (oldTarget.row_id === newTarget.row_id) {
+    return [`Memory ${oldTarget.row_id} cannot supersede itself. Nothing was changed.`];
+  }
+  if (oldTarget.repo !== newTarget.repo) {
+    return [
+      `Memory ${oldTarget.row_id} (${safeOneLine(oldTarget.repo, 120)}) and memory ${newTarget.row_id} ` +
+        `(${safeOneLine(newTarget.repo, 120)}) are in different repositories; supersession must stay within one repository. Nothing was changed.`,
+    ];
+  }
+  if (wouldCreateSupersedeCycle(db, oldTarget.row_id, newTarget.row_id)) {
+    return [
+      `Superseding memory ${oldTarget.row_id} with memory ${newTarget.row_id} would create a supersession cycle. Nothing was changed.`,
+    ];
+  }
+  state.pendingSupersede = {
+    oldRowId: oldTarget.row_id,
+    newRowId: newTarget.row_id,
+    repo: oldTarget.repo,
+    oldFingerprint: memoryLifecycleFingerprint(oldTarget),
+    newFingerprint: memoryLifecycleFingerprint(newTarget),
+  };
+  return [
+    paint.bold(
+      `Supersede memory ${oldTarget.row_id} with memory ${newTarget.row_id} in ${safeOneLine(oldTarget.repo, 120)}?`,
+    ),
+    describeLifecycleRecord(oldTarget, "Old (becomes historical)"),
+    describeLifecycleRecord(newTarget, "Replacement (stays live)"),
+    "Effect: the old memory stops appearing in recall, search and context output; its row, changelog and a supersedes link are kept. Nothing is deleted. If either memory changes before you confirm, nothing is written.",
+    "Type y to supersede, anything else to cancel:",
+  ];
+}
+
+function confirmSupersede(db: Database.Database, state: InspectorState, answer: string): string[] {
+  const pending = state.pendingSupersede;
+  state.pendingSupersede = null;
+  if (!pending) return [];
+  if (!/^(y|yes)$/i.test(answer.trim())) {
+    return ["Cancelled. Nothing was superseded."];
+  }
+  let result;
+  try {
+    result = supersedeMemory(db, {
+      id: pending.oldRowId,
+      supersededBy: pending.newRowId,
+      expected: {
+        oldFingerprint: pending.oldFingerprint,
+        replacementFingerprint: pending.newFingerprint,
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [`Error: ${terminalSafe(message)} Nothing was superseded.`];
+  }
+  switch (result.status) {
+    case "superseded":
+      return [
+        `Superseded memory ${pending.oldRowId} with memory ${pending.newRowId}. Recall, search and context no longer return the old memory; its row and history are preserved.`,
+      ];
+    case "already_superseded":
+      return [`Memory ${pending.oldRowId} is already superseded; nothing changed.`];
+    case "stale":
+      return [
+        `Memory ${pending.oldRowId} or memory ${pending.newRowId} changed after the preview. Nothing was superseded. ` +
+          `Run \`supersede ${pending.oldRowId} ${pending.newRowId}\` again to review and reconfirm.`,
+      ];
+    case "not_found":
+    case "replacement_not_found":
+      return [`${terminalSafe(result.message)} Nothing was superseded.`];
+  }
+}
+
 const REVISE_USAGE = "Usage: revise <id> <new note>";
 
 function parseRevisionArg(arg: string): { id: string; note: string } | string {
@@ -938,6 +1148,9 @@ export function runInspectorCommand(
   if (state.pendingProposal !== null) {
     return { lines: confirmProposalDecision(db, state, line, options), quit: false };
   }
+  if (state.pendingSupersede !== null) {
+    return { lines: confirmSupersede(db, state, line), quit: false };
+  }
 
   const trimmed = line.trim();
   if (!trimmed) return { lines: [], quit: false };
@@ -971,6 +1184,10 @@ export function runInspectorCommand(
       case "delete":
       case "rm":
         return { lines: cmdDelete(db, state, arg, paint), quit: false };
+      case "consolidate":
+        return { lines: cmdConsolidate(db, state, arg, paint), quit: false };
+      case "supersede":
+        return { lines: cmdSupersedePreview(db, state, arg, paint), quit: false };
       case "proposals":
       case "pending":
         return { lines: cmdProposals(db, state, paint), quit: false };
@@ -1005,6 +1222,10 @@ export function finishInspector(state: InspectorState): string[] {
     const verb = proposalActionPast(state.pendingProposal.action);
     state.pendingProposal = null;
     return [`Input ended before confirmation. Nothing was ${verb}.`];
+  }
+  if (state.pendingSupersede !== null) {
+    state.pendingSupersede = null;
+    return ["Input ended before confirmation. Nothing was superseded."];
   }
   return [];
 }

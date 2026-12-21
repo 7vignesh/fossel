@@ -141,3 +141,83 @@ test("superseding with valid superseded_by records the link in changelog", () =>
   assert.ok(entry, "superseded action exists in changelog");
   assert.equal(entry?.superseded_by, newId, "superseded_by matches the target row_id");
 });
+
+// ---------- lifecycle records and preview-bound supersession ----------------
+
+import {
+  getMemoryLifecycleRecord,
+  memoryLifecycleFingerprint,
+  supersedeMemory,
+  wouldCreateSupersedeCycle,
+} from "../src/lib/memory.js";
+
+test("getMemoryLifecycleRecord finds live and superseded rows by id and exposes lifecycle columns", () => {
+  const oldId = insertMemory(ctx.db, REPO, "Old fact");
+  const newId = insertMemory(ctx.db, REPO, "New fact");
+  assert.equal(supersedeMemory(ctx.db, { id: oldId, supersededBy: newId }).status, "superseded");
+  const record = getMemoryLifecycleRecord(ctx.db, oldId);
+  assert.ok(record);
+  assert.equal(record.row_id, oldId);
+  assert.ok(record.valid_to !== null && record.valid_to > 0);
+  assert.equal(getMemoryLifecycleRecord(ctx.db, record.id)?.row_id, oldId, "found by legacy string id too");
+  assert.equal(getMemoryLifecycleRecord(ctx.db, newId)?.valid_to, null);
+  assert.equal(getMemoryLifecycleRecord(ctx.db, 99999), null);
+});
+
+test("supersedeMemory with expected fingerprints refuses after either record changes and writes nothing", () => {
+  const seed = () => {
+    const oldId = insertMemory(ctx.db, REPO, "Old fact");
+    const newId = insertMemory(ctx.db, REPO, "New fact");
+    const oldRecord = getMemoryLifecycleRecord(ctx.db, oldId)!;
+    const newRecord = getMemoryLifecycleRecord(ctx.db, newId)!;
+    return {
+      oldId,
+      newId,
+      oldRecord,
+      newRecord,
+      expected: {
+        oldFingerprint: memoryLifecycleFingerprint(oldRecord),
+        replacementFingerprint: memoryLifecycleFingerprint(newRecord),
+      },
+    };
+  };
+
+  // Matching preview succeeds and records the replacement link.
+  const ok = seed();
+  const superseded = supersedeMemory(ctx.db, { id: ok.oldId, supersededBy: ok.newId, expected: ok.expected });
+  assert.equal(superseded.status, "superseded");
+  assert.equal(JSON.parse((ctx.db.prepare("SELECT metadata_json FROM memories WHERE rowid = ?").get(ok.oldId) as { metadata_json: string }).metadata_json).changelog[0].superseded_by, ok.newId);
+
+  for (const target of ["old", "replacement"] as const) {
+    const c = seed();
+    const rowId = target === "old" ? c.oldId : c.newId;
+    ctx.db.prepare("UPDATE memories SET note = ?, updated_at = updated_at + 1 WHERE rowid = ?").run("Edited after preview", rowId);
+    const stale = supersedeMemory(ctx.db, { id: c.oldId, supersededBy: c.newId, expected: c.expected });
+    assert.equal(stale.status, "stale", target);
+    assert.match(stale.message, /changed after the preview/);
+    const oldRow = ctx.db.prepare("SELECT valid_to, metadata_json FROM memories WHERE rowid = ?").get(c.oldId) as { valid_to: number | null; metadata_json: string };
+    assert.equal(oldRow.valid_to, null, `${target} change leaves the old memory live`);
+    assert.equal(oldRow.metadata_json, "{}", `${target} change writes no changelog`);
+    const edges = ctx.db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes' AND dst_id = ?").get(`id${c.oldId}`) as { n: number };
+    assert.equal(edges.n, 0, "no edge is recorded on a stale refusal");
+  }
+
+  // The tool path (no expected fingerprints) keeps its previous behavior.
+  const plain = seed();
+  assert.equal(supersedeMemory(ctx.db, { id: plain.oldId, supersededBy: plain.newId }).status, "superseded");
+});
+
+test("wouldCreateSupersedeCycle detects direct and chained back-references", () => {
+  const a = insertMemory(ctx.db, REPO, "A");
+  const b = insertMemory(ctx.db, REPO, "B");
+  const c = insertMemory(ctx.db, REPO, "C");
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, a, a), true, "self is a cycle");
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, a, b), false, "two live rows are not a cycle");
+  assert.equal(supersedeMemory(ctx.db, { id: a, supersededBy: b }).status, "superseded");
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, b, a), true, "A was replaced by B, so B -> A closes it");
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, c, a), false, "the chain from A ends at live B and never reaches C");
+  // A live row with a hand-edited back-reference is still caught.
+  ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(JSON.stringify({ changelog: [{ at: 1, action: "superseded", superseded_by: b }] }), c);
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, b, c), true, "C -> B closes the cycle");
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, c, b), false, "B does not lead back to C");
+});

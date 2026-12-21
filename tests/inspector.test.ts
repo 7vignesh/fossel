@@ -263,3 +263,71 @@ test("inspect takes no arguments", () => {
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.message, /inspect takes no options/);
 });
+
+test("consolidate needs one repo scope and its report is read-only", () => {
+  const ctx = createTestDb();
+  try {
+    const old = Math.floor(Date.now() / 1000) - 120 * 86400;
+    const id = insertMemory(ctx.db, REPO, "Old unused note", { updatedAt: old });
+    const before = ctx.db.prepare("SELECT * FROM memories ORDER BY rowid").all();
+    const state = createInspectorState(null);
+    assert.match(send(ctx.db, state, "consolidate").lines[0], /Consolidate needs one repo/);
+    state.scope = REPO;
+    const lines = send(ctx.db, state, "consolidate").lines.join("\n");
+    assert.match(lines, new RegExp(`\\[stale\\] #${id}\\s+Old unused note`));
+    assert.match(lines, /Why: Never retrieved/);
+    assert.deepEqual(ctx.db.prepare("SELECT * FROM memories ORDER BY rowid").all(), before);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("supersede previews both records, cancels on anything but y, and reports EOF cancellation", () => {
+  const ctx = createTestDb();
+  try {
+    const oldId = insertMemory(ctx.db, REPO, "Old convention");
+    const newId = insertMemory(ctx.db, REPO, "New convention");
+    const state = createInspectorState(REPO);
+    const preview = send(ctx.db, state, `supersede ${oldId} ${newId}`).lines.join("\n");
+    assert.match(preview, new RegExp(`Supersede memory ${oldId} with memory ${newId} in ${REPO}\\?`));
+    assert.match(preview, new RegExp(`Old \\(becomes historical\\): #${oldId}.*Old convention`));
+    assert.match(preview, new RegExp(`Replacement \\(stays live\\): #${newId}.*New convention`));
+    assert.match(preview, /Type y to supersede, anything else to cancel:/);
+    assert.ok(state.pendingSupersede);
+    assert.match(send(ctx.db, state, "nope").lines[0], /Cancelled\. Nothing was superseded\./);
+    assert.equal(state.pendingSupersede, null);
+    assert.equal((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number | null }).valid_to, null);
+
+    send(ctx.db, state, "supersede 1 2");
+    assert.ok(state.pendingSupersede);
+    const eof = finishInspector(state);
+    assert.match(eof[0], /Input ended before confirmation\. Nothing was superseded\./);
+    assert.equal(state.pendingSupersede, null);
+
+    // Changing the old record after the preview makes the confirmation refuse.
+    send(ctx.db, state, `supersede ${oldId} ${newId}`);
+    ctx.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run("Edited", oldId);
+    const stale = send(ctx.db, state, "y").lines.join("\n");
+    assert.match(stale, /changed after the preview\. Nothing was superseded\./);
+    assert.equal((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number | null }).valid_to, null);
+
+    // A fresh preview confirms and the old memory becomes historical.
+    send(ctx.db, state, `supersede ${oldId} ${newId}`);
+    const done = send(ctx.db, state, "y").lines.join("\n");
+    assert.match(done, new RegExp(`Superseded memory ${oldId} with memory ${newId}\\.`));
+    assert.ok((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number | null }).valid_to);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("the inspector help lists consolidate and supersede", () => {
+  const ctx = createTestDb();
+  try {
+    const help = send(ctx.db, createInspectorState(REPO), "help").lines.join("\n");
+    assert.match(help, /consolidate \[n\]/);
+    assert.match(help, /supersede <old> <new>/);
+  } finally {
+    ctx.cleanup();
+  }
+});
