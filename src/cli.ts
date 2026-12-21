@@ -841,7 +841,8 @@ async function runInspect(): Promise<void> {
   const prompt = (): void => {
     if (!interactive) return;
     rl.setPrompt(
-      state.pendingDelete !== null || state.pendingProposal !== null || state.pendingSupersede !== null
+      state.pendingDelete !== null || state.pendingProposal !== null ||
+      state.pendingSupersede !== null || state.pendingRetire !== null
         ? "confirm [y/N]> "
         : "fossel> ",
     );

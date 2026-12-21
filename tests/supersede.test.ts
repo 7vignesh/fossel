@@ -349,3 +349,44 @@ test("non-preview supersession outcomes stay compatible for repeated actions and
   assert.equal(JSON.parse(rowsAfter.metadata_json).changelog.length, 1, "no duplicate changelog entry");
   assert.equal((ctx.db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes'").get() as { n: number }).n, 1, "no duplicate edge");
 });
+
+test("preview-bound retirement binds only the previewed record and refuses mismatched or changed bindings", () => {
+  const oldId = insertMemory(ctx.db, REPO, "retire-bound old");
+  const otherId = insertMemory(ctx.db, REPO, "retire-bound other");
+  const record = (rowId: number) => getMemoryLifecycleRecord(ctx.db, rowId)!;
+  const expected = () => ({ oldFingerprint: memoryLifecycleFingerprint(record(oldId)), repo: REPO });
+  const live = () => (ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number | null }).valid_to === null;
+
+  // A caller promising a replacement fingerprint but retiring without one is refused.
+  let result = supersedeMemory(ctx.db, {
+    id: oldId,
+    expected: { ...expected(), replacementFingerprint: memoryLifecycleFingerprint(record(otherId)) },
+  });
+  assert.equal(result.status, "stale");
+  assert.ok(live());
+
+  // A caller retiring with a replacement but no replacement fingerprint is refused.
+  result = supersedeMemory(ctx.db, { id: oldId, supersededBy: otherId, expected: expected() });
+  assert.equal(result.status, "stale");
+  assert.ok(live());
+
+  // Repository mismatch and later edits are refused with no write.
+  result = supersedeMemory(ctx.db, { id: oldId, expected: { ...expected(), repo: "other/repo" } });
+  assert.equal(result.status, "invalid_scope");
+  assert.ok(live());
+  const staleExpected = expected();
+  ctx.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run("edited after preview", oldId);
+  result = supersedeMemory(ctx.db, { id: oldId, expected: staleExpected });
+  assert.equal(result.status, "stale");
+  assert.ok(live());
+
+  // Matching binding retires without a replacement and records no edge.
+  result = supersedeMemory(ctx.db, { id: oldId, expected: expected() });
+  assert.equal(result.status, "superseded");
+  const row = ctx.db.prepare("SELECT valid_to, metadata_json FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number; metadata_json: string };
+  assert.ok(row.valid_to > 0);
+  const entry = JSON.parse(row.metadata_json).changelog.at(-1) as Record<string, unknown>;
+  assert.equal(entry.action, "superseded");
+  assert.equal("superseded_by" in entry, false);
+  assert.equal((ctx.db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes'").get() as { n: number }).n, 0);
+});

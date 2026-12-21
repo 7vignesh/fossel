@@ -94,7 +94,7 @@ export interface SupersedeOptions {
    * are rechecked; anything else writes nothing and returns stale,
    * invalid_scope or cycle. Callers without this binding keep the MCP contract.
    */
-  expected?: { oldFingerprint: string; replacementFingerprint: string; repo: string };
+  expected?: { oldFingerprint: string; replacementFingerprint?: string; repo: string };
 }
 
 export type SupersedeStatus =
@@ -325,16 +325,23 @@ export function supersedeMemory(
     }
 
     if (expected) {
-      if (!replacement) return staleSupersede(current.row_id);
       if (memoryLifecycleFingerprint(current) !== expected.oldFingerprint) {
         return staleSupersede(current.row_id);
       }
-      if (memoryLifecycleFingerprint(replacement) !== expected.replacementFingerprint) {
-        return staleSupersede(current.row_id);
-      }
-      if (replacement.row_id === current.row_id) return cycleSupersede(current.row_id);
-      if (wouldCreateSupersedeCycle(db, current.row_id, replacement.row_id)) {
-        return cycleSupersede(current.row_id);
+      if (replacementRowId === null) {
+        // Retirement without a replacement binds only the old record.
+        if (expected.replacementFingerprint !== undefined) return staleSupersede(current.row_id);
+      } else {
+        if (!replacement || expected.replacementFingerprint === undefined) {
+          return staleSupersede(current.row_id);
+        }
+        if (memoryLifecycleFingerprint(replacement) !== expected.replacementFingerprint) {
+          return staleSupersede(current.row_id);
+        }
+        if (replacement.row_id === current.row_id) return cycleSupersede(current.row_id);
+        if (wouldCreateSupersedeCycle(db, current.row_id, replacement.row_id)) {
+          return cycleSupersede(current.row_id);
+        }
       }
     }
 
