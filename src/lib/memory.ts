@@ -89,10 +89,12 @@ export interface SupersedeOptions {
   /** Unix seconds; injectable so a caller can keep one timestamp per batch. */
   now?: number;
   /**
-   * Preview binding for interactive callers: both fingerprints must still match
-   * inside the write transaction, or nothing is written and `stale` is returned.
+   * Preview binding for interactive callers. Inside the write transaction the
+   * repository, lifecycle eligibility, both fingerprints and cycle prevention
+   * are rechecked; anything else writes nothing and returns stale,
+   * invalid_scope or cycle. Callers without this binding keep the MCP contract.
    */
-  expected?: { oldFingerprint: string; replacementFingerprint: string };
+  expected?: { oldFingerprint: string; replacementFingerprint: string; repo: string };
 }
 
 export type SupersedeStatus =
@@ -100,7 +102,12 @@ export type SupersedeStatus =
   | "already_superseded"
   | "not_found"
   | "replacement_not_found"
-  | "stale";
+  | "stale"
+  | "invalid_scope"
+  | "cycle";
+
+/** Upper bound on the supersession chain walked for cycle prevention. */
+export const MAX_SUPERSEDE_CHAIN = 64;
 
 /** A memory row including lifecycle columns, found whether or not it is still live. */
 export interface MemoryLifecycleRecord {
@@ -167,21 +174,42 @@ export function memoryLifecycleFingerprint(record: MemoryLifecycleRecord): strin
     .digest("hex");
 }
 
-/** The row id a superseded memory was replaced by, if recorded in its changelog. */
-function supersededByRowId(record: MemoryLifecycleRecord): number | null {
-  const changelog = parseMetadata(record.metadata_json).changelog ?? [];
+/**
+ * The row id a superseded memory was replaced by, taken from its latest
+ * `superseded` changelog entry. Malformed or ambiguous metadata is reported
+ * rather than guessed at, so cycle checks fail closed.
+ */
+function supersededByRowId(
+  record: MemoryLifecycleRecord,
+): { ok: true; next: number | null } | { ok: false } {
+  let parsed: unknown;
+  try {
+    parsed = record.metadata_json.trim() === "" ? {} : JSON.parse(record.metadata_json);
+  } catch {
+    return { ok: false };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+  const changelog = (parsed as Record<string, unknown>).changelog;
+  if (changelog === undefined) return { ok: true, next: null };
+  if (!Array.isArray(changelog)) return { ok: false };
   for (let i = changelog.length - 1; i >= 0; i -= 1) {
     const entry = changelog[i];
-    if (entry && entry.action === "superseded" && typeof entry.superseded_by === "number") {
-      return entry.superseded_by;
-    }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { ok: false };
+    const record = entry as Record<string, unknown>;
+    if (record.action !== "superseded") continue;
+    const next = record.superseded_by;
+    if (next === undefined) return { ok: true, next: null };
+    if (typeof next !== "number" || !Number.isInteger(next) || next <= 0) return { ok: false };
+    return { ok: true, next };
   }
-  return null;
+  return { ok: true, next: null };
 }
 
 /**
- * True when replacing `oldRowId` with `newRowId` would close a supersession
- * chain: following the replacement links from `newRowId` reaches `oldRowId`.
+ * True when replacing `oldRowId` with `newRowId` would close, or might close,
+ * a supersession chain: following replacement links from `newRowId` reaches
+ * `oldRowId`, loops, points at a missing record or exceeds the chain limit.
+ * Every uncertain case answers true so callers refuse rather than guess.
  */
 export function wouldCreateSupersedeCycle(
   db: Database.Database,
@@ -189,21 +217,21 @@ export function wouldCreateSupersedeCycle(
   newRowId: number,
 ): boolean {
   if (oldRowId === newRowId) return true;
+  const select = db.prepare(`SELECT ${LIFECYCLE_COLUMNS} FROM memories WHERE rowid = ?`);
   const seen = new Set<number>([newRowId]);
-  let cursor: number | null = newRowId;
-  while (cursor !== null) {
-    const record = db
-      .prepare(`SELECT ${LIFECYCLE_COLUMNS} FROM memories WHERE rowid = ?`)
-      .get(cursor) as MemoryLifecycleRecord | undefined;
-    if (!record) return false;
-    const next = supersededByRowId(record);
-    if (next === null) return false;
-    if (next === oldRowId) return true;
-    if (seen.has(next) || seen.size > 64) return false;
-    seen.add(next);
-    cursor = next;
+  let cursor = newRowId;
+  for (;;) {
+    const record = select.get(cursor) as MemoryLifecycleRecord | undefined;
+    if (!record) return true;
+    const link = supersededByRowId(record);
+    if (!link.ok) return true;
+    if (link.next === null) return false;
+    if (link.next === oldRowId) return true;
+    if (seen.has(link.next)) return true;
+    if (seen.size >= MAX_SUPERSEDE_CHAIN) return true;
+    seen.add(link.next);
+    cursor = link.next;
   }
-  return false;
 }
 
 export interface SupersedeResult {
@@ -262,14 +290,12 @@ export function supersedeMemory(
         message: `Memory ${id} not found.`,
       };
     }
-    if (expected && memoryLifecycleFingerprint(current) !== expected.oldFingerprint) {
-      return staleSupersede(current.row_id);
-    }
+    if (expected && current.repo !== expected.repo) return invalidScopeSupersede(current.row_id);
     if (current.valid_to !== null) {
       return {
         status: "already_superseded",
-        rowId: memory.row_id,
-        message: `Memory ${memory.row_id} is already superseded.`,
+        rowId: current.row_id,
+        message: `Memory ${current.row_id} is already superseded.`,
       };
     }
 
@@ -285,9 +311,9 @@ export function supersedeMemory(
       }
       if (
         expected &&
-        memoryLifecycleFingerprint(replacement) !== expected.replacementFingerprint
+        (replacement.repo !== expected.repo || replacement.repo !== current.repo)
       ) {
-        return staleSupersede(current.row_id);
+        return invalidScopeSupersede(current.row_id);
       }
       if (replacement.valid_to !== null) {
         return {
@@ -295,6 +321,20 @@ export function supersedeMemory(
           rowId: null,
           message: `Memory ${supersededBy} not found.`,
         };
+      }
+    }
+
+    if (expected) {
+      if (!replacement) return staleSupersede(current.row_id);
+      if (memoryLifecycleFingerprint(current) !== expected.oldFingerprint) {
+        return staleSupersede(current.row_id);
+      }
+      if (memoryLifecycleFingerprint(replacement) !== expected.replacementFingerprint) {
+        return staleSupersede(current.row_id);
+      }
+      if (replacement.row_id === current.row_id) return cycleSupersede(current.row_id);
+      if (wouldCreateSupersedeCycle(db, current.row_id, replacement.row_id)) {
+        return cycleSupersede(current.row_id);
       }
     }
 
@@ -337,5 +377,21 @@ function staleSupersede(rowId: number): SupersedeResult {
     status: "stale",
     rowId,
     message: `Memory ${rowId} or its replacement changed after the preview. Nothing was superseded; review both records again.`,
+  };
+}
+
+function invalidScopeSupersede(rowId: number): SupersedeResult {
+  return {
+    status: "invalid_scope",
+    rowId,
+    message: `Memory ${rowId} or its replacement is outside the previewed repository. Nothing was superseded; review both records again.`,
+  };
+}
+
+function cycleSupersede(rowId: number): SupersedeResult {
+  return {
+    status: "cycle",
+    rowId,
+    message: `Memory ${rowId} cannot be superseded because the replacement chain is cyclic, ambiguous or too long. Nothing was superseded.`,
   };
 }

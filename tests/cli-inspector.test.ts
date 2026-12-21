@@ -792,8 +792,8 @@ test("inspect supersede confirms, tombstones with history, and keeps the memory 
     const result = run(s.dbPath, s.project, ["inspect"], "supersede 2 3\ny\nrepos\nlist\nsearch yarn\nsearch yarn workspaces\nquit\n");
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Supersede memory 2 with memory 3 in proj\?/);
-    assert.match(result.stdout, /Old \(becomes historical\): #2 \[convention\] \(live, updated 1970-01-01\) Use yarn workspaces/);
-    assert.match(result.stdout, /Replacement \(stays live\): #3 \[convention\] \(live, updated 1970-01-01\) Use pnpm workspaces/);
+    assert.match(result.stdout, /Old \(becomes historical\): #2 \[convention\] \(live, updated 1970-01-01\)\n  Use yarn workspaces for the monorepo/);
+    assert.match(result.stdout, /Replacement \(stays live\): #3 \[convention\] \(live, updated 1970-01-01\)\n  Use pnpm workspaces for the monorepo/);
     assert.match(result.stdout, /Effect: the old memory stops appearing in recall, search and context output/);
     assert.match(result.stdout, /Type y to supersede, anything else to cancel:/);
     assert.match(result.stdout, /Superseded memory 2 with memory 3\. Recall, search and context no longer return the old memory; its row and history are preserved\./);
@@ -960,5 +960,76 @@ test("inspect consolidate and supersede sanitize terminal-unsafe text", () => {
     }
   } finally {
     s.cleanup();
+  }
+});
+
+test("inspect supersede preview shows complete old and replacement notes, terminal-safe", () => {
+  const longOld = `OLD_START ${"a".repeat(180)}\nsecond old line ${"b".repeat(180)}\nOLD_END_MARKER ${"\u001b[31m"}red${"\u0007"}`;
+  const longNew = `NEW_START ${"c".repeat(260)}\nsecond new line\nNEW_END_MARKER ${"\u001b[32m"}green${"\u0007"}`;
+  const s = setup([
+    { note: longOld, updatedAt: NOW - 40 },
+    { note: longNew, updatedAt: NOW - 30 },
+  ]);
+  try {
+    const result = run(s.dbPath, s.project, ["inspect"], "supersede 1 2\nn\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    const preview = result.stdout.slice(0, result.stdout.indexOf("Type y to supersede"));
+    assert.ok(preview.includes(`  OLD_START ${"a".repeat(180)}`), "the complete first old line is shown");
+    assert.ok(preview.includes(`  second old line ${"b".repeat(180)}`), "all old lines are shown, not a 100-character snippet");
+    assert.ok(preview.includes("  OLD_END_MARKER ?[31mred?"), "the end of the old note is shown, terminal-safe");
+    assert.ok(preview.includes(`  NEW_START ${"c".repeat(260)}`), "the complete replacement note is shown");
+    assert.ok(preview.includes("  second new line"));
+    assert.ok(preview.includes("  NEW_END_MARKER ?[32mgreen?"), "the end of the replacement note is shown, terminal-safe");
+    assert.doesNotMatch(result.stdout, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/, "no raw control characters reach the terminal");
+    assert.match(result.stdout, /Cancelled\. Nothing was superseded\./);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect supersede rechecks repository scope and missing replacement inside the write transaction", async () => {
+  for (const change of ["old-repo", "replacement-repo", "replacement-deleted"] as const) {
+    const s = setup([{ note: "Old memory note" }, { note: "New memory note" }]);
+    try {
+      const child = spawn(process.execPath, [tsxCli, join(ROOT, "src", "cli.ts"), "inspect"], {
+        cwd: s.project,
+        env: { ...process.env, FOSSEL_DB_PATH: s.dbPath },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+      const previewed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`preview timed out: ${stdout}\n${stderr}`)), 30_000);
+        child.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+          if (stdout.includes("Type y to supersede")) { clearTimeout(timer); resolve(); }
+        });
+      });
+      child.stdin.write("supersede 1 2\n");
+      await previewed;
+      const db = new Database(s.dbPath);
+      try {
+        if (change === "old-repo") db.prepare("UPDATE memories SET repo = 'other/repo' WHERE rowid = 1").run();
+        if (change === "replacement-repo") db.prepare("UPDATE memories SET repo = 'other/repo' WHERE rowid = 2").run();
+        if (change === "replacement-deleted") db.prepare("DELETE FROM memories WHERE rowid = 2").run();
+      } finally {
+        db.close();
+      }
+      child.stdin.write("y\nquit\n");
+      await new Promise<void>((resolve) => child.on("close", () => resolve()));
+      assert.equal(stderr, "");
+      if (change === "replacement-deleted") {
+        assert.match(stdout, /Memory 2 not found\. Nothing was superseded\./);
+      } else {
+        assert.match(stdout, /Memory 1 or its replacement is outside the previewed repository\. Nothing was superseded; review both records again\./);
+      }
+      assert.match(stdout, /Memory 1.*outside the previewed repository|Memory 2 not found/);
+      assert.equal(memoryRow(s.dbPath, 1).valid_to, null, `${change}: the old memory stays live`);
+    } finally {
+      s.cleanup();
+    }
   }
 });

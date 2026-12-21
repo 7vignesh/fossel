@@ -822,12 +822,18 @@ function supersedeTarget(
   return record;
 }
 
-function describeLifecycleRecord(record: MemoryLifecycleRecord, role: string): string {
+function describeLifecycleRecord(
+  record: MemoryLifecycleRecord,
+  role: string,
+  paint: Painter,
+): string[] {
   const state = record.valid_to === null ? "live" : `superseded ${isoDate(record.valid_to)}`;
-  return (
-    `${role}: #${record.row_id} [${safeOneLine(record.type, 30)}] (${state}, updated ${isoDate(record.updated_at)}) ` +
-    safeOneLine(record.note, 100)
-  );
+  return [
+    paint.bold(
+      `${role}: #${record.row_id} [${safeOneLine(record.type, 30)}] (${state}, updated ${isoDate(record.updated_at)})`,
+    ),
+    ...safeMultiline(record.note).map((line) => `  ${line}`),
+  ];
 }
 
 function cmdSupersedePreview(
@@ -878,8 +884,8 @@ function cmdSupersedePreview(
     paint.bold(
       `Supersede memory ${oldTarget.row_id} with memory ${newTarget.row_id} in ${safeOneLine(oldTarget.repo, 120)}?`,
     ),
-    describeLifecycleRecord(oldTarget, "Old (becomes historical)"),
-    describeLifecycleRecord(newTarget, "Replacement (stays live)"),
+    ...describeLifecycleRecord(oldTarget, "Old (becomes historical)", paint),
+    ...describeLifecycleRecord(newTarget, "Replacement (stays live)", paint),
     "Effect: the old memory stops appearing in recall, search and context output; its row, changelog and a supersedes link are kept. Nothing is deleted. If either memory changes before you confirm, nothing is written.",
     "Type y to supersede, anything else to cancel:",
   ];
@@ -900,6 +906,7 @@ function confirmSupersede(db: Database.Database, state: InspectorState, answer: 
       expected: {
         oldFingerprint: pending.oldFingerprint,
         replacementFingerprint: pending.newFingerprint,
+        repo: pending.repo,
       },
     });
   } catch (error) {
@@ -921,6 +928,9 @@ function confirmSupersede(db: Database.Database, state: InspectorState, answer: 
     case "not_found":
     case "replacement_not_found":
       return [`${terminalSafe(result.message)} Nothing was superseded.`];
+    case "invalid_scope":
+    case "cycle":
+      return [terminalSafe(result.message)];
   }
 }
 

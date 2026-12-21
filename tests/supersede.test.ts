@@ -178,6 +178,7 @@ test("supersedeMemory with expected fingerprints refuses after either record cha
       expected: {
         oldFingerprint: memoryLifecycleFingerprint(oldRecord),
         replacementFingerprint: memoryLifecycleFingerprint(newRecord),
+        repo: REPO,
       },
     };
   };
@@ -220,4 +221,131 @@ test("wouldCreateSupersedeCycle detects direct and chained back-references", () 
   ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(JSON.stringify({ changelog: [{ at: 1, action: "superseded", superseded_by: b }] }), c);
   assert.equal(wouldCreateSupersedeCycle(ctx.db, b, c), true, "C -> B closes the cycle");
   assert.equal(wouldCreateSupersedeCycle(ctx.db, c, b), false, "B does not lead back to C");
+});
+
+test("preview-bound supersession rechecks repository scope, eligibility and cycles inside the write transaction", () => {
+  const oldId = insertMemory(ctx.db, REPO, "preview old");
+  const newId = insertMemory(ctx.db, REPO, "preview new");
+  const record = (rowId: number) => getMemoryLifecycleRecord(ctx.db, rowId)!;
+  const expectedFor = () => ({
+    oldFingerprint: memoryLifecycleFingerprint(record(oldId)),
+    replacementFingerprint: memoryLifecycleFingerprint(record(newId)),
+    repo: REPO,
+  });
+  const unchanged = () => {
+    const oldRow = ctx.db.prepare("SELECT valid_to, metadata_json, repo FROM memories WHERE rowid = ?").get(oldId);
+    assert.equal((oldRow as { valid_to: number | null }).valid_to, null, "nothing is written on refusal");
+    assert.equal((oldRow as { metadata_json: string }).metadata_json, "{}");
+    assert.equal((ctx.db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes'").get() as { n: number }).n, 0);
+  };
+
+  // Expected repository mismatch (previewed repo does not match the records).
+  let result = supersedeMemory(ctx.db, { id: oldId, supersededBy: newId, expected: { ...expectedFor(), repo: "other/repo" } });
+  assert.equal(result.status, "invalid_scope");
+  unchanged();
+
+  // The replacement moved out of the previewed repository after preview.
+  const staleExpected = expectedFor();
+  ctx.db.prepare("UPDATE memories SET repo = 'other/repo' WHERE rowid = ?").run(newId);
+  result = supersedeMemory(ctx.db, { id: oldId, supersededBy: newId, expected: staleExpected });
+  assert.equal(result.status, "invalid_scope");
+  unchanged();
+  ctx.db.prepare("UPDATE memories SET repo = ? WHERE rowid = ?").run(REPO, newId);
+
+  // The old memory was superseded between preview and confirmation.
+  const eligibleExpected = expectedFor();
+  assert.equal(supersedeMemory(ctx.db, { id: oldId, supersededBy: newId }).status, "superseded");
+  const afterFirst = ctx.db.prepare("SELECT valid_to, metadata_json FROM memories WHERE rowid = ?").get(oldId);
+  result = supersedeMemory(ctx.db, { id: oldId, supersededBy: newId, expected: eligibleExpected });
+  assert.equal(result.status, "not_found", "a superseded id keeps the existing not_found outcome");
+  assert.match(result.message, new RegExp(`Memory ${oldId} not found\\.`));
+  assert.deepEqual(ctx.db.prepare("SELECT valid_to, metadata_json FROM memories WHERE rowid = ?").get(oldId), afterFirst, "nothing is written");
+
+  // A replacement whose chain reaches the old memory is refused inside the transaction.
+  const a = insertMemory(ctx.db, REPO, "cycle old");
+  const b = insertMemory(ctx.db, REPO, "cycle replacement");
+  ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(
+    JSON.stringify({ changelog: [{ at: 1, action: "superseded", superseded_by: a }] }),
+    b,
+  );
+  result = supersedeMemory(ctx.db, {
+    id: a,
+    supersededBy: b,
+    expected: {
+      oldFingerprint: memoryLifecycleFingerprint(record(a)),
+      replacementFingerprint: memoryLifecycleFingerprint(record(b)),
+      repo: REPO,
+    },
+  });
+  assert.equal(result.status, "cycle");
+  assert.equal((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(a) as { valid_to: number | null }).valid_to, null);
+  assert.equal((ctx.db.prepare("SELECT metadata_json FROM memories WHERE rowid = ?").get(a) as { metadata_json: string }).metadata_json, "{}");
+});
+
+test("cycle traversal fails closed on missing, ambiguous, cyclic and over-limit chains", () => {
+  const oldId = insertMemory(ctx.db, REPO, "old root");
+  const withMetadata = (note: string, metadata: string) => {
+    const id = insertMemory(ctx.db, REPO, note);
+    ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(metadata, id);
+    return id;
+  };
+  assert.equal(
+    wouldCreateSupersedeCycle(ctx.db, oldId, withMetadata("missing", JSON.stringify({ changelog: [{ action: "superseded", superseded_by: 987654 }] }))),
+    true,
+    "a missing chain record fails closed",
+  );
+  for (const [name, metadata] of [
+    ["malformed JSON", "{not-json"],
+    ["non-array changelog", JSON.stringify({ changelog: "nope" })],
+    ["non-object entry", JSON.stringify({ changelog: ["bad"] })],
+    ["non-numeric link", JSON.stringify({ changelog: [{ action: "superseded", superseded_by: "x" }] })],
+  ] as const) {
+    assert.equal(wouldCreateSupersedeCycle(ctx.db, oldId, withMetadata(name, metadata)), true, name);
+  }
+  const loopA = insertMemory(ctx.db, REPO, "loop a");
+  const loopB = insertMemory(ctx.db, REPO, "loop b");
+  ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(JSON.stringify({ changelog: [{ action: "superseded", superseded_by: loopB }] }), loopA);
+  ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(JSON.stringify({ changelog: [{ action: "superseded", superseded_by: loopA }] }), loopB);
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, oldId, loopA), true, "a loop among other records fails closed");
+
+  const chain: number[] = [];
+  for (let i = 0; i < 66; i += 1) chain.push(insertMemory(ctx.db, REPO, `chain ${i}`));
+  for (let i = 0; i < 65; i += 1) {
+    ctx.db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = ?").run(
+      JSON.stringify({ changelog: [{ action: "superseded", superseded_by: chain[i + 1] }] }),
+      chain[i],
+    );
+  }
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, oldId, chain[0]), true, "an over-limit chain fails closed");
+
+  const live = insertMemory(ctx.db, REPO, "live end");
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, oldId, live), false, "an acyclic live replacement is allowed");
+  const retired = withMetadata("retired end", JSON.stringify({ changelog: [{ action: "superseded" }] }));
+  assert.equal(wouldCreateSupersedeCycle(ctx.db, oldId, retired), false, "a retirement without replacement ends the chain");
+});
+
+test("non-preview supersession outcomes stay compatible for repeated actions and missing replacements", () => {
+  const oldId = insertMemory(ctx.db, REPO, "compat old");
+  const newId = insertMemory(ctx.db, REPO, "compat new");
+
+  const missingReplacement = supersedeMemory(ctx.db, { id: oldId, supersededBy: 999999 });
+  assert.equal(missingReplacement.status, "replacement_not_found");
+  assert.match(missingReplacement.message, /Memory 999999 not found\./);
+  const missingOld = supersedeMemory(ctx.db, { id: 888888 });
+  assert.equal(missingOld.status, "not_found");
+  assert.match(missingOld.message, /Memory 888888 not found\./);
+  assert.equal((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number | null }).valid_to, null);
+
+  const first = supersedeMemory(ctx.db, { id: oldId, supersededBy: newId });
+  assert.equal(first.status, "superseded");
+  assert.equal(first.rowId, oldId);
+  const rowBefore = ctx.db.prepare("SELECT valid_to, metadata_json FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number; metadata_json: string };
+
+  const repeat = supersedeMemory(ctx.db, { id: oldId, supersededBy: newId });
+  assert.equal(repeat.status, "not_found", "a superseded id is reported not found, as before");
+  assert.match(repeat.message, new RegExp(`Memory ${oldId} not found\\.`));
+  const rowsAfter = ctx.db.prepare("SELECT valid_to, metadata_json FROM memories WHERE rowid = ?").get(oldId) as { valid_to: number; metadata_json: string };
+  assert.deepEqual(rowsAfter, rowBefore, "repeating writes nothing");
+  assert.equal(JSON.parse(rowsAfter.metadata_json).changelog.length, 1, "no duplicate changelog entry");
+  assert.equal((ctx.db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes'").get() as { n: number }).n, 1, "no duplicate edge");
 });

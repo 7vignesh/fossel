@@ -290,8 +290,8 @@ test("supersede previews both records, cancels on anything but y, and reports EO
     const state = createInspectorState(REPO);
     const preview = send(ctx.db, state, `supersede ${oldId} ${newId}`).lines.join("\n");
     assert.match(preview, new RegExp(`Supersede memory ${oldId} with memory ${newId} in ${REPO}\\?`));
-    assert.match(preview, new RegExp(`Old \\(becomes historical\\): #${oldId}.*Old convention`));
-    assert.match(preview, new RegExp(`Replacement \\(stays live\\): #${newId}.*New convention`));
+    assert.match(preview, new RegExp(`Old \\(becomes historical\\): #${oldId} \\[[^\\]]+\\] \\(live, updated [^)]+\\)\\n  Old convention`));
+    assert.match(preview, new RegExp(`Replacement \\(stays live\\): #${newId} \\[[^\\]]+\\] \\(live, updated [^)]+\\)\\n  New convention`));
     assert.match(preview, /Type y to supersede, anything else to cancel:/);
     assert.ok(state.pendingSupersede);
     assert.match(send(ctx.db, state, "nope").lines[0], /Cancelled\. Nothing was superseded\./);
