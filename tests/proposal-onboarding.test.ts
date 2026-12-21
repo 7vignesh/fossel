@@ -422,9 +422,11 @@ test("doctor reports enabled, disabled and missing Codex prompt hooks without ch
     for (const args of [["doctor"], ["doctor", "--fix"]]) {
       const noHooks = runCli(s.subdir, args, s.env);
       assert.equal(noHooks.status, 0, noHooks.stderr);
-      assert.match(noHooks.stdout, /Topic recall: enabled \(repository configuration only; Codex hook execution and delivery are not verified\)/);
+      assert.match(noHooks.stdout, /Topic recall: enabled \(repository configuration only; Claude Code and Codex hook execution and delivery are not verified\)/);
       assert.match(noHooks.stdout, /No usable Codex UserPromptSubmit hook confirmed/);
       assert.match(noHooks.stdout, /fossel init --hooks --codex/);
+      assert.match(noHooks.stdout, /No usable Claude Code UserPromptSubmit hook confirmed/);
+      assert.match(noHooks.stdout, /fossel init --hooks --claude/);
       assert.deepEqual(readFileSync(config), bytes);
       assert.deepEqual(memoryRows(), before);
       assert.equal(existsSync(s.stateDir), false);

@@ -290,7 +290,7 @@ function runInit(options: {
         console.log(config.status === "written"
           ? `Enabled topic recall in ${config.path}.`
           : `Topic recall is already enabled in ${config.path}.`);
-        console.log("Topic recall requires Codex UserPromptSubmit hooks; from the repository root run `fossel init --hooks --codex` if needed, then review and trust the handlers in /hooks. Configuration does not verify execution or delivery; check it with `fossel doctor`.");
+        console.log("Topic recall works with Claude Code and Codex UserPromptSubmit hooks. From the repository root run `fossel init --hooks --claude` or `fossel init --hooks --codex` for the clients you use, then review and trust the handlers in /hooks. Configuration does not verify execution or delivery; check it with `fossel doctor`.");
       }
     }
   }
@@ -391,20 +391,25 @@ function gatherDoctorReport(): DoctorReport {
   lines.push(...renderClientConfigs(inspectMcpConfigs(configOptions), hookConfigs));
   const enabled = topicRecallEnabled(process.cwd());
   lines.push(enabled
-    ? "Topic recall: enabled (repository configuration only; Codex hook execution and delivery are not verified)."
+    ? "Topic recall: enabled (repository configuration only; Claude Code and Codex hook execution and delivery are not verified)."
     : "Topic recall: disabled (default off; enable with `fossel init --topic-recall`).");
   if (enabled) {
     const root = repositoryRoot(process.cwd());
     const repoHooks = root === process.cwd() ? hookConfigs : inspectHookConfigs({ cwd: root });
-    const promptHooks = repoHooks.filter((config) => {
-      const platform = config.eventPlatforms?.UserPromptSubmit ?? "all";
-      return config.client === "codex" && config.status !== "disabled" &&
-        config.events?.includes("UserPromptSubmit") &&
-        (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
-    });
-    lines.push(promptHooks.length
-      ? `Codex UserPromptSubmit hook configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
-      : "No usable Codex UserPromptSubmit hook confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks --codex` if needed, then review and trust /hooks. Inline TOML, plugin and system hooks are not inventoried.");
+    for (const [client, label, missingNote] of [
+      ["codex", "Codex", "Inline TOML, plugin and system hooks are not inventoried."],
+      ["claude", "Claude Code", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
+    ] as const) {
+      const promptHooks = repoHooks.filter((config) => {
+        const platform = config.eventPlatforms?.UserPromptSubmit ?? "all";
+        return config.client === client && config.status !== "disabled" &&
+          config.events?.includes("UserPromptSubmit") &&
+          (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
+      });
+      lines.push(promptHooks.length
+        ? `${label} UserPromptSubmit hook configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
+        : `No usable ${label} UserPromptSubmit hook confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust /hooks. ${missingNote}`);
+    }
   }
 
   lines.push(...gatherHandoffDiagnostics(db, process.cwd()));

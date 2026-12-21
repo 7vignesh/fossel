@@ -39,5 +39,10 @@
 <code-block lang="bash">claude mcp add --env FOSSEL_WORKSPACE=/absolute/path/to/project fossel -- npx -y fossel</code-block>
 <p>A fixed path only suits local or project scope. For user scope, leave it unset.</p>
 
+<h2>Optional project hooks and working memory</h2>
+<p>Hooks are optional and separate from MCP registration. From the repository root, <code>fossel init --hooks --claude --no-mcp</code> writes project handlers to <code>.claude/settings.json</code> for <code>SessionStart</code>, <code>UserPromptSubmit</code> and <code>Stop</code>. Review and explicitly trust them in Claude Code's hook UI or <code>/hooks</code>; configuration alone does not prove trust, execution or delivery. <code>fossel doctor</code> reports project and user standalone hook configuration and the repository-root opt-ins, but does not run handlers or repair configuration.</p>
+<p>With <code>{"topicRecall": true}</code> in the repository-root <code>.fossel/config.json</code>, Claude Code uses the shared first-prompt relevance gate and later topic-aware recall, session dedupe, bounded output, delivered-only access tracking and fail-open behavior. With <code>{"startupHandoff": true, "startupHandoffMaxAgeHours": 48}</code>, a fresh Claude Code startup appends the active eligible handoff in its own untrusted-data block after durable memories; stale or invalid settings suppress it, and resume/compact with saved state inject nothing. Fossel never reads Claude Code transcripts or persists raw prompts. The strict rollback-anchor fallback remains Codex-only because Claude Code's documented <code>UserPromptSubmit</code> can also fire on automatic turns.</p>
+<p class="note">Fixture-tested only in this round: Claude Code was not installed on the machine that verified this parity work. The <a href="https://github.com/7vignesh/fossel/blob/main/examples/claude-code-parity-acceptance.md">Claude Code parity acceptance runbook</a> gives a disposable local-build procedure and separates fixture evidence from any later live client evidence.</p>
+
 <h2>Remove</h2>
 <code-block lang="bash">claude mcp remove fossel</code-block>

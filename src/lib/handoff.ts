@@ -372,7 +372,7 @@ export function formatHandoffForAgent(
   return lines.join("\n");
 }
 
-/** Repository-scoped, default-off opt-in for Codex SessionStart handoff delivery. */
+/** Repository-scoped, default-off opt-in for Claude Code and Codex SessionStart handoff delivery. */
 export function startupHandoffEnabled(cwd: string): boolean {
   return repositoryConfigFlag(cwd, STARTUP_HANDOFF_CONFIG_KEY);
 }
@@ -418,8 +418,9 @@ export function isHandoffStale(handoff: StoredHandoff, hours: number, now: numbe
 }
 
 /**
- * Render the handoff for Codex SessionStart: the same bounded, untrusted-framed
- * working state as `get_handoff`, with its update time, never a physical path.
+ * Render the handoff for Claude Code and Codex SessionStart: the same bounded,
+ * untrusted-framed working state as `get_handoff`, with its update time, never
+ * a physical path.
  */
 export function formatHandoffForStartup(
   handoff: StoredHandoff,

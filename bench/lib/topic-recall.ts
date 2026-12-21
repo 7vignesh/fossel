@@ -1,10 +1,10 @@
 /**
- * Deterministic evaluation of opt-in Codex topic-aware recall (#235).
+ * Deterministic evaluation of opt-in Claude Code and Codex topic-aware recall (#235).
  *
- * Each scenario is one fresh Codex session against its own temporary database
- * and project directory with `.fossel/config.json` = {"topicRecall": true}:
+ * Each scenario is one fresh session against its own temporary database and
+ * project directory with `.fossel/config.json` = {"topicRecall": true}:
  * SessionStart, a first substantive prompt (first-prompt recall), then later
- * prompts (topic recall). Steps go through the real `runHook` Codex path with a
+ * prompts (topic recall). Steps go through the real `runHook` client path with a
  * fixed clock; delivered notes are read from the session's shownMemoryIds, so
  * the evaluation measures exactly what the hook would inject. No model, no
  * network, and no runtime behavior is changed.
@@ -47,6 +47,8 @@ export interface TopicDataset {
   notes: Record<string, string>;
   scenarios: TopicScenario[];
 }
+
+export type TopicRecallClient = "claude" | "codex";
 
 /** "already-shown": every expected note that was not delivered had been injected
  * earlier in the session, so session dedupe (not the gate) suppressed it. */
@@ -112,7 +114,7 @@ function seed(db: Database.Database, repo: string, dataset: TopicDataset): Map<n
   return labels;
 }
 
-function runScenario(dataset: TopicDataset, scenario: TopicScenario): { startup: string[]; steps: StepResult[] } {
+function runScenario(dataset: TopicDataset, scenario: TopicScenario, client: TopicRecallClient): { startup: string[]; steps: StepResult[] } {
   const dir = mkdtempSync(join(tmpdir(), "fossel-topic-eval-"));
   const project = join(dir, "topic-eval");
   const stateDir = join(dir, "state");
@@ -123,13 +125,16 @@ function runScenario(dataset: TopicDataset, scenario: TopicScenario): { startup:
     runMigrations(db);
     const repo = resolveRepo(project, db).canonical;
     const labels = seed(db, repo, dataset);
-    const shown = (): number[] => loadHookState(SESSION, project, join(stateDir, "codex"))?.shownMemoryIds ?? [];
+    const shown = (): number[] => loadHookState(SESSION, project, client === "codex" ? join(stateDir, "codex") : stateDir)?.shownMemoryIds ?? [];
     let turn = 0;
     const hook = (event: string, extra: Record<string, unknown>) => {
       turn += 1;
+      const payload = client === "codex"
+        ? { session_id: SESSION, cwd: project, hook_event_name: event, model: "eval", ...extra }
+        : { session_id: SESSION, cwd: project, hook_event_name: event, ...(event === "SessionStart" ? { source: "startup" } : { prompt: extra.prompt }) };
       runHook({
-        eventArg: `codex:${event}`,
-        payload: { session_id: SESSION, cwd: project, hook_event_name: event, model: "eval", ...extra },
+        eventArg: `${client}:${event}`,
+        payload,
         db,
         stateDir,
         now: BASE + turn,
@@ -145,7 +150,7 @@ function runScenario(dataset: TopicDataset, scenario: TopicScenario): { startup:
     const startup = deliveredSince([]);
     const steps: StepResult[] = scenario.steps.map((step, index) => {
       const before = shown();
-      hook("UserPromptSubmit", { turn_id: `turn-${turn + 1}`, prompt: step.prompt });
+      hook("UserPromptSubmit", { ...(client === "codex" ? { turn_id: `turn-${turn + 1}` } : {}), prompt: step.prompt });
       const delivered = deliveredSince(before);
       const allowed = step.allow ?? [];
       const earlier = new Set(before.map(label));
@@ -179,13 +184,17 @@ function runScenario(dataset: TopicDataset, scenario: TopicScenario): { startup:
 }
 
 export function evaluateTopicRecall(dataset: TopicDataset): TopicEvaluation {
+  return evaluateTopicRecallForClient(dataset, "codex");
+}
+
+export function evaluateTopicRecallForClient(dataset: TopicDataset, client: TopicRecallClient): TopicEvaluation {
   // Keyword-only retrieval keeps results independent of the local machine.
   delete process.env.FOSSEL_EMBEDDINGS;
   delete process.env.FOSSEL_EMBEDDER_CMD;
   const steps: StepResult[] = [];
   let startupDelivered: string[] = [];
   for (const scenario of dataset.scenarios) {
-    const result = runScenario(dataset, scenario);
+    const result = runScenario(dataset, scenario, client);
     if (startupDelivered.length === 0) startupDelivered = result.startup;
     steps.push(...result.steps);
   }
