@@ -196,6 +196,8 @@ function renderPage({ page, body, groups, prev, next, fontsHref }) {
   <title>${escapeHtml(title)} - Fossel docs</title>
   <meta name="description" content="${escapeHtml(page.description)}" />
   <script>${THEME_SCRIPT}</script>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="${escapeHtml(fontsHref)}" rel="stylesheet">
