@@ -1052,7 +1052,7 @@
           <div class="pane-label">Session <strong data-lifecycle-agent>claude-code</strong></div>
           <div class="transcript" aria-live="polite">
             <div class="transcript-user" data-lifecycle-user>Remember: JWT in localStorage.</div>
-            <div class="transcript-tool" data-lifecycle-tool><span class="accent">remember</span>({ note: "JWT in localStorage" })</div>
+            <div class="transcript-tool" data-lifecycle-tool>remember({ note: "JWT in localStorage" })</div>
             <div class="transcript-result" data-lifecycle-output>Stored memory 1 (convention).</div>
           </div>
         </div>
@@ -1066,7 +1066,7 @@
             </li>
           </ul>
           <div class="event-log" data-lifecycle-log>
-            <p><span class="accent">created</span> #1</p>
+            <p>created #1</p>
           </div>
         </div>
       </div>
@@ -1800,17 +1800,15 @@ function node(tag, className, text) {
       logEl.appendChild(node('p', '', 'Simulation reset. Nothing stored.'));
     } else {
       state.log.forEach(function (line) {
-        var p = node('p');
-        p.innerHTML = line;
-        logEl.appendChild(p);
+        logEl.appendChild(node('p', '', String(line).replace(/<[^>]*>/g, '')));
       });
     }
   }
 
   function setTranscript(user, tool, output) {
     userEl.textContent = user;
-    toolEl.innerHTML = tool;
-    outputEl.innerHTML = output;
+    toolEl.textContent = String(tool).replace(/<[^>]*>/g, '');
+    outputEl.textContent = String(output).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   }
 
   function write() {
