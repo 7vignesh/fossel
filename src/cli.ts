@@ -30,7 +30,13 @@ import {
 } from "./lib/handoff.js";
 import { formatAge } from "./lib/source-agent.js";
 import { gatherHandoffDiagnostics } from "./lib/handoff-diagnostics.js";
-import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } from "./lib/proposal-capture.js";
+import {
+  AGENTIC_REPOSITORY_OPT_INS,
+  installRepositoryConfig,
+  repositoryConfigFlag,
+  repositoryRoot,
+  type RepositoryConfigOptIns,
+} from "./lib/proposal-capture.js";
 import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
@@ -154,6 +160,7 @@ function runInit(options: {
   clients?: HookClient[];
   captureProposals?: boolean;
   topicRecall?: boolean;
+  agentic?: boolean;
 }): void {
   const dbPath = resolveDbPath();
   initDb(dbPath);
@@ -245,12 +252,14 @@ function runInit(options: {
     }
   }
 
+  let installedHookFiles: string[] = [];
   if (options.hooks) {
     const hookResult = installHookConfigs({
       cwd: process.cwd(),
       global: options.global,
       clients: options.clients,
     });
+    installedHookFiles = hookResult.written;
     if (hookResult.usedNpx) {
       console.log("");
       console.log(
@@ -271,26 +280,55 @@ function runInit(options: {
     }
   }
 
-  if (options.captureProposals || options.topicRecall) {
+  const hookInstallStatus = (): string => {
+    if (!options.hooks) {
+      return "No hooks were installed or trusted by this command; run `fossel init --hooks --claude` or `fossel init --hooks --codex` from the repository root, then review and trust the handlers in the client.";
+    }
+    if (installedHookFiles.length > 0) {
+      const trustNote = options.clients?.includes("codex")
+        ? " Review and trust them in the client (Codex: /hooks)."
+        : " Codex hooks are opt-in; add `--hooks --codex` if you want them, then review and trust them in /hooks.";
+      return `Hooks were installed in this command in ${installedHookFiles.join(", ")}. Installation is not trust or execution.${trustNote}`;
+    }
+    return "No new hook files were written by this command; existing hook configuration is not verified or trusted. Review and trust the handlers in the client.";
+  };
+
+  if (options.agentic || options.captureProposals || options.topicRecall) {
     const optIns: RepositoryConfigOptIns = {};
+    if (options.agentic) Object.assign(optIns, AGENTIC_REPOSITORY_OPT_INS);
     if (options.captureProposals) optIns.captureProposals = true;
     if (options.topicRecall) optIns.topicRecall = true;
     const config = installRepositoryConfig(process.cwd(), optIns);
     console.log("");
     if (config.status === "skipped") {
       console.log(`Warning: ${config.message}`);
+      if (options.agentic) {
+        console.log("Agentic onboarding was not changed; fix the repository configuration or path issue above and re-run.");
+      }
+    } else if (options.agentic) {
+      console.log(config.status === "written"
+        ? `Enabled agentic onboarding in ${config.path}.`
+        : `Agentic onboarding is already enabled in ${config.path}.`);
+      console.log("Repository settings enabled (unrelated keys and existing freshness limits are preserved):");
+      console.log("- captureProposals: Claude Code and Codex Stop hooks can queue durable knowledge or explicit correction proposals for review in `fossel inspect`.");
+      console.log("- captureHandoffs: Claude Code and Codex Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff).");
+      console.log("- topicRecall: Claude Code and Codex later substantive prompts can recall relevant memories (UserPromptSubmit hook).");
+      console.log("- startupHandoff: a fresh Claude Code or Codex SessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
+      console.log("Configuration opt-ins do not install or trust hooks by themselves.");
+      console.log(`Hook status: ${hookInstallStatus()} Cursor and Kiro keep their existing behavior for these repository capabilities.`);
+      console.log("The `--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory changes. Normal init MCP configuration is separate: detected clients receive the normal Fossel server entry unless `--no-mcp` is given, and the five core tools remain the default. To let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
     } else {
       if (options.captureProposals) {
         console.log(config.status === "written"
           ? `Enabled proposal capture in ${config.path}.`
           : `Proposal capture is already enabled in ${config.path}.`);
-        console.log("Capture works with Claude Code and Codex Stop hooks; review pending proposals with `fossel inspect`.");
+        console.log(`Capture works with Claude Code and Codex Stop hooks; review pending proposals with \`fossel inspect\`. ${hookInstallStatus()}`);
       }
       if (options.topicRecall) {
         console.log(config.status === "written"
           ? `Enabled topic recall in ${config.path}.`
           : `Topic recall is already enabled in ${config.path}.`);
-        console.log("Topic recall works with Claude Code and Codex UserPromptSubmit hooks. From the repository root run `fossel init --hooks --claude` or `fossel init --hooks --codex` for the clients you use, then review and trust the handlers in /hooks. Configuration does not verify execution or delivery; check it with `fossel doctor`.");
+        console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
       }
     }
   }
@@ -392,7 +430,11 @@ function gatherDoctorReport(): DoctorReport {
   const enabled = topicRecallEnabled(process.cwd());
   lines.push(enabled
     ? "Topic recall: enabled (repository configuration only; Claude Code and Codex hook execution and delivery are not verified)."
-    : "Topic recall: disabled (default off; enable with `fossel init --topic-recall`).");
+    : "Topic recall: disabled (default off; enable with `fossel init --topic-recall` or `fossel init --agentic`).");
+  const proposalCapture = repositoryConfigFlag(process.cwd(), "captureProposals");
+  lines.push(proposalCapture
+    ? "Proposal capture: enabled (repository configuration only; Claude Code and Codex Stop hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`)."
+    : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).");
   if (enabled) {
     const root = repositoryRoot(process.cwd());
     const repoHooks = root === process.cwd() ? hookConfigs : inspectHookConfigs({ cwd: root });
@@ -507,6 +549,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--codex",
     "--capture-proposals",
     "--topic-recall",
+    "--agentic",
   ],
   doctor: ["--fix"],
   stats: [],
@@ -866,7 +909,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -914,6 +957,7 @@ async function main(): Promise<void> {
         clients: parseHookClients(args),
         captureProposals: parseFlag(args, "capture-proposals"),
         topicRecall: parseFlag(args, "topic-recall"),
+        agentic: parseFlag(args, "agentic"),
       });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });
