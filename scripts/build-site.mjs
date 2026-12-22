@@ -229,6 +229,10 @@ ${renderSidebar(groups, page.slug)}
   <main class="docs-main">
     <article class="docs-article">
       <h1>${escapeHtml(page.title)}</h1>
+      <div class="release-strip docs-release">
+        <span><span class="release-tag published">3.3.0</span> published on npm.</span>
+        <span><span class="release-tag unreleased">Unreleased</span> items are on main for the next release.</span>
+      </div>
 ${body}
 ${renderPager(prev, next)}
     </article>

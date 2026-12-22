@@ -272,6 +272,39 @@
     .text-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
     .text-link:hover { color: var(--accent-hi); }
     .icon { flex-shrink: 0; }
+    .release-strip {
+      border-bottom: 1px solid var(--divider);
+      background: var(--surface);
+      padding-block: var(--space-2);
+      font-family: var(--font-body);
+      font-size: var(--text-xs);
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+    .release-strip > .container { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+    .release-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: var(--space-px) var(--space-2);
+      border: 1px solid var(--border-hi);
+      border-radius: var(--radius-full);
+      font-family: var(--font-body);
+      font-size: var(--text-xs);
+      line-height: 1.4;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .release-tag.unreleased { border-color: var(--accent); color: var(--accent); }
+    .release-tag.published { border-color: var(--success); color: var(--success); }
+    .release-groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-8) var(--space-10); }
+    .release-group { border-top: 1px solid var(--divider); padding-top: var(--space-4); min-width: 0; }
+    .release-group h3 { font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: var(--text-lg); margin-bottom: var(--space-3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+    .release-list { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--text-muted); line-height: 1.55; }
+    .release-list li { padding-left: var(--space-4); position: relative; }
+    .release-list li::before { content: ''; position: absolute; left: 0; top: 0.6em; width: 5px; height: 1px; background: var(--border-hi); }
+    .release-list code { color: var(--text); }
+    .tools-release { margin-top: var(--space-3); font-size: var(--text-xs); color: var(--text-muted); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+    .tool[data-release="unreleased"] { border-style: dashed; }
 
     /* ─────────── nav ─────────── */
     nav {
@@ -373,23 +406,6 @@
       align-items: center;
     }
     .intro-copy { min-width: 0; }
-    .ann {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--space-2);
-      padding: var(--space-1) var(--space-3);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-full);
-      background: var(--surface);
-      font-size: var(--text-xs);
-      color: var(--text-muted);
-      margin-bottom: var(--space-5);
-      max-width: 100%;
-      text-decoration: none;
-      transition: border-color var(--transition), color var(--transition);
-    }
-    .ann:hover { border-color: var(--border-hi); color: var(--text); }
-    .ann { white-space: nowrap; }
     .hero h1 {
       font-family: var(--font-display);
       font-style: italic;
@@ -601,7 +617,6 @@
     .memory-item-status { color: var(--accent); }
     .memory-item[data-status="historical"] .memory-item-status { color: var(--text-muted); }
     .memory-item-text { display: block; font-size: var(--text-sm); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .memory-item-tags { display: block; margin-top: var(--space-1); font-size: var(--text-xs); color: var(--text-muted); }
     .empty-state { padding: var(--space-6) var(--space-4); color: var(--text-muted); font-size: var(--text-sm); }
     .inspector-detail { padding: var(--space-5); min-width: 0; }
     .inspector-detail h3 { font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: var(--text-xl); margin-bottom: var(--space-3); }
@@ -652,11 +667,11 @@
     .stats-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
     /* types + updates */
-    .types-grid, .updates-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-8) var(--space-10); }
-    .type-item, .update-item { border-top: 1px solid var(--divider); padding-top: var(--space-4); min-width: 0; }
-    .type-item h3, .update-item h3 { font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: var(--text-lg); margin-bottom: var(--space-2); }
-    .type-item p, .update-item p { font-size: var(--text-sm); color: var(--text-muted); line-height: 1.6; }
-    .type-item p code, .update-item p code { color: var(--accent); }
+    .types-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-8) var(--space-10); }
+    .type-item { border-top: 1px solid var(--divider); padding-top: var(--space-4); min-width: 0; }
+    .type-item h3 { font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: var(--text-lg); margin-bottom: var(--space-2); }
+    .type-item p { font-size: var(--text-sm); color: var(--text-muted); line-height: 1.6; }
+    .type-item p code { color: var(--accent); }
 
     /* install */
     .split {
@@ -832,7 +847,7 @@
       .nav-open .nav-links { display: flex; }
       .nav-links a { padding: var(--space-3) 0; border-bottom: 1px solid var(--divider); font-size: var(--text-base); }
       .nav-links a:last-child { border-bottom: 0; }
-      .compare-grid, .types-grid, .updates-grid { grid-template-columns: minmax(0, 1fr); }
+      .compare-grid, .types-grid, .release-groups { grid-template-columns: minmax(0, 1fr); }
       .inspector-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
       .inspector-toolbar .field:first-child { grid-column: 1 / -1; }
       .tool-grid { grid-template-columns: minmax(0, 1fr); }
@@ -898,13 +913,20 @@
   </div>
 </nav>
 
+<div class="release-strip">
+  <div class="container">
+    <span><span class="release-tag published">3.3.0</span> published on npm.</span>
+    <span><span class="release-tag unreleased">Unreleased</span> items are on main for the next release.</span>
+  </div>
+</div>
+
 <!-- ─────────── hero ─────────── -->
 <section class="hero">
   <div class="container">
     <div class="intro-grid">
       <div class="intro-copy">
         <h1>Local memory for every repo.</h1>
-        <p class="hero-sub">Local-first MCP memory.</p>
+        <p class="hero-sub">Local-first MCP memory for coding agents.</p>
         <div class="hero-actions">
           <a href="#install" class="btn btn-accent">
             <i data-lucide="terminal" width="14" height="14"></i> Install
@@ -925,7 +947,8 @@
 
       <div class="session" aria-label="Example Fossel context returned in a coding session">
         <div class="session-head">
-          <span>acme/storefront</span>
+          <span>Sample session</span>
+          <code>acme/storefront</code>
         </div>
         <div class="session-body">
           <div class="turn">
@@ -1002,7 +1025,7 @@
   <div class="container">
     <div class="section-head">
       <h2>One memory, across every agent.</h2>
-      <p>Save in one client, recall in another. Follow one fact.</p>
+      <p>Published 3.3.0 behavior. Save in one client; follow one simulated fact through recall, merge, supersede and drift.</p>
     </div>
 
     <div class="panel" id="lifecycle-demo">
@@ -1078,7 +1101,7 @@
       <figure class="hairline-figure" aria-labelledby="hairline-caption">
         <div class="hairline-plate-wrap">
           <div class="hairline-meta">
-            <span>memory cabinet</span>
+            <span>Memory cabinet</span>
             <span class="hairline-read" id="hl-memory-read">rest</span>
           </div>
           <div id="hl-memory-stage" data-hairline="memory-cabinet"></div>
@@ -1089,7 +1112,7 @@
           <output id="hl-memory-value" for="hl-memory-slider" class="tabular-nums">16</output>
           <button type="button" class="seg-btn" id="hl-memory-play" aria-pressed="false">Play tour</button>
         </div>
-        <figcaption id="hairline-caption">Pointer or Lift. <a href="/hairline-memory-cabinet.html">Open full size</a>.</figcaption>
+        <figcaption id="hairline-caption">Interactive memory cabinet: move the pointer over a slab or drag Lift. <a href="/hairline-memory-cabinet.html">Open full size</a>.</figcaption>
       </figure>
     </div>
   </div>
@@ -1100,7 +1123,7 @@
   <div class="container">
     <div class="section-head">
       <h2>Try the inspector.</h2>
-      <p>Simulated playground on sample repo memories.</p>
+      <p><span class="release-tag unreleased">Unreleased</span> Simulated preview of the upcoming <code>retire</code> action on sample repo memories.</p>
     </div>
 
     <div class="panel" id="inspector-demo">
@@ -1213,7 +1236,7 @@
         <div class="stat-lbl">cloud calls</div>
       </div>
       <div class="stat">
-        <div class="stat-num"><em>920</em></div>
+        <div class="stat-num"><em>922</em></div>
         <div class="stat-lbl">tests · CI gated</div>
       </div>
       <div class="stat">
@@ -1221,7 +1244,7 @@
         <div class="stat-lbl">core MCP tools · 20 in all</div>
       </div>
     </div>
-    <p class="stats-note">Node 22 on i5-1135G7. <a href="/docs/architecture-benchmarks/">Method and limits</a>.</p>
+    <p class="stats-note">Node 22 on i5-1135G7. Tool count is unreleased main (20); published 3.3.0 exposes 18. <a href="/docs/architecture-benchmarks/">Method and limits</a>.</p>
   </div>
 </section>
 
@@ -1264,27 +1287,30 @@
 <section id="whats-new" class="section-pad">
   <div class="container">
     <div class="section-head">
-      <h2>Recent additions.</h2>
-
+      <h2>Published in 3.3.0, and next.</h2>
+      <p>What ships today, and what is on main for the following release.</p>
     </div>
-    <div class="updates-grid">
-      <article class="update-item">
-        <h3>Identifiers</h3>
-        <p>Entity matching boosts paths, packages and functions.</p>
-      </article>
-      <article class="update-item">
-        <h3>Cleanup</h3>
-        <p>Flags stale, redundant and contradicted entries.</p>
-      </article>
-      <article class="update-item">
-        <h3>Git drift</h3>
-        <p>Changed files mark memories stale.</p>
-      </article>
-      <article class="update-item">
-        <h3>Portable data</h3>
-        <p>Turning on <code>FOSSEL_EMBEDDINGS=1</code> fuses in built-in local vectors: no model, no network. You can point <code>FOSSEL_EMBEDDER_CMD</code> at your own embedding command.</p>
-      </article>
-    </div>  </div>
+    <div class="release-groups">
+      <div class="release-group">
+        <h3>In published 3.3.0 <span class="release-tag published">3.3.0</span></h3>
+        <ul class="release-list">
+          <li>Three-tier FTS5, optional built-in or external vectors, entity matching and access-aware ranking.</li>
+          <li>Turning on <code>FOSSEL_EMBEDDINGS=1</code> fuses in built-in local vectors: no model, no network. You can point <code>FOSSEL_EMBEDDER_CMD</code> at your own embedding command.</li>
+          <li>Memory types, merging, conflict review, supersede, export/import and git-drift advisories.</li>
+          <li>MCP proposals plus <code>fossel inspect</code> review, decision history and pending-note revision; init hooks for Claude Code, Cursor and Kiro.</li>
+        </ul>
+      </div>
+      <div class="release-group">
+        <h3>Unreleased on main <span class="release-tag unreleased">Next release</span></h3>
+        <ul class="release-list">
+          <li>Local handoffs: CLI, opt-in MCP tools, startup delivery and Stop-hook capture.</li>
+          <li>Topic recall for Claude Code and Codex, with <code>explain --topic-recall</code> and doctor diagnostics.</li>
+          <li>Inspector <code>consolidate</code>, <code>history</code>, <code>retire</code>, <code>proposal-next</code> and correction proposals with <code>supersedes_id</code>.</li>
+          <li>Agentic onboarding with <code>fossel init --agentic</code> and the offline end-to-end evaluation.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
 </section>
 
 <!-- ─────────── install ─────────── -->
@@ -1394,8 +1420,10 @@ remember: API base is /api/v2</pre>
   <div class="container">
     <div class="section-head">
       <h2>Tools on tap.</h2>
-      <p><code>remember</code> and <code>get_context</code> cover most days; five core tools by default, <code>FOSSEL_TOOLS=all</code> for all 20.</p>
+      <p><code>remember</code> and <code>get_context</code> cover most days; five core tools by default, <code>FOSSEL_TOOLS=all</code> for all 20 on main.</p>
     </div>
+
+    <p class="tools-release"><span class="release-tag published">3.3.0</span> exposes 18 tools. <span class="release-tag unreleased">Unreleased</span> adds <code>get_handoff</code> and <code>save_handoff</code> to reach 20.</p>
 
     <div class="tool-grid" role="group" aria-label="Fossel MCP tools">
       <button type="button" class="tool" data-tool="remember" aria-pressed="true"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">remember</span><span class="tool-status core">core</span></button>
@@ -1404,8 +1432,8 @@ remember: API base is /api/v2</pre>
       <button type="button" class="tool" data-tool="supersede_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">supersede_memory</span><span class="tool-status core">core</span></button>
       <button type="button" class="tool" data-tool="delete_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">delete_memory</span><span class="tool-status core">core</span></button>
       <button type="button" class="tool" data-tool="propose_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">propose_memory</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="get_handoff" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">get_handoff</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="save_handoff" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">save_handoff</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="get_handoff" data-release="unreleased" title="Unreleased on main" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">get_handoff</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="save_handoff" data-release="unreleased" title="Unreleased on main" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">save_handoff</span><span class="tool-status">all</span></button>
       <button type="button" class="tool" data-tool="consolidate_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">consolidate_memory</span><span class="tool-status">all</span></button>
       <button type="button" class="tool" data-tool="export_memories" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">export_memories</span><span class="tool-status">all</span></button>
       <button type="button" class="tool" data-tool="import_memories" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">import_memories</span><span class="tool-status">all</span></button>
@@ -1686,7 +1714,8 @@ const TOOL_INFO = {
     nameEl.textContent = name;
     descEl.textContent = info.desc;
     exampleEl.innerHTML = info.example;
-    tagEl.textContent = info.tag;
+    var unreleased = name === 'get_handoff' || name === 'save_handoff';
+    tagEl.textContent = info.tag + (unreleased ? ' (unreleased)' : '');
     tagEl.classList.toggle('muted', info.tag !== 'core');
     buttons.forEach(function (btn) {
       btn.setAttribute('aria-pressed', String(btn.getAttribute('data-tool') === name));
@@ -1907,7 +1936,7 @@ function node(tag, className, text) {
     },
     tools: {
       title: 'Thin tool surface',
-      html: '<p>The server loads five core tools by default: <code>remember</code>, <code>get_context</code>, <code>search_memory</code>, <code>supersede_memory</code> and <code>delete_memory</code>. Set <code>FOSSEL_TOOLS=all</code> to expose all 20, or add one optional tool to the core set.</p><ul><li>Optional tools include <code>propose_memory</code>, handoffs, consolidation, dedupe, export and import.</li><li>Tools stay thin and return text content; failures come back as <code>isError: true</code>.</li></ul>',
+      html: '<p>The server loads five core tools by default: <code>remember</code>, <code>get_context</code>, <code>search_memory</code>, <code>supersede_memory</code> and <code>delete_memory</code>. Published 3.3.0 exposes 18 tools with <code>FOSSEL_TOOLS=all</code>; unreleased main adds <code>get_handoff</code> and <code>save_handoff</code>.</p><ul><li>Optional tools include <code>propose_memory</code>, handoffs, consolidation, dedupe, export and import.</li><li>Tools stay thin and return text content; failures come back as <code>isError: true</code>.</li></ul>',
       path: 'Files: <code>src/tools/</code>, <code>src/lib/tool-surface.ts</code>'
     },
     write: {
@@ -1922,7 +1951,7 @@ function node(tag, className, text) {
     },
     store: {
       title: 'Local store',
-      html: '<p>One SQLite database in WAL mode holds memories, FTS5 index, edges, repo aliases, file references and optional vectors. Named migrations run on startup.</p><ul><li><code>supersede_memory</code> sets <code>valid_to</code>; live reads filter on <code>valid_to IS NULL</code> while history survives.</li><li>Export produces versioned JSON without embeddings; import is additive and idempotent.</li></ul>',
+      html: '<p>One SQLite database in WAL mode holds memories, FTS5 index, edges, repo aliases, file references and optional vectors. Named migrations run on startup.</p><ul><li><code>supersede_memory</code> sets <code>valid_to</code>; live reads filter on <code>valid_to IS NULL</code> while history survives.</li><li>Export produces versioned JSON without embeddings; import is additive and idempotent.</li><li>Unreleased main adds repository handoff metadata in its own table; handoffs never enter recall, search or export.</li></ul>',
       path: 'Files: <code>src/db/client.ts</code>, <code>src/db/migrate.ts</code>, <code>src/lib/portability.ts</code>'
     }
   };

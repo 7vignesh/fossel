@@ -79,3 +79,27 @@ test("docs keep shared tokens, reduced motion, and accessible focus states", () 
   assert.doesNotMatch(docs, /transition:\s*all/);
   assert.doesNotMatch(docs, /text-transform:\s*uppercase/);
 });
+
+test("site distinguishes published 3.3.0 features from unreleased main features", () => {
+  assert.match(landing, /class="release-strip"/);
+  assert.match(landing, /<span class="release-tag published">3\.3\.0<\/span> published on npm/);
+  assert.match(landing, /<span class="release-tag unreleased">Unreleased<\/span> items are on main for the next release/);
+  assert.match(landing, /Published 3\.3\.0 behavior/);
+  assert.match(landing, /Simulated preview of the upcoming <code>retire<\/code> action/);
+  assert.match(landing, /exposes 18 tools/);
+  assert.match(landing, /data-tool="get_handoff" data-release="unreleased"/);
+  assert.match(landing, /data-tool="save_handoff" data-release="unreleased"/);
+  assert.match(landing, /In published 3\.3\.0/);
+  assert.match(landing, /Unreleased on main/);
+  assert.match(landing, /Agentic onboarding with <code>fossel init --agentic<\/code>/);
+});
+
+test("docs pages carry release status and mark unreleased capabilities", () => {
+  const mcpTools = read("site", "pages", "mcp-tools.html");
+  const lifecycle = read("site", "pages", "memory-lifecycle.html");
+  const docsHome = read("site", "pages", "index.html");
+  assert.match(mcpTools, /publishes 18 tools/);
+  assert.match(mcpTools, /Working state \(read-only\) <span class="release-tag unreleased">Unreleased<\/span>/);
+  assert.match(lifecycle, /Correction proposals|explicit replacement[\s\S]*release-tag unreleased/);
+  assert.match(docsHome, /is the current npm release/);
+});
