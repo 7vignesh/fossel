@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
+import { insertMemory } from "./helpers.js";
 import {
   MAX_PROPOSAL_BLOCK_LENGTH,
   MAX_STOP_MESSAGE_LENGTH,
@@ -723,6 +724,55 @@ test("capture opt-in leaves Cursor and Kiro Stop behavior and outputs unchanged"
     assert.doesNotMatch(String(kiroReminder.reason), /Proposal capture is enabled|fossel-memory/);
     assert.equal(proposals(h.dbPath).length, 0);
     assert.doesNotMatch(stateText(h), new RegExp(marker));
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("Stop correction replay protection shares one key for numeric and stable target ids", () => {
+  const h = makeHarness("claude");
+  try {
+    h.sendStart("claude", h.sessionId);
+    const db = new Database(h.dbPath);
+    let rowId = 0;
+    let stableId = "";
+    try {
+      rowId = insertMemory(db, "app", "Original target convention for replay.");
+      stableId = (db.prepare("SELECT id FROM memories WHERE rowid = ?").get(rowId) as { id: string }).id;
+    } finally {
+      db.close();
+    }
+    const note = "Corrected convention for replay protection.";
+    const message = (target: number | string) => fence({ note, supersedes_id: target });
+
+    const first = h.sendStop("claude", h.sessionId, message(rowId));
+    assert.equal(first.status, 0, String(first.stderr));
+    assert.equal(first.stdout, "");
+    assert.equal(first.stderr, "");
+    const stored = proposals(h.dbPath);
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].status, "pending");
+    assert.match(inspect(h, `reject ${stored[0].id}\ny\nquit\n`), /Rejected proposal; no memory was created/);
+    assert.equal(proposals(h.dbPath)[0].status, "rejected");
+
+    // The same correction retried with the stable id still refers to the same
+    // target, so the session replay guard must not queue it again.
+    const replay = h.sendStop("claude", h.sessionId, message(stableId));
+    assert.equal(replay.status, 0, String(replay.stderr));
+    assert.equal(replay.stdout, "");
+    assert.equal(proposals(h.dbPath).length, 1, "numeric and stable target ids share one replay key");
+    assert.equal(proposals(h.dbPath)[0].status, "rejected");
+
+    // A later session may deliberately propose the same correction again.
+    h.sendStart("claude", "later-correction-session");
+    const fresh = h.sendStop("claude", "later-correction-session", message(rowId));
+    assert.equal(fresh.status, 0, String(fresh.stderr));
+    assert.equal(fresh.stdout, "");
+    const after = proposals(h.dbPath);
+    assert.equal(after.length, 2);
+    const pending = after.find((row) => row.status === "pending");
+    assert.ok(pending);
+    assert.equal(pending.note, note);
   } finally {
     cleanup(h);
   }

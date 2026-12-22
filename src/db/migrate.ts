@@ -550,6 +550,16 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    name: "020_add_memory_proposal_corrections",
+    apply: (db) => {
+      // Correction proposals bind an existing live memory target to its stable
+      // id, reviewed fingerprint and note snapshot. Null for ordinary proposals.
+      if (!hasColumn(db, "memory_proposals", "correction_target_json")) {
+        db.exec("ALTER TABLE memory_proposals ADD COLUMN correction_target_json TEXT;");
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

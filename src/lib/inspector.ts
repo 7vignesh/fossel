@@ -40,9 +40,11 @@ import {
   listPendingProposals,
   listProposalHistory,
   rejectPendingProposal,
+  proposalDedupeKey,
   revisePendingProposal,
   validateProposalNote,
   type PendingProposal,
+  type ProposalCorrectionTarget,
   type ProposalDecisionResult,
   type ProposalHistoryStatus,
   type ProposalRevisionResult,
@@ -58,6 +60,8 @@ export type PendingProposalDecision =
       id: string;
       repo: string;
       expectedNote: string;
+      /** Exact extra confirmation required (pinned correction targets). */
+      requiredPhrase?: string;
     }
   | {
       action: "revise";
@@ -571,6 +575,75 @@ function proposalMemoryLine(
   return recorded === "-" ? `- (${suffix})` : `${recorded} - ${suffix}`;
 }
 
+interface CorrectionReviewState {
+  label: string;
+  snapshot: ProposalCorrectionTarget | null;
+  record: MemoryLifecycleRecord | null;
+}
+
+function correctionReviewState(
+  db: Database.Database,
+  proposal: PendingProposal,
+): CorrectionReviewState {
+  if (proposal.correctionInvalid) {
+    return { label: "unreadable correction metadata", snapshot: null, record: null };
+  }
+  const snapshot = proposal.correction;
+  if (!snapshot) return { label: "not a correction", snapshot: null, record: null };
+  const record = getMemoryLifecycleRecordByStableId(db, snapshot.memoryId);
+  if (!record) {
+    return {
+      label: "missing (stable id no longer exists; it may have been deleted)",
+      snapshot,
+      record: null,
+    };
+  }
+  if (record.repo !== proposal.repo || record.repo !== snapshot.repo) {
+    return { label: "in another repository (not shown)", snapshot, record: null };
+  }
+  if (record.valid_to !== null) {
+    return {
+      label: `superseded ${isoDate(record.valid_to)} (historical)`,
+      snapshot,
+      record,
+    };
+  }
+  if (memoryLifecycleFingerprint(record) !== snapshot.fingerprint) {
+    return { label: "changed since the proposal was reviewed", snapshot, record };
+  }
+  return {
+    label: `live (reviewed content matches, updated ${isoDate(record.updated_at)})`,
+    snapshot,
+    record,
+  };
+}
+
+function correctionTargetLine(proposal: PendingProposal, review: CorrectionReviewState): string {
+  if (!review.snapshot) {
+    return "Target:   unavailable (stored correction metadata is unreadable)";
+  }
+  return (
+    `Target:   #${review.snapshot.rowId} (stable id: ${safeOneLine(review.snapshot.memoryId, 120)}) - ` +
+    `${review.label}${review.record?.pinned ? " [pinned]" : ""}`
+  );
+}
+
+function correctionReviewLines(
+  proposal: PendingProposal,
+  review: CorrectionReviewState,
+): string[] {
+  const lines: string[] = [];
+  if (review.snapshot) {
+    lines.push("Original memory (reviewed when proposed):");
+    for (const line of safeMultiline(review.snapshot.note)) lines.push(`  ${line}`);
+  } else {
+    lines.push("Original memory: unavailable (stored correction metadata is unreadable)");
+  }
+  lines.push("Proposed replacement:");
+  for (const line of safeMultiline(proposal.note)) lines.push(`  ${line}`);
+  return lines;
+}
+
 function renderProposalDetail(
   db: Database.Database,
   state: InspectorState,
@@ -578,7 +651,7 @@ function renderProposalDetail(
   paint: Painter,
 ): string[] {
   const memory = proposalMemoryLine(db, state, proposal);
-  return [
+  const lines = [
     paint.bold(`Proposal ${safeOneLine(proposal.id, 120)}`),
     `Status:   ${safeOneLine(proposal.status, 40)}`,
     `Repo:     ${safeOneLine(proposal.repo, 120)}`,
@@ -593,9 +666,14 @@ function renderProposalDetail(
     `Decided:  ${proposal.decidedAt !== null ? isoDate(proposal.decidedAt) : "-"}`,
     `Memory:   ${memory}`,
     paint.dim("-".repeat(40)),
-    ...safeMultiline(proposal.note),
-    ...proposalLiveMatchLines(db, proposal),
   ];
+  if (proposal.correction || proposal.correctionInvalid) {
+    const review = correctionReviewState(db, proposal);
+    lines.push(correctionTargetLine(proposal, review), ...correctionReviewLines(proposal, review));
+    return lines;
+  }
+  lines.push(...safeMultiline(proposal.note), ...proposalLiveMatchLines(db, proposal));
+  return lines;
 }
 
 function cmdProposal(
@@ -733,13 +811,47 @@ function cmdProposalDecision(
   if (!arg) return ["Missing proposal id. Use the id column of `proposals`."];
   const proposal = getProposal(db, state.scope, arg);
   if (!proposal) return ["Proposal not found."];
+  const review =
+    proposal.correction || proposal.correctionInvalid
+      ? correctionReviewState(db, proposal)
+      : null;
+  const requiredPhrase =
+    action === "approve" && review?.record && review.record.pinned !== 0
+      ? `approve pinned ${proposal.id}`
+      : undefined;
   state.pendingProposal = {
     action,
     id: proposal.id,
     repo: proposal.repo,
     expectedNote: proposal.note,
+    ...(requiredPhrase ? { requiredPhrase } : {}),
   };
   const verb = action === "approve" ? "Approve" : "Reject";
+  if (review) {
+    const lines = [
+      paint.bold(
+        `${verb} correction proposal ${safeOneLine(proposal.id, 80)} in ${safeOneLine(proposal.repo, 120)}?`,
+      ),
+      correctionTargetLine(proposal, review),
+      ...correctionReviewLines(proposal, review),
+    ];
+    if (action === "approve") {
+      lines.push(
+        "Effect: approval atomically saves the proposed replacement, marks the reviewed target historical (superseded by the replacement), and records this decision. Nothing is overwritten automatically.",
+      );
+      if (requiredPhrase) {
+        lines.push(
+          "This target memory is pinned. Approving a correction to a pinned memory requires explicit additional confirmation.",
+          `Type \`${requiredPhrase}\` exactly to approve, anything else to cancel:`,
+        );
+      } else {
+        lines.push("Type y to approve, anything else to cancel:");
+      }
+    } else {
+      lines.push("Rejecting leaves memories unchanged. Type y to reject, anything else to cancel:");
+    }
+    return lines;
+  }
   return [
     paint.bold(
       `${verb} proposal ${safeOneLine(proposal.id, 80)} in ${safeOneLine(proposal.repo, 120)}?`,
@@ -1352,7 +1464,7 @@ function cmdProposalRevision(
   const conflictId = findPendingProposalConflict(
     db,
     proposal.repo,
-    validated.dedupeKey,
+    proposalDedupeKey(validated.note, proposal.correction?.memoryId),
     proposal.id,
   );
   if (conflictId) {
@@ -1365,6 +1477,19 @@ function cmdProposalRevision(
     expectedNote: proposal.note,
     newNote: validated.note,
   };
+  if (proposal.correction || proposal.correctionInvalid) {
+    const review = correctionReviewState(db, proposal);
+    return [
+      paint.bold(
+        `Revise correction proposal ${safeOneLine(proposal.id, 80)} in ${safeOneLine(proposal.repo, 120)}?`,
+      ),
+      correctionTargetLine(proposal, review),
+      ...correctionReviewLines(proposal, review),
+      "New proposed replacement:",
+      ...safeMultiline(validated.note).map((line) => `  ${line}`),
+      "Type y to revise, anything else to cancel:",
+    ];
+  }
   return [
     paint.bold(
       `Revise proposal ${safeOneLine(proposal.id, 80)} in ${safeOneLine(proposal.repo, 120)}?`,
@@ -1384,18 +1509,37 @@ function formatProposalDecision(
   result: ProposalDecisionResult,
 ): string[] {
   switch (result.status) {
-    case "approved":
+    case "approved": {
+      const correction = result.proposal.correction;
+      if (correction && !result.repeated) {
+        return [
+          `Approved correction proposal; saved replacement memory ${memoryReference(result.memoryRowId, result.memoryId)}; ` +
+            `target memory #${correction.rowId} (stable id ${safeOneLine(correction.memoryId, 120)}) is now historical.`,
+        ];
+      }
       return [
         result.repeated
           ? `Proposal was already approved; memory ${memoryReference(result.memoryRowId, result.memoryId)} is unchanged.`
           : `Approved proposal; saved memory ${memoryReference(result.memoryRowId, result.memoryId)}.`,
       ];
-    case "duplicate":
+    }
+    case "duplicate": {
+      const correction = result.proposal.correction;
+      if (result.repeated) {
+        return [
+          `Proposal was already marked duplicate; existing memory ${memoryReference(result.memoryRowId, result.memoryId)} is unchanged.`,
+        ];
+      }
+      if (correction) {
+        return [
+          `Correction proposal matches existing live memory ${memoryReference(result.memoryRowId, result.memoryId)}; ` +
+            `existing memory and target memory #${correction.rowId} (stable id ${safeOneLine(correction.memoryId, 120)}) were left unchanged. Proposal marked duplicate.`,
+        ];
+      }
       return [
-        result.repeated
-          ? `Proposal was already marked duplicate; existing memory ${memoryReference(result.memoryRowId, result.memoryId)} is unchanged.`
-          : `Proposal matches existing live memory ${memoryReference(result.memoryRowId, result.memoryId)}; existing memory was left unchanged. Proposal marked duplicate.`,
+        `Proposal matches existing live memory ${memoryReference(result.memoryRowId, result.memoryId)}; existing memory was left unchanged. Proposal marked duplicate.`,
       ];
+    }
     case "rejected":
       if (action === "reject") {
         return [
@@ -1408,10 +1552,31 @@ function formatProposalDecision(
     case "stale": {
       const safeId = safeOneLine(result.proposal.id, 80);
       const past = action === "approve" ? "approved" : "rejected";
-      return [
-        `Proposal ${safeId} changed after the preview. Nothing was ${past}; ` +
-          `reload it with \`proposal ${safeId}\` and reconfirm.`,
-      ];
+      switch (result.staleReason) {
+        case "correction_invalid":
+          return [`Correction proposal metadata is unreadable. Nothing was ${past}; proposal ${safeId} remains pending.`];
+        case "correction_target_missing":
+          return [`Correction target memory is missing (it may have been deleted). Nothing was ${past}; proposal ${safeId} remains pending.`];
+        case "correction_target_repository":
+          return [`Correction target memory is no longer in ${safeOneLine(result.proposal.repo, 120)}. Nothing was ${past}; proposal ${safeId} remains pending.`];
+        case "correction_target_retired":
+          return [`Correction target memory is already superseded. Nothing was ${past}; proposal ${safeId} remains pending.`];
+        case "correction_target_changed":
+          return [
+            `Correction target memory changed after the proposal was reviewed. Nothing was ${past}; ` +
+              `reload it with \`proposal ${safeId}\` and reconfirm.`,
+          ];
+        case "correction_target_pinned":
+          return [
+            `Correction target memory is pinned; explicit pinned confirmation is required. Nothing was ${past}; ` +
+              `run \`approve ${safeId}\` to review the pinned confirmation.`,
+          ];
+        default:
+          return [
+            `Proposal ${safeId} changed after the preview. Nothing was ${past}; ` +
+              `reload it with \`proposal ${safeId}\` and reconfirm.`,
+          ];
+      }
     }
     case "not_found":
     case "failed":
@@ -1483,7 +1648,13 @@ function confirmProposalDecision(
   const pending = state.pendingProposal;
   state.pendingProposal = null;
   if (!pending) return [];
-  if (!/^(y|yes)$/i.test(answer.trim())) {
+  const trimmed = answer.trim();
+  const requiredPhrase = pending.action === "revise" ? undefined : pending.requiredPhrase;
+  const accepted =
+    requiredPhrase !== undefined
+      ? trimmed === requiredPhrase
+      : /^(y|yes)$/i.test(trimmed);
+  if (!accepted) {
     return [`Cancelled. Nothing was ${proposalActionPast(pending.action)}.`];
   }
   if (pending.action === "revise") {
@@ -1504,6 +1675,7 @@ function confirmProposalDecision(
           pending.id,
           options.workspace ?? process.cwd(),
           pending.expectedNote,
+          { acknowledgePinnedTarget: pending.requiredPhrase !== undefined },
         )
       : rejectPendingProposal(
           db,

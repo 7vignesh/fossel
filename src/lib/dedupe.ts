@@ -11,6 +11,8 @@ export interface DedupeOptions {
   threshold?: number;
   /** Cap candidate scan size. Larger values raise recall but cost CPU. */
   candidateLimit?: number;
+  /** Ignore this live memory row, e.g. the target of a correction proposal. */
+  excludeRowId?: number;
 }
 
 const DEFAULT_THRESHOLD = 0.82;
@@ -128,17 +130,19 @@ export function findDuplicate(
 
   // Fast path: exact normalized match. Avoids similarity work entirely for the
   // common "user pasted the same note again" case.
+  const excluded = options.excludeRowId;
   const exact = db
     .prepare(
       `
         SELECT rowid AS row_id, id, repo, type, note, tags, created_at, updated_at, pinned
         FROM memories
         WHERE repo = ? AND note_normalized = ? AND valid_to IS NULL
+          ${excluded !== undefined ? "AND rowid <> ?" : ""}
         ORDER BY updated_at DESC
         LIMIT 1
       `,
     )
-    .get(repo, normalized) as MemoryRecord | undefined;
+    .get(repo, normalized, ...(excluded !== undefined ? [excluded] : [])) as MemoryRecord | undefined;
 
   if (exact) {
     return { memory: exact, similarity: 1 };
@@ -158,6 +162,7 @@ export function findDuplicate(
 
   let best: DuplicateMatch | null = null;
   for (const candidate of candidates) {
+    if (excluded !== undefined && candidate.row_id === excluded) continue;
     const score = similarity(note, candidate.note);
     if (score >= threshold && (!best || score > best.similarity)) {
       best = { memory: candidate, similarity: score };

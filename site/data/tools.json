@@ -227,7 +227,7 @@
     },
     {
       "name": "propose_memory",
-      "description": "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.",
+      "description": "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Pass supersedes_id (numeric row id or stable legacy id of an existing live memory in the same repository) to propose an explicit correction: review shows the complete original and proposed replacement, and approval saves the replacement and supersedes the old memory only after explicit human confirmation (pinned targets need extra confirmation). Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -252,6 +252,19 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
           }
         },
         "required": [

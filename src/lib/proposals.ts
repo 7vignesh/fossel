@@ -5,6 +5,13 @@ import { MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { findDuplicate, normalizeText } from "./dedupe.js";
 import { findInjectionPattern, injectionMessage } from "./injection.js";
 import { rememberNote } from "./remember.js";
+import {
+  getMemoryLifecycleRecordByStableId,
+  getMemoryLifecycleRecord,
+  memoryLifecycleFingerprint,
+  type MemoryIdInput,
+  type MemoryLifecycleRecord,
+} from "./memory.js";
 import { upsertAlias } from "./repo.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { normalizeSourceAgent } from "./source-agent.js";
@@ -19,6 +26,26 @@ const MAX_SOURCE_CLIENT_LENGTH = 64;
 export type ProposalStatus = "pending" | "approved" | "rejected" | "duplicate";
 export type ProposalHistoryStatus = Exclude<ProposalStatus, "pending">;
 
+export interface ProposalCorrectionTarget {
+  /** Stable legacy memory id; numeric row ids are never used for identity. */
+  memoryId: string;
+  /** Historical row id at proposal time, shown for readability only. */
+  rowId: number;
+  repo: string;
+  fingerprint: string;
+  note: string;
+  type: MemoryType;
+  tags: string[];
+}
+
+export type ProposalStaleReason =
+  | "correction_invalid"
+  | "correction_target_missing"
+  | "correction_target_repository"
+  | "correction_target_retired"
+  | "correction_target_changed"
+  | "correction_target_pinned";
+
 export interface PendingProposal {
   id: string;
   repo: string;
@@ -32,6 +59,10 @@ export interface PendingProposal {
   decidedAt: number | null;
   memoryRowId: number | null;
   memoryId: string | null;
+  /** Set for correction proposals that replace an existing live memory. */
+  correction: ProposalCorrectionTarget | null;
+  /** True when stored correction metadata is present but unreadable. */
+  correctionInvalid?: boolean;
 }
 
 export type PendingProposalRejectionReason = "invalid" | "secret" | "injection";
@@ -57,7 +88,7 @@ export type ProposalDecisionResult =
       repeated: boolean;
     }
   | { status: "rejected"; proposal: PendingProposal; repeated: boolean }
-  | { status: "stale"; proposal: PendingProposal }
+  | { status: "stale"; proposal: PendingProposal; staleReason?: ProposalStaleReason }
   | { status: "not_found"; message: string }
   | { status: "failed"; message: string };
 
@@ -89,12 +120,13 @@ interface StoredRow {
   decided_at: number | null;
   memory_row_id: number | null;
   memory_id: string | null;
+  correction_target_json: string | null;
 }
 
 const PROPOSAL_COLUMNS =
-  "id, repo, note, type, tags, source_client, created_at, dedupe_key, status, decided_at, memory_row_id, memory_id";
+  "id, repo, note, type, tags, source_client, created_at, dedupe_key, status, decided_at, memory_row_id, memory_id, correction_target_json";
 
-const CANDIDATE_KEYS = new Set(["note", "type", "tags"]);
+const CANDIDATE_KEYS = new Set(["note", "type", "tags", "supersedes_id"]);
 const SCOPE_KEYS = new Set(["repo", "sourceClient"]);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 // Notes may be multiline and contain tabs; other control characters are rejected.
@@ -164,7 +196,14 @@ function validateScope(
 }
 
 type ValidatedCandidate =
-  | { ok: true; note: string; type: MemoryType | null; tags: string[]; dedupeKey: string }
+  | {
+      ok: true;
+      note: string;
+      type: MemoryType | null;
+      tags: string[];
+      dedupeKey: string;
+      supersedesId?: MemoryIdInput;
+    }
   | { ok: false; result: SubmitPendingProposalResult };
 
 function validateCandidate(candidate: unknown): ValidatedCandidate {
@@ -280,10 +319,92 @@ function validateCandidate(candidate: unknown): ValidatedCandidate {
     }
   }
 
+  let supersedesId: MemoryIdInput | undefined;
+  if (candidate.supersedes_id !== undefined) {
+    const rawId = candidate.supersedes_id;
+    if (typeof rawId === "number") {
+      if (!Number.isInteger(rawId) || rawId <= 0) {
+        return { ok: false, result: rejected("invalid", "candidate.supersedes_id is invalid.") };
+      }
+      supersedesId = rawId;
+    } else if (typeof rawId === "string") {
+      const trimmedId = rawId.trim();
+      if (
+        !trimmedId ||
+        trimmedId.length > MAX_REPOSITORY_LENGTH ||
+        CONTROL_CHARS.test(trimmedId)
+      ) {
+        return { ok: false, result: rejected("invalid", "candidate.supersedes_id is invalid.") };
+      }
+      supersedesId = trimmedId;
+    } else {
+      return { ok: false, result: rejected("invalid", "candidate.supersedes_id is invalid.") };
+    }
+  }
+
   // The key covers the exact sanitized note (outer-trimmed, LF line endings,
   // credentials redacted): punctuation, case and internal whitespace matter.
   const dedupeKey = createHash("sha256").update(note).digest("hex");
-  return { ok: true, note, type, tags, dedupeKey };
+  return { ok: true, note, type, tags, dedupeKey, supersedesId };
+}
+
+export function proposalDedupeKey(note: string, correctionTargetId?: string): string {
+  const keyInput =
+    correctionTargetId !== undefined
+      ? `correction:v1\u0000${correctionTargetId}\u0000${note}`
+      : note;
+  return createHash("sha256").update(keyInput).digest("hex");
+}
+
+function parseCorrectionTargetJson(
+  raw: string | null | undefined,
+): { target: ProposalCorrectionTarget | null; invalid: boolean } {
+  if (raw === null || raw === undefined) return { target: null, invalid: false };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { target: null, invalid: true };
+  }
+  if (!isPlainObject(parsed)) return { target: null, invalid: true };
+  const memoryId = typeof parsed.memoryId === "string" ? parsed.memoryId.trim() : "";
+  const rowId = parsed.rowId;
+  const repo = typeof parsed.repo === "string" ? parsed.repo.trim() : "";
+  const fingerprint = typeof parsed.fingerprint === "string" ? parsed.fingerprint.trim() : "";
+  const note = parsed.note;
+  const type = parsed.type;
+  const tags = parsed.tags;
+  if (
+    !memoryId ||
+    memoryId.length > MAX_REPOSITORY_LENGTH ||
+    CONTROL_CHARS.test(memoryId) ||
+    typeof rowId !== "number" ||
+    !Number.isInteger(rowId) ||
+    rowId <= 0 ||
+    !repo ||
+    repo.length > MAX_REPOSITORY_LENGTH ||
+    CONTROL_CHARS.test(repo) ||
+    fingerprint.length === 0 ||
+    typeof note !== "string" ||
+    typeof type !== "string" ||
+    !MEMORY_TYPES.includes(type as MemoryType) ||
+    !Array.isArray(tags) ||
+    !tags.every((tag) => typeof tag === "string")
+  ) {
+    return { target: null, invalid: true };
+  }
+  return {
+    target: {
+      memoryId,
+      rowId,
+      repo,
+      fingerprint,
+      note,
+      type: type as MemoryType,
+      tags: tags as string[],
+    },
+    invalid: false,
+  };
 }
 
 function parseTags(raw: string): string[] {
@@ -298,6 +419,7 @@ function parseTags(raw: string): string[] {
 }
 
 function toPendingProposal(row: StoredRow): PendingProposal {
+  const correction = parseCorrectionTargetJson(row.correction_target_json);
   return {
     id: row.id,
     repo: row.repo,
@@ -311,6 +433,8 @@ function toPendingProposal(row: StoredRow): PendingProposal {
     decidedAt: row.decided_at,
     memoryRowId: row.memory_row_id,
     memoryId: row.memory_id,
+    correction: correction.target,
+    ...(correction.invalid ? { correctionInvalid: true } : {}),
   };
 }
 
@@ -356,10 +480,13 @@ function validProposalId(id: unknown): string | null {
 }
 
 /** Dedupe key matching submitPendingProposal after trimming, LF normalization and secret scrubbing. */
-export function proposalContentKey(rawNote: string): string {
+export function proposalContentKey(rawNote: string, correctionTarget?: MemoryIdInput): string {
   const unixNote = rawNote.trim().replace(/\r\n?/g, "\n");
   const note = scrubSecrets(unixNote).text;
-  return createHash("sha256").update(note).digest("hex");
+  const target = correctionTarget === undefined ? "" : String(correctionTarget).trim();
+  return createHash("sha256")
+    .update(target ? `correction-replay:v1\u0000${target}\u0000${note}` : note)
+    .digest("hex");
 }
 
 /** Validate and sanitize replacement note text with the pending-proposal rules. */
@@ -404,6 +531,24 @@ export function findPendingProposalConflict(
   return pendingProposalConflictId(db, repo, dedupeKey, excludeId);
 }
 
+function resolveCorrectionTarget(
+  db: Database.Database,
+  repo: string,
+  rawId: MemoryIdInput,
+): { ok: true; record: MemoryLifecycleRecord } | { ok: false; message: string } {
+  const record = getMemoryLifecycleRecord(db, rawId);
+  if (!record) {
+    return { ok: false, message: "correction target memory was not found; not proposed." };
+  }
+  if (record.repo !== repo) {
+    return { ok: false, message: "correction target memory belongs to another repository; not proposed." };
+  }
+  if (record.valid_to !== null) {
+    return { ok: false, message: "correction target memory is no longer live; not proposed." };
+  }
+  return { ok: true, record };
+}
+
 /**
  * Store a validated pending memory proposal. Repository and source metadata
  * are supplied separately and cannot be overridden by candidate content.
@@ -421,20 +566,39 @@ export function submitPendingProposal(
   if (!validatedCandidate.ok) return validatedCandidate.result;
 
   const { repo, sourceClient } = validatedScope;
-  const { note, type, tags, dedupeKey } = validatedCandidate;
+  const { note, type, tags, supersedesId } = validatedCandidate;
   const id = nanoid();
   const createdAt = Math.floor(Date.now() / 1000);
 
   const submit = db.transaction((): SubmitPendingProposalResult => {
+    let dedupeKey = validatedCandidate.dedupeKey;
+    let correctionJson: string | null = null;
+    if (supersedesId !== undefined) {
+      const resolved = resolveCorrectionTarget(db, repo, supersedesId);
+      if (!resolved.ok) return rejected("invalid", resolved.message);
+      const target = resolved.record;
+      const snapshot: ProposalCorrectionTarget = {
+        memoryId: target.id,
+        rowId: target.row_id,
+        repo: target.repo,
+        fingerprint: memoryLifecycleFingerprint(target),
+        note: target.note,
+        type: target.type as MemoryType,
+        tags: parseTags(target.tags),
+      };
+      correctionJson = JSON.stringify(snapshot);
+      dedupeKey = proposalDedupeKey(note, target.id);
+    }
     const inserted = db
       .prepare(
         `
-          INSERT INTO memory_proposals (id, repo, note, type, tags, source_client, created_at, dedupe_key, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+          INSERT INTO memory_proposals
+            (id, repo, note, type, tags, source_client, created_at, dedupe_key, status, correction_target_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
           ON CONFLICT(repo, dedupe_key) WHERE status = 'pending' DO NOTHING
         `,
       )
-      .run(id, repo, note, type, JSON.stringify(tags), sourceClient, createdAt, dedupeKey);
+      .run(id, repo, note, type, JSON.stringify(tags), sourceClient, createdAt, dedupeKey, correctionJson);
 
     const row = db
       .prepare(
@@ -617,11 +781,14 @@ export function revisePendingProposal(
         };
       }
       if (row.note !== expectedNote) return { status: "stale", reason: "changed" };
+      const correction = parseCorrectionTargetJson(row.correction_target_json);
+      if (correction.invalid) return { status: "stale", reason: "changed" };
+      const dedupeKey = proposalDedupeKey(validated.note, correction.target?.memoryId);
 
       const conflictId = pendingProposalConflictId(
         db,
         repo,
-        validated.dedupeKey,
+        dedupeKey,
         proposalId,
       );
       if (conflictId) return { status: "conflict", conflictId };
@@ -634,7 +801,7 @@ export function revisePendingProposal(
             WHERE id = ? AND repo = ? AND status = 'pending' AND note = ?
           `,
         )
-        .run(validated.note, validated.dedupeKey, proposalId, repo, expectedNote);
+        .run(validated.note, dedupeKey, proposalId, repo, expectedNote);
       if (changed.changes !== 1) {
         const latest = selectProposalRow(db, repo, proposalId);
         if (!latest) return { status: "stale", reason: "not_found" };
@@ -683,6 +850,7 @@ export function approvePendingProposal(
   id: unknown,
   workspace: unknown,
   expectedNote?: string,
+  options: { acknowledgePinnedTarget?: boolean } = {},
 ): ProposalDecisionResult {
   const repo = normalizeRepository(repository);
   const proposalId = validProposalId(id);
@@ -703,8 +871,40 @@ export function approvePendingProposal(
       }
 
       const proposal = toPendingProposal(row);
+      if (proposal.correctionInvalid) {
+        return { status: "stale", proposal, staleReason: "correction_invalid" };
+      }
+      let correctionTarget: MemoryLifecycleRecord | null = null;
+      if (proposal.correction) {
+        const target = getMemoryLifecycleRecordByStableId(db, proposal.correction.memoryId);
+        if (!target) {
+          return { status: "stale", proposal, staleReason: "correction_target_missing" };
+        }
+        if (
+          target.repo !== proposal.repo ||
+          target.repo !== proposal.correction.repo ||
+          target.id !== proposal.correction.memoryId
+        ) {
+          return { status: "stale", proposal, staleReason: "correction_target_repository" };
+        }
+        if (target.valid_to !== null) {
+          return { status: "stale", proposal, staleReason: "correction_target_retired" };
+        }
+        if (memoryLifecycleFingerprint(target) !== proposal.correction.fingerprint) {
+          return { status: "stale", proposal, staleReason: "correction_target_changed" };
+        }
+        if (target.pinned !== 0 && !options.acknowledgePinnedTarget) {
+          return { status: "stale", proposal, staleReason: "correction_target_pinned" };
+        }
+        correctionTarget = target;
+      }
       const prepared = groundTemporalReferences(scrubSecrets(proposal.note).text);
-      const duplicate = findDuplicate(db, proposal.repo, prepared);
+      const duplicate = findDuplicate(
+        db,
+        proposal.repo,
+        prepared,
+        correctionTarget ? { excludeRowId: correctionTarget.row_id } : {},
+      );
       const now = Math.floor(Date.now() / 1000);
 
       if (duplicate) {
@@ -749,6 +949,7 @@ export function approvePendingProposal(
         // collide, and remote normalization drops the host), so approval must
         // not inherit file refs from the review checkout.
         trackFileRefs: false,
+        ...(correctionTarget ? { supersedesId: correctionTarget.row_id } : {}),
       });
       if (saved.status === "rejected") {
         throw new Error("Approval save rejected.");
@@ -756,6 +957,26 @@ export function approvePendingProposal(
       if (saved.status !== "stored" || saved.repo !== proposal.repo) {
         // A merge or repository remap would violate the approval contract.
         throw new Error("Approval did not create one new memory in the stored repository.");
+      }
+      if (correctionTarget) {
+        if (
+          saved.superseded?.status !== "superseded" ||
+          saved.superseded.rowId !== correctionTarget.row_id ||
+          saved.rowId === correctionTarget.row_id
+        ) {
+          throw new Error("Approval did not supersede the correction target with a new replacement.");
+        }
+        const supersededTarget = getMemoryLifecycleRecordByStableId(
+          db,
+          correctionTarget.id,
+        );
+        if (!supersededTarget || supersededTarget.valid_to === null) {
+          throw new Error("Approval did not retire the correction target.");
+        }
+        // A pinned target's replacement inherits the pin.
+        if (correctionTarget.pinned !== 0) {
+          db.prepare("UPDATE memories SET pinned = 1 WHERE rowid = ?").run(saved.rowId);
+        }
       }
       const memory = db
         .prepare("SELECT rowid AS row_id, id FROM memories WHERE rowid = ?")

@@ -931,8 +931,12 @@ test("inspect supersede refuses when either memory changes between preview and c
       } finally {
         db.close();
       }
+      const closed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { child.kill(); reject(new Error("inspect did not exit after confirmation")); }, 30_000);
+        child.on("close", () => { clearTimeout(timer); resolve(); });
+      });
       child.stdin.write("y\nquit\n");
-      await new Promise<void>((resolve) => child.on("close", () => resolve()));
+      await closed;
       assert.equal(stderr, "");
       assert.match(stdout, /changed after the preview\. Nothing was superseded\. Run `supersede 1 2` again to review and reconfirm\./, change);
       const oldRow = memoryRow(s.dbPath, 1);
@@ -1019,8 +1023,12 @@ test("inspect supersede rechecks repository scope and missing replacement inside
       } finally {
         db.close();
       }
+      const closed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { child.kill(); reject(new Error("inspect did not exit after confirmation")); }, 30_000);
+        child.on("close", () => { clearTimeout(timer); resolve(); });
+      });
       child.stdin.write("y\nquit\n");
-      await new Promise<void>((resolve) => child.on("close", () => resolve()));
+      await closed;
       assert.equal(stderr, "");
       if (change === "replacement-deleted") {
         assert.match(stdout, /Memory 2 not found\. Nothing was superseded\./);
@@ -1302,7 +1310,7 @@ test("inspect retire refuses when the memory changes between preview and confirm
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => { stderr += chunk; });
       const previewed = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`preview timed out: ${stdout}\n${stderr}`)), 30_000);
+        const timer = setTimeout(() => { child.kill(); reject(new Error(`preview timed out: ${stdout}\n${stderr}`)); }, 30_000);
         child.stdout.on("data", (chunk: string) => {
           stdout += chunk;
           if (stdout.includes("Type y to retire")) { clearTimeout(timer); resolve(); }
@@ -1318,8 +1326,12 @@ test("inspect retire refuses when the memory changes between preview and confirm
       } finally {
         db.close();
       }
+      const closed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { child.kill(); reject(new Error("inspect did not exit after confirmation")); }, 30_000);
+        child.on("close", () => { clearTimeout(timer); resolve(); });
+      });
       child.stdin.write("y\nquit\n");
-      await new Promise<void>((resolve) => child.on("close", () => resolve()));
+      await closed;
       assert.equal(stderr, "");
       if (change === "repo") {
         assert.match(stdout, /Memory 1 is no longer in the previewed repository\. Nothing was retired\./);

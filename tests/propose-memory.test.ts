@@ -176,7 +176,7 @@ test("propose_memory follows default, selective FOSSEL_TOOLS=core,propose_memory
       properties?: Record<string, unknown>;
       required?: string[];
     };
-    assert.deepEqual(Object.keys(schema.properties ?? {}).sort(), ["note", "tags", "type"]);
+    assert.deepEqual(Object.keys(schema.properties ?? {}).sort(), ["note", "supersedes_id", "tags", "type"]);
     assert.ok(schema.required?.includes("note"));
     assert.equal(schema.required?.includes("repo"), false);
     assert.equal(schema.required?.includes("sourceClient"), false);

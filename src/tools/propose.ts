@@ -13,10 +13,14 @@ const proposeMemoryInputSchema = {
   note: z.string().trim().min(1, "note is required"),
   type: z.enum(MEMORY_TYPES).optional(),
   tags: z.array(z.string().trim().min(1)).optional(),
+  // Optional explicit correction: the live memory this proposal would replace.
+  supersedes_id: z
+    .union([z.number().int().positive(), z.string().trim().min(1)])
+    .optional(),
 };
 
 export const PROPOSE_MEMORY_DESCRIPTION =
-  "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.";
+  "Propose a durable repository memory for explicit user review in fossel inspect without saving it as a live memory. The server resolves the current workspace repository and source client; callers cannot override them. Queues through the same proposal validation, secret handling and pending deduplication as hook capture. Pass supersedes_id (numeric row id or stable legacy id of an existing live memory in the same repository) to propose an explicit correction: review shows the complete original and proposed replacement, and approval saves the replacement and supersedes the old memory only after explicit human confirmation (pinned targets need extra confirmation). Identical submissions deduplicate while the existing proposal is pending; after that proposal is approved or rejected, the same note can be proposed again as a new pending proposal. Pending proposals stay out of recall, search and exports until the user explicitly approves them in fossel inspect. Use remember when a live save is intended; do not propose one-off task progress, plans, guesses or secrets.";
 
 function formatTags(tags: string[]): string {
   return tags.length > 0 ? tags.join(", ") : "none";
@@ -27,19 +31,23 @@ function formatProposalOutcome(
   repo: string,
 ): { text: string; isError: boolean } {
   if (result.status === "stored") {
+    const correction = result.proposal.correction;
     return {
       isError: false,
       text:
-        `Queued memory proposal ${result.proposal.id} for ${repo} ` +
-        `(type ${result.proposal.type ?? "unspecified"}, tags: ${formatTags(result.proposal.tags)}). ` +
+        `${correction ? "Queued correction proposal" : "Queued memory proposal"} ${result.proposal.id} for ${repo} ` +
+        (correction
+          ? `(replaces memory #${correction.rowId}, stable id ${correction.memoryId}; type ${result.proposal.type ?? "unspecified"}, tags: ${formatTags(result.proposal.tags)}). `
+          : `(type ${result.proposal.type ?? "unspecified"}, tags: ${formatTags(result.proposal.tags)}). `) +
         "It is pending review; approve or reject it in fossel inspect. Nothing becomes live until approved.",
     };
   }
   if (result.status === "existing") {
+    const correction = result.proposal.correction;
     return {
       isError: false,
       text:
-        `Duplicate pending memory proposal ${result.proposal.id} for ${repo}; ` +
+        `${correction ? "Duplicate pending correction proposal" : "Duplicate pending memory proposal"} ${result.proposal.id} for ${repo}; ` +
         "no new proposal was queued while it is pending. Review, approve or reject it in fossel inspect; after a decision the note can be proposed again.",
     };
   }
@@ -63,7 +71,7 @@ export function registerProposeMemoryTool(server: McpServer): void {
         openWorldHint: false,
       },
     },
-    async ({ note, type, tags }) => {
+    async ({ note, type, tags, supersedes_id }) => {
       try {
         const db = getDb();
         const resolved = resolveRepo(getWorkspaceRoot(), db);
@@ -72,6 +80,7 @@ export function registerProposeMemoryTool(server: McpServer): void {
         const candidate: Record<string, unknown> = { note };
         if (type !== undefined) candidate.type = type;
         if (tags !== undefined) candidate.tags = tags;
+        if (supersedes_id !== undefined) candidate.supersedes_id = supersedes_id;
         const result = submitPendingProposal(db, candidate, {
           repo: resolved.canonical,
           sourceClient,
