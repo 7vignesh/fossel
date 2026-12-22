@@ -23,6 +23,7 @@ import { analyzeRepo } from "./consolidate.js";
 import {
   findMemoryByAnyId,
   getMemoryLifecycleRecord,
+  getMemoryLifecycleRecordByStableId,
   memoryLifecycleFingerprint,
   supersedeMemory,
   wouldCreateSupersedeCycle,
@@ -988,40 +989,127 @@ function readChangelog(record: MemoryLifecycleRecord): ParsedChangelog {
   return { entries: changelog };
 }
 
-function latestSupersededBy(entries: unknown[]): number | null {
+function latestSupersededEntry(
+  entries: unknown[],
+): { found: false } | { found: true; entry: Record<string, unknown> } {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const row = entry as Record<string, unknown>;
     if (row.action !== "superseded") continue;
-    return typeof row.superseded_by === "number" &&
-      Number.isInteger(row.superseded_by) &&
-      row.superseded_by > 0
-      ? row.superseded_by
-      : null;
+    return { found: true, entry: row };
   }
-  return null;
+  return { found: false };
+}
+
+type ReplacementReference =
+  | { kind: "none" }
+  | { kind: "malformed"; reason: string }
+  | { kind: "unverifiable_legacy"; numeric: number }
+  | {
+      kind: "verified";
+      stableId: string;
+      source: "changelog" | "edge";
+      record: MemoryLifecycleRecord | null;
+    };
+
+function supersedesEdgeStableId(
+  db: Database.Database,
+  oldStableId: string,
+): { status: "found"; stableId: string } | { status: "none" } | { status: "ambiguous" } {
+  try {
+    const rows = db
+      .prepare("SELECT src_id FROM memory_edges WHERE type = 'supersedes' AND dst_id = ?")
+      .all(oldStableId) as Array<{ src_id: unknown }>;
+    if (rows.length === 0) return { status: "none" };
+    if (rows.length > 1) return { status: "ambiguous" };
+    const source = rows[0]?.src_id;
+    if (typeof source !== "string" || source.trim() === "") return { status: "ambiguous" };
+    return { status: "found", stableId: source.trim() };
+  } catch {
+    return { status: "ambiguous" };
+  }
+}
+
+function replacementReference(
+  db: Database.Database,
+  record: MemoryLifecycleRecord,
+  entry: Record<string, unknown>,
+): ReplacementReference {
+  const hasNumeric = Object.hasOwn(entry, "superseded_by");
+  const hasStable = Object.hasOwn(entry, "superseded_by_id");
+  if (!hasNumeric && !hasStable) return { kind: "none" };
+  let numeric: number | undefined;
+  if (hasNumeric) {
+    const value = entry.superseded_by;
+    if (typeof value === "number" && Number.isInteger(value) && value > 0) numeric = value;
+    else return { kind: "malformed", reason: "malformed numeric replacement reference" };
+  }
+  let stableFromEntry: string | undefined;
+  if (hasStable) {
+    const value = entry.superseded_by_id;
+    if (typeof value === "string" && value.trim() !== "") stableFromEntry = value.trim();
+    else return { kind: "malformed", reason: "malformed stable replacement reference" };
+  }
+  if (stableFromEntry !== undefined) {
+    return {
+      kind: "verified",
+      stableId: stableFromEntry,
+      source: "changelog",
+      record: getMemoryLifecycleRecordByStableId(db, stableFromEntry),
+    };
+  }
+  // Legacy numeric-only entries: reuse recorded edge provenance when it is unambiguous.
+  const edge = supersedesEdgeStableId(db, record.id);
+  if (edge.status === "found") {
+    return {
+      kind: "verified",
+      stableId: edge.stableId,
+      source: "edge",
+      record: getMemoryLifecycleRecordByStableId(db, edge.stableId),
+    };
+  }
+  if (edge.status === "ambiguous") {
+    return { kind: "malformed", reason: "ambiguous supersession provenance" };
+  }
+  return { kind: "unverifiable_legacy", numeric: numeric as number };
 }
 
 function replacementStatusLine(
-  db: Database.Database,
   record: MemoryLifecycleRecord,
-  replacementRowId: number,
+  reference: ReplacementReference,
 ): string {
-  const replacement = getMemoryLifecycleRecord(db, replacementRowId);
-  if (!replacement) {
-    return `Replacement: #${replacementRowId} - missing (the record no longer exists; it may have been deleted)`;
+  switch (reference.kind) {
+    case "none":
+      return "Replacement: none (retired without a replacement)";
+    case "malformed":
+      return `Replacement: unverifiable (${reference.reason})`;
+    case "unverifiable_legacy":
+      return `Replacement: legacy reference #${reference.numeric} (unverifiable: no stable replacement reference is recorded; the row id may have been reused)`;
+    case "verified": {
+      const stable = safeOneLine(reference.stableId, 120);
+      const provenance = reference.source === "edge" ? ", from recorded edge provenance" : "";
+      const replacement = reference.record;
+      if (!replacement) {
+        return `Replacement: missing (stable id ${stable} no longer exists; it may have been deleted)`;
+      }
+      if (replacement.repo !== record.repo) {
+        return `Replacement: in another repository (stable id ${stable}; not shown in ${safeOneLine(record.repo, 120)})`;
+      }
+      const state =
+        replacement.valid_to === null
+          ? `live (updated ${isoDate(replacement.updated_at)})`
+          : `superseded ${isoDate(replacement.valid_to)} (historical)`;
+      return `Replacement: #${replacement.row_id} - ${state} (stable id ${stable}${provenance})`;
+    }
   }
-  if (replacement.repo !== record.repo) {
-    return `Replacement: #${replacementRowId} - in another repository (not shown in ${safeOneLine(record.repo, 120)})`;
-  }
-  if (replacement.valid_to === null) {
-    return `Replacement: #${replacementRowId} - live (updated ${isoDate(replacement.updated_at)})`;
-  }
-  return `Replacement: #${replacementRowId} - superseded ${isoDate(replacement.valid_to)} (historical)`;
 }
 
-function formatChangelogEntry(entry: unknown): string {
+function formatChangelogEntry(
+  db: Database.Database,
+  record: MemoryLifecycleRecord,
+  entry: unknown,
+): string {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
     return "  - (malformed history entry)";
   }
@@ -1031,12 +1119,33 @@ function formatChangelogEntry(entry: unknown): string {
       ? isoDate(row.at)
       : "unknown date";
   if (row.action === "superseded") {
-    const by =
-      typeof row.superseded_by === "number" && Number.isInteger(row.superseded_by) && row.superseded_by > 0
-        ? `by #${row.superseded_by}`
-        : row.superseded_by === undefined
-          ? "without a replacement"
-          : "with an unreadable replacement reference";
+    const reference = (() => {
+      try {
+        return replacementReference(db, record, row);
+      } catch {
+        return { kind: "malformed", reason: "replacement reference could not be read" } as ReplacementReference;
+      }
+    })();
+    let by: string;
+    switch (reference.kind) {
+      case "none":
+        by = "without a replacement";
+        break;
+      case "malformed":
+        by = `with an unreadable replacement reference (${reference.reason})`;
+        break;
+      case "unverifiable_legacy":
+        by = `with legacy reference #${reference.numeric} (unverifiable)`;
+        break;
+      case "verified": {
+        const stable = safeOneLine(reference.stableId, 120);
+        const replacement = reference.record;
+        if (!replacement) by = `with missing replacement (stable id ${stable})`;
+        else if (replacement.repo !== record.repo) by = `with a replacement in another repository (stable id ${stable})`;
+        else by = `by #${replacement.row_id} (stable id ${stable})`;
+        break;
+      }
+    }
     const reason =
       typeof row.reason === "string" && row.reason.trim()
         ? `; reason: ${safeOneLine(row.reason, 160)}`
@@ -1088,13 +1197,15 @@ function cmdHistory(
   ];
   if (target.valid_to !== null) {
     lines.push(`Superseded: ${isoDate(target.valid_to)}`);
-    const replacementRowId = latestSupersededBy(changelog.entries);
-    if (changelog.problem === undefined) {
-      lines.push(
-        replacementRowId === null
-          ? "Replacement: none (retired without a replacement)"
-          : replacementStatusLine(db, target, replacementRowId),
-      );
+    if (changelog.problem !== undefined) {
+      lines.push("Replacement: unrecorded (recorded history is unavailable; no replacement can be verified)");
+    } else {
+      const latest = latestSupersededEntry(changelog.entries);
+      if (!latest.found) {
+        lines.push("Replacement: unrecorded (no supersession entry in recorded history)");
+      } else {
+        lines.push(replacementStatusLine(target, replacementReference(db, target, latest.entry)));
+      }
     }
   }
   lines.push("Note:");
@@ -1105,7 +1216,9 @@ function cmdHistory(
   } else if (changelog.entries.length === 0) {
     lines.push("  no recorded changelog entries");
   } else {
-    for (const entry of changelog.entries) lines.push(formatChangelogEntry(entry));
+    for (const entry of changelog.entries) {
+      lines.push(formatChangelogEntry(db, target, entry));
+    }
   }
   return lines;
 }

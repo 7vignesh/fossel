@@ -146,6 +146,7 @@ test("superseding with valid superseded_by records the link in changelog", () =>
 
 import {
   getMemoryLifecycleRecord,
+  getMemoryLifecycleRecordByStableId,
   memoryLifecycleFingerprint,
   supersedeMemory,
   wouldCreateSupersedeCycle,
@@ -389,4 +390,19 @@ test("preview-bound retirement binds only the previewed record and refuses misma
   assert.equal(entry.action, "superseded");
   assert.equal("superseded_by" in entry, false);
   assert.equal((ctx.db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes'").get() as { n: number }).n, 0);
+});
+
+test("supersedeMemory records the stable replacement id alongside the historical row id", () => {
+  const oldId = insertMemory(ctx.db, REPO, "stable-ref old");
+  const newId = insertMemory(ctx.db, REPO, "stable-ref new");
+  const replacement = getMemoryLifecycleRecord(ctx.db, newId)!;
+  const result = supersedeMemory(ctx.db, { id: oldId, supersededBy: newId });
+  assert.equal(result.status, "superseded");
+  const entry = JSON.parse(
+    (ctx.db.prepare("SELECT metadata_json FROM memories WHERE rowid = ?").get(oldId) as { metadata_json: string }).metadata_json,
+  ).changelog.at(-1) as Record<string, unknown>;
+  assert.equal(entry.superseded_by, newId);
+  assert.equal(entry.superseded_by_id, replacement.id);
+  assert.equal(getMemoryLifecycleRecordByStableId(ctx.db, replacement.id)?.row_id, newId);
+  assert.equal(getMemoryLifecycleRecordByStableId(ctx.db, "missing-stable-id"), null);
 });

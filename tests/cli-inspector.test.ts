@@ -1122,8 +1122,9 @@ test("inspect history shows superseded status, replacement references, missing r
     deleteDb.prepare("DELETE FROM memories WHERE rowid = 3").run();
     deleteDb.close();
     const missing = run(s.dbPath, s.project, ["inspect"], "history 2\nhistory 1\nquit\n");
-    assert.match(missing.stdout, /Replacement: #3 - missing \(the record no longer exists; it may have been deleted\)/);
-    assert.match(missing.stdout, /Replacement: #2 - superseded \d{4}-\d{2}-\d{2} \(historical\)/);
+    assert.match(missing.stdout, /Replacement: missing \(stable id id2 no longer exists; it may have been deleted\)/);
+    assert.match(missing.stdout, /superseded with missing replacement \(stable id id2\)/);
+    assert.match(missing.stdout, /Replacement: #2 - superseded \d{4}-\d{2}-\d{2} \(historical\) \(stable id id1\)/);
 
     // Repository isolation: another repo's memory is refused until the scope changes.
     const isolated = run(s.dbPath, s.project, ["inspect"], "history 4\nquit\n");
@@ -1331,5 +1332,78 @@ test("inspect retire refuses when the memory changes between preview and confirm
     } finally {
       s.cleanup();
     }
+  }
+});
+
+test("inspect history labels unverifiable legacy replacement IDs and distinguishes unrecorded or malformed metadata", () => {
+  const s = setup([
+    {
+      note: "Legacy old note LEGACY_OLD",
+      supersede: true,
+      metadataJson: JSON.stringify({ changelog: [{ at: NOW - 20, action: "superseded", superseded_by: 2 }] }),
+    },
+    { note: "Unrelated reused row REUSED_ROW_MARKER" },
+    { note: "Unrecorded old note", supersede: true },
+    {
+      note: "Malformed numeric old note",
+      supersede: true,
+      metadataJson: JSON.stringify({ changelog: [{ at: NOW - 10, action: "superseded", superseded_by: "not-a-number" }] }),
+    },
+    {
+      note: "Malformed stable old note",
+      supersede: true,
+      metadataJson: JSON.stringify({ changelog: [{ at: NOW - 10, action: "superseded", superseded_by: 2, superseded_by_id: 42 }] }),
+    },
+    { note: "Bad metadata old note", supersede: true, metadataJson: "not json" },
+  ]);
+  try {
+    const legacy = run(s.dbPath, s.project, ["inspect"], "history 1\nquit\n");
+    assert.equal(legacy.status, 0, legacy.stderr);
+    assert.match(legacy.stdout, /Replacement: legacy reference #2 \(unverifiable: no stable replacement reference is recorded; the row id may have been reused\)/);
+    assert.match(legacy.stdout, /superseded with legacy reference #2 \(unverifiable\)/);
+    assert.doesNotMatch(legacy.stdout, /REUSED_ROW_MARKER/, "an unverifiable numeric ID is not treated as the replacement");
+    assert.doesNotMatch(legacy.stdout, /Replacement: #2 - live/, "row-ID reuse is never presented as verified");
+
+    const result = run(s.dbPath, s.project, ["inspect"], "history 3\nhistory 4\nhistory 5\nhistory 6\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Replacement: unrecorded \(no supersession entry in recorded history\)/);
+    assert.match(result.stdout, /Replacement: unverifiable \(malformed numeric replacement reference\)/);
+    assert.match(result.stdout, /Replacement: unverifiable \(malformed stable replacement reference\)/);
+    assert.match(result.stdout, /Replacement: unrecorded \(recorded history is unavailable; no replacement can be verified\)/);
+    assert.match(result.stdout, /\(recorded metadata is not valid JSON; changelog unavailable\)/);
+    assert.doesNotMatch(result.stdout, /Replacement: none/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect history records stable replacement references and reuses existing edge provenance for legacy entries", () => {
+  const s = setup([{ note: "Edge old note" }, { note: "Edge new note" }]);
+  try {
+    const superseded = run(s.dbPath, s.project, ["inspect"], "supersede 1 2\ny\nhistory 1\nquit\n");
+    assert.equal(superseded.status, 0, superseded.stderr);
+    const metadata = JSON.parse(String(memoryRow(s.dbPath, 1).metadata_json)) as {
+      changelog: Array<{ superseded_by?: number; superseded_by_id?: string }>;
+    };
+    assert.equal(metadata.changelog.at(-1)?.superseded_by, 2);
+    assert.equal(metadata.changelog.at(-1)?.superseded_by_id, "id1", "new supersessions keep the stable replacement id");
+    assert.match(superseded.stdout, /Replacement: #2 - live \(updated \d{4}-\d{2}-\d{2}\) \(stable id id1\)/);
+    assert.match(superseded.stdout, /superseded by #2 \(stable id id1\)/);
+
+    // Simulate an older numeric-only changelog entry; the recorded edge still provides stable provenance.
+    const db = new Database(s.dbPath);
+    try {
+      const row = db.prepare("SELECT metadata_json FROM memories WHERE rowid = 1").get() as { metadata_json: string };
+      const parsed = JSON.parse(row.metadata_json) as { changelog: Array<Record<string, unknown>> };
+      delete parsed.changelog.at(-1)!.superseded_by_id;
+      db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = 1").run(JSON.stringify(parsed));
+    } finally {
+      db.close();
+    }
+    const viaEdge = run(s.dbPath, s.project, ["inspect"], "history 1\nquit\n");
+    assert.match(viaEdge.stdout, /Replacement: #2 - live \(updated \d{4}-\d{2}-\d{2}\) \(stable id id1, from recorded edge provenance\)/);
+    assert.match(viaEdge.stdout, /superseded by #2 \(stable id id1\)/);
+  } finally {
+    s.cleanup();
   }
 });
