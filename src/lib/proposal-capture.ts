@@ -311,7 +311,10 @@ export function prepareStopProposalCapture(options: {
 
   const state = loadHookState(sessionId, checkoutCwd, stateDir);
   if (!state) return null;
-  const captureKey = proposalContentKey(candidate.note);
+  const rawTarget = candidate.supersedes_id;
+  const captureTarget =
+    typeof rawTarget === "number" || typeof rawTarget === "string" ? rawTarget : undefined;
+  const captureKey = proposalContentKey(candidate.note, captureTarget);
   if (captureKeys(state).includes(captureKey)) return null;
 
   return {

@@ -70,7 +70,9 @@ test("migration 018 upgrades an M2.1 database and preserves pending rows", () =>
           ON memory_proposals (repo, created_at);
       `);
       old
-        .prepare("DELETE FROM migrations WHERE name = '018_add_memory_proposal_decisions'")
+        .prepare(
+          "DELETE FROM migrations WHERE name IN ('018_add_memory_proposal_decisions', '020_add_memory_proposal_corrections')",
+        )
         .run();
       old
         .prepare(
@@ -107,6 +109,7 @@ test("migration 018 upgrades an M2.1 database and preserves pending rows", () =>
       assert.equal(pending[0].decidedAt, null);
       assert.equal(pending[0].memoryRowId, null);
       assert.equal(pending[0].memoryId, null);
+      assert.equal(pending[0].correction, null);
       const index = upgraded
         .prepare(
           "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_memory_proposals_repo_dedupe'",

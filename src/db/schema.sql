@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS memory_proposals (
     CHECK (status IN ('pending', 'approved', 'rejected', 'duplicate')),
   decided_at INTEGER,
   memory_row_id INTEGER,
-  memory_id TEXT
+  memory_id TEXT,
+  correction_target_json TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_proposals_repo_dedupe
