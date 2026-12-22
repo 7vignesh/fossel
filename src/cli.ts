@@ -252,12 +252,14 @@ function runInit(options: {
     }
   }
 
+  let installedHookFiles: string[] = [];
   if (options.hooks) {
     const hookResult = installHookConfigs({
       cwd: process.cwd(),
       global: options.global,
       clients: options.clients,
     });
+    installedHookFiles = hookResult.written;
     if (hookResult.usedNpx) {
       console.log("");
       console.log(
@@ -277,6 +279,19 @@ function runInit(options: {
       console.log("Check project, user and inline TOML hook scopes: duplicate registrations can execute twice. Other scopes and trust settings were not changed.");
     }
   }
+
+  const hookInstallStatus = (): string => {
+    if (!options.hooks) {
+      return "No hooks were installed or trusted by this command; run `fossel init --hooks --claude` or `fossel init --hooks --codex` from the repository root, then review and trust the handlers in the client.";
+    }
+    if (installedHookFiles.length > 0) {
+      const trustNote = options.clients?.includes("codex")
+        ? " Review and trust them in the client (Codex: /hooks)."
+        : " Codex hooks are opt-in; add `--hooks --codex` if you want them, then review and trust them in /hooks.";
+      return `Hooks were installed in this command in ${installedHookFiles.join(", ")}. Installation is not trust or execution.${trustNote}`;
+    }
+    return "No new hook files were written by this command; existing hook configuration is not verified or trusted. Review and trust the handlers in the client.";
+  };
 
   if (options.agentic || options.captureProposals || options.topicRecall) {
     const optIns: RepositoryConfigOptIns = {};
@@ -299,20 +314,21 @@ function runInit(options: {
       console.log("- captureHandoffs: Claude Code and Codex Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff).");
       console.log("- topicRecall: Claude Code and Codex later substantive prompts can recall relevant memories (UserPromptSubmit hook).");
       console.log("- startupHandoff: a fresh Claude Code or Codex SessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
-      console.log("This command did not install or trust hooks, change MCP permissions or enable direct autonomous memory changes. Hooks: run `fossel init --hooks` for Claude Code/Cursor/Kiro or `fossel init --hooks --codex` for Codex, then review and trust them in the client. Cursor and Kiro keep their existing behavior for these repository capabilities.");
-      console.log("MCP tools stay at the five core tools by default; to let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
+      console.log("Configuration opt-ins do not install or trust hooks by themselves.");
+      console.log(`Hook status: ${hookInstallStatus()} Cursor and Kiro keep their existing behavior for these repository capabilities.`);
+      console.log("The `--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory changes. Normal init MCP configuration is separate: detected clients receive the normal Fossel server entry unless `--no-mcp` is given, and the five core tools remain the default. To let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
     } else {
       if (options.captureProposals) {
         console.log(config.status === "written"
           ? `Enabled proposal capture in ${config.path}.`
           : `Proposal capture is already enabled in ${config.path}.`);
-        console.log("Capture works with Claude Code and Codex Stop hooks; review pending proposals with `fossel inspect`.");
+        console.log(`Capture works with Claude Code and Codex Stop hooks; review pending proposals with \`fossel inspect\`. ${hookInstallStatus()}`);
       }
       if (options.topicRecall) {
         console.log(config.status === "written"
           ? `Enabled topic recall in ${config.path}.`
           : `Topic recall is already enabled in ${config.path}.`);
-        console.log("Topic recall works with Claude Code and Codex UserPromptSubmit hooks. From the repository root run `fossel init --hooks --claude` or `fossel init --hooks --codex` for the clients you use, then review and trust the handlers in /hooks. Configuration does not verify execution or delivery; check it with `fossel doctor`.");
+        console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
       }
     }
   }

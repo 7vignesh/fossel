@@ -96,7 +96,10 @@ test("init --agentic enables all supported capabilities atomically, preserves ke
       /captureHandoffs: Claude Code and Codex Stop hooks/,
       /topicRecall: Claude Code and Codex/,
       /startupHandoff: a fresh Claude Code or Codex SessionStart/,
-      /did not install or trust hooks, change MCP permissions or enable direct autonomous memory changes/,
+      /No hooks were installed or trusted by this command/,
+      /--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions/,
+      /Normal init MCP configuration is separate/,
+      /five core tools remain the default/,
       /fossel init --hooks/,
       /fossel init --hooks --codex/,
       /Cursor and Kiro keep their existing behavior/,
@@ -106,6 +109,7 @@ test("init --agentic enables all supported capabilities atomically, preserves ke
     ]) {
       assert.match(first.stdout, text, String(text));
     }
+    assert.doesNotMatch(first.stdout, /Hooks were installed in this command/);
     assert.equal(existsSync(join(s.repo, ".codex", "hooks.json")), false, "no hooks installed");
     assert.equal(existsSync(join(s.repo, ".claude", "settings.json")), false, "no Claude hooks installed");
     const files = ["AGENTS.md", ".mcp.json", ".cursor/mcp.json"].filter((f) => existsSync(join(s.repo, f)));
@@ -169,6 +173,74 @@ test("doctor reports agentic repository configuration separately from hook trust
     assert.match(doctor.stdout, /Startup handoff freshness: 48 hours/);
     assert.match(doctor.stdout, /Handoff capture: enabled \(repository configuration only\)/);
     assert.match(doctor.stdout, /no usable Claude Code or Codex Stop hook was confirmed/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("init --agentic --hooks installs hooks while keeping configuration, trust and MCP registration distinct", () => {
+  const s = setup();
+  try {
+    mkdirSync(join(s.home, ".cursor"), { recursive: true });
+    const args = ["init", "--agentic", "--hooks", "--claude", "--codex", "--no-dedupe"];
+    const first = s.run(args);
+    assert.equal(first.status, 0, first.stderr);
+    assert.deepEqual(readConfig(s.configPath), {
+      captureProposals: true,
+      topicRecall: true,
+      startupHandoff: true,
+      captureHandoffs: true,
+    });
+    const claudeHooks = join(s.repo, ".claude", "settings.json");
+    const codexHooks = join(s.repo, ".codex", "hooks.json");
+    assert.equal(existsSync(claudeHooks), true, "Claude hooks installed");
+    assert.equal(existsSync(codexHooks), true, "Codex hooks installed");
+    assert.equal(existsSync(join(s.repo, ".cursor", "hooks.json")), false, "client filter limits hook install");
+    assert.match(first.stdout, /Installed Fossel hooks in /);
+    assert.match(first.stdout, /Hooks were installed in this command in /);
+    assert.ok(first.stdout.includes(claudeHooks), "reports installed Claude hook path");
+    assert.ok(first.stdout.includes(codexHooks), "reports installed Codex hook path");
+    assert.match(first.stdout, /Installation is not trust or execution/);
+    assert.match(first.stdout, /Codex configuration is not trust or execution/);
+    assert.doesNotMatch(first.stdout, /No hooks were installed/);
+    assert.doesNotMatch(first.stdout, /did not install or trust hooks/);
+    assert.match(first.stdout, /Normal init MCP configuration is separate/);
+    assert.match(first.stdout, /unless `--no-mcp` is given/);
+    assert.match(first.stdout, /five core tools remain the default/);
+    assert.match(first.stdout, /FOSSEL_TOOLS=core,propose_memory/);
+    assert.match(first.stdout, /Registered the Fossel MCP server in Cursor/);
+    const mcpPath = join(s.repo, ".cursor", "mcp.json");
+    assert.equal(existsSync(mcpPath), true, "normal MCP registration still runs");
+    for (const file of [mcpPath, claudeHooks, codexHooks, join(s.repo, "AGENTS.md")]) {
+      assert.doesNotMatch(readFileSync(file, "utf8"), /FOSSEL_TOOLS/, file);
+    }
+    const configBytes = readFileSync(s.configPath);
+    const claudeBytes = readFileSync(claudeHooks);
+    const codexBytes = readFileSync(codexHooks);
+    const second = s.run(args);
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /Agentic onboarding is already enabled/);
+    assert.match(second.stdout, /No new hook files were written by this command/);
+    assert.doesNotMatch(second.stdout, /No hooks were installed/);
+    assert.doesNotMatch(second.stdout, /did not install or trust hooks/);
+    assert.deepEqual(readFileSync(s.configPath), configBytes);
+    assert.deepEqual(readFileSync(claudeHooks), claudeBytes);
+    assert.deepEqual(readFileSync(codexHooks), codexBytes);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("explicit topic-recall with --hooks reports installed hooks instead of asking for another install", () => {
+  const s = setup();
+  try {
+    const out = s.run(["init", "--topic-recall", "--hooks", "--claude", "--no-dedupe", "--no-mcp"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(readConfig(s.configPath), { topicRecall: true });
+    assert.match(out.stdout, /Hooks were installed in this command in /);
+    assert.doesNotMatch(out.stdout, /No hooks were installed/);
+    assert.match(out.stdout, /Configuration does not verify execution or delivery/);
+    assert.equal(existsSync(join(s.repo, ".claude", "settings.json")), true);
   } finally {
     s.cleanup();
   }
