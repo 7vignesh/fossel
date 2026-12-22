@@ -58,7 +58,17 @@ export function repositoryRoot(cwd: string): string {
   return cwd;
 }
 
-export type RepositoryConfigOptIns = Partial<Record<"captureProposals" | "topicRecall", true>>;
+export type RepositoryConfigOptIns = Partial<
+  Record<"captureProposals" | "topicRecall" | "startupHandoff" | "captureHandoffs", true>
+>;
+
+/** All existing supported repository-level agentic capabilities, enabled by `fossel init --agentic`. */
+export const AGENTIC_REPOSITORY_OPT_INS: RepositoryConfigOptIns = {
+  captureProposals: true,
+  topicRecall: true,
+  startupHandoff: true,
+  captureHandoffs: true,
+};
 
 export type RepositoryConfigResult =
   | { status: "written"; path: string }
@@ -207,6 +217,7 @@ export function stopProposalGuidance(): string {
     "```fossel-memory",
     '{"note": "One self-contained fact with the reason and relevant file paths.", "type": "convention", "tags": ["topic"]}',
     "```",
+    'If the fact corrects an existing live memory and you know its memory id, include "supersedes_id": <id> alongside "note" in the same block; Fossel queues an explicit correction for review showing the complete original and proposed replacement.',
     "Type and tags are optional; never include secrets. If this was one-off task work, progress, a plan or has nothing durable to save, skip it: say it was one-off if useful and emit no fossel-memory block.",
   ].join("\n");
 }

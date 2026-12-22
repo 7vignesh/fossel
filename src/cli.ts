@@ -30,7 +30,13 @@ import {
 } from "./lib/handoff.js";
 import { formatAge } from "./lib/source-agent.js";
 import { gatherHandoffDiagnostics } from "./lib/handoff-diagnostics.js";
-import { installRepositoryConfig, repositoryRoot, type RepositoryConfigOptIns } from "./lib/proposal-capture.js";
+import {
+  AGENTIC_REPOSITORY_OPT_INS,
+  installRepositoryConfig,
+  repositoryConfigFlag,
+  repositoryRoot,
+  type RepositoryConfigOptIns,
+} from "./lib/proposal-capture.js";
 import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
@@ -154,6 +160,7 @@ function runInit(options: {
   clients?: HookClient[];
   captureProposals?: boolean;
   topicRecall?: boolean;
+  agentic?: boolean;
 }): void {
   const dbPath = resolveDbPath();
   initDb(dbPath);
@@ -271,14 +278,29 @@ function runInit(options: {
     }
   }
 
-  if (options.captureProposals || options.topicRecall) {
+  if (options.agentic || options.captureProposals || options.topicRecall) {
     const optIns: RepositoryConfigOptIns = {};
+    if (options.agentic) Object.assign(optIns, AGENTIC_REPOSITORY_OPT_INS);
     if (options.captureProposals) optIns.captureProposals = true;
     if (options.topicRecall) optIns.topicRecall = true;
     const config = installRepositoryConfig(process.cwd(), optIns);
     console.log("");
     if (config.status === "skipped") {
       console.log(`Warning: ${config.message}`);
+      if (options.agentic) {
+        console.log("Agentic onboarding was not changed; fix the repository configuration or path issue above and re-run.");
+      }
+    } else if (options.agentic) {
+      console.log(config.status === "written"
+        ? `Enabled agentic onboarding in ${config.path}.`
+        : `Agentic onboarding is already enabled in ${config.path}.`);
+      console.log("Repository settings enabled (unrelated keys and existing freshness limits are preserved):");
+      console.log("- captureProposals: Claude Code and Codex Stop hooks can queue durable knowledge or explicit correction proposals for review in `fossel inspect`.");
+      console.log("- captureHandoffs: Claude Code and Codex Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff).");
+      console.log("- topicRecall: Claude Code and Codex later substantive prompts can recall relevant memories (UserPromptSubmit hook).");
+      console.log("- startupHandoff: a fresh Claude Code or Codex SessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
+      console.log("This command did not install or trust hooks, change MCP permissions or enable direct autonomous memory changes. Hooks: run `fossel init --hooks` for Claude Code/Cursor/Kiro or `fossel init --hooks --codex` for Codex, then review and trust them in the client. Cursor and Kiro keep their existing behavior for these repository capabilities.");
+      console.log("MCP tools stay at the five core tools by default; to let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
     } else {
       if (options.captureProposals) {
         console.log(config.status === "written"
@@ -392,7 +414,11 @@ function gatherDoctorReport(): DoctorReport {
   const enabled = topicRecallEnabled(process.cwd());
   lines.push(enabled
     ? "Topic recall: enabled (repository configuration only; Claude Code and Codex hook execution and delivery are not verified)."
-    : "Topic recall: disabled (default off; enable with `fossel init --topic-recall`).");
+    : "Topic recall: disabled (default off; enable with `fossel init --topic-recall` or `fossel init --agentic`).");
+  const proposalCapture = repositoryConfigFlag(process.cwd(), "captureProposals");
+  lines.push(proposalCapture
+    ? "Proposal capture: enabled (repository configuration only; Claude Code and Codex Stop hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`)."
+    : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).");
   if (enabled) {
     const root = repositoryRoot(process.cwd());
     const repoHooks = root === process.cwd() ? hookConfigs : inspectHookConfigs({ cwd: root });
@@ -507,6 +533,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--codex",
     "--capture-proposals",
     "--topic-recall",
+    "--agentic",
   ],
   doctor: ["--fix"],
   stats: [],
@@ -866,7 +893,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -914,6 +941,7 @@ async function main(): Promise<void> {
         clients: parseHookClients(args),
         captureProposals: parseFlag(args, "capture-proposals"),
         topicRecall: parseFlag(args, "topic-recall"),
+        agentic: parseFlag(args, "agentic"),
       });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });

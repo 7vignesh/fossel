@@ -498,6 +498,7 @@ npx -y fossel          # MCP server over stdio
 npx -y fossel init     # onboarding + canonical key + safe alias merge
 # add --hooks to install Claude/Cursor/Kiro hooks; --global for ~/
 # add --capture-proposals to opt this repo into Codex/Claude proposal capture
+# or --agentic to safely enable all repository agentic capabilities below
 npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
@@ -525,6 +526,19 @@ fossel init --hooks --codex --topic-recall --capture-proposals  # Codex hooks, b
 ```
 
 Plain `init` installs no hooks, and unfiltered `--hooks` keeps the original Claude Code, Cursor and Kiro targets. `--codex` requires `--hooks` and selects hooks only: independent MCP client detection is unchanged. Mixed client flags are additive. Combine `--global --no-mcp` to install only user hooks. `--capture-proposals` is an explicit, repository-scoped capture opt-in: it writes or merges `captureProposals: true` in the repository-root `.fossel/config.json`, preserves unrelated keys, is idempotent, and leaves malformed, symlinked, non-regular, or merge-overflowing (>256 KiB) config untouched with a warning. `--topic-recall` uses the same safe writer to enable `topicRecall: true`, including from a repo subdirectory. Supplying both flags merges them in one atomic config update; unrelated keys and bytes on idempotent reruns are preserved, and a failed combined merge enables neither field. Plain `init` remains default-off and never clears existing opt-ins. Capture still needs Claude Code or Codex Stop hooks; review queued proposals with `fossel inspect`. Topic recall works with Claude Code or Codex `UserPromptSubmit` hooks; use `fossel init --hooks --claude` or `--hooks --codex` from the repository root for the clients you use, review/trust the handlers in `/hooks`, then run `fossel doctor` for configuration diagnostics.
+
+#### Agentic onboarding (`fossel init --agentic`)
+
+One explicit flag enables the repository's existing working-memory capabilities in `.fossel/config.json`: `captureProposals: true`, `topicRecall: true`, `startupHandoff: true` and `captureHandoffs: true`. It reuses the same safe, atomic repository-config writer: unrelated keys and an existing `startupHandoffMaxAgeHours` freshness limit are preserved, rerunning is a byte-identical no-op, and malformed, symlinked, non-regular or oversized config is left unchanged with a warning. Plain `init` stays unchanged and default-off.
+
+```bash
+fossel init --agentic
+fossel init --agentic --hooks --claude --codex   # also install hooks for review/trust in the clients
+```
+
+- **Per-client availability.** Claude Code and Codex support all four capabilities: `captureProposals` and `captureHandoffs` through `Stop` hooks, `topicRecall` through `UserPromptSubmit`, and `startupHandoff` through `SessionStart`. Cursor and Kiro keep their existing behavior for these repository capabilities.
+- **Nothing else is changed.** `--agentic` does not install or trust hooks, does not change MCP permissions or the five-tool default surface, and does not enable direct autonomous memory edits. Proposals and corrections stay pending until a human approves them in `fossel inspect`; handoffs are create-only. To let an agent propose knowledge or corrections over MCP, opt into `propose_memory` separately with `FOSSEL_TOOLS=core,propose_memory`. Install and review hooks explicitly with `fossel init --hooks` and `--codex`, then verify in the client.
+- **Agent guidance is the existing lifecycle guidance.** The Stop reminder already teaches when to propose durable facts (including a correction with `supersedes_id`) and when to emit a create-only `fossel-handoff` block for unfinished work; startup delivery surfaces the handoff. `fossel doctor` reports each setting as repository configuration only and keeps hook trust/execution separate and unverified.
 
 Project hooks go to `.codex/hooks.json`; user hooks go to `$CODEX_HOME/hooks.json` when set, otherwise `~/.codex/hooks.json` (`%USERPROFILE%\\.codex\\hooks.json` on Windows). Only the requested scope is changed; inline `config.toml` hooks and trust records are untouched.
 
@@ -1352,6 +1366,7 @@ npm run typecheck
 npm test             # unit tests (node:test via tsx)
 npm run smoke        # end-to-end MCP roundtrip
 npm run bench        # retrieval benchmark (see bench/README.md)
+npm run eval:agentic # offline end-to-end agentic workflow evaluation
 npm run build
 npm run start        # node dist/index.js
 npm run ci           # typecheck + tests + build + smoke
@@ -1560,6 +1575,12 @@ docker build --no-cache --target builder -t fossel:ci .
 - `better-sqlite3` requires native compilation (build tools present in builder stage)
 
 ---
+
+## Offline agentic evaluation
+
+`npm run eval:agentic` is a reproducible offline end-to-end evaluation using real CLI processes, real stdio MCP servers and real lifecycle-hook CLI payloads against disposable repositories (no live model requests). It initializes an opted-in repository with `fossel init --agentic` and exercises: Stop-hook durable knowledge proposal → human approval → fresh-session recall → topic change recall → repeated-prompt silence → unfinished-work handoff → Codex startup recovery → MCP correction proposal → human approval → corrected recall with historical integrity → explicit handoff clear, plus repository isolation, default-off hooks, malformed config/payload failure behavior and doctor configuration-vs-execution reporting.
+
+The script prints a JSON report with wanted vs unwanted memory injections, duplicate delivery prevention, repository isolation checks, pending-proposal recall leaks, correction/historical integrity failures, working-memory capture/recovery/clear status, configuration and failure-behavior checks, and every named check. It is fixture evidence only and is distinct from the earlier authenticated live Codex acceptance runs.
 
 ## Benchmarks
 
