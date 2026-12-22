@@ -3,13 +3,12 @@
    scripts/build-site.mjs extracts from index.html. Only docs-specific rules
    live here. */
 
-:root { --nav-h: 59px; }
+:root { --nav-h: 69px; }
 
 /* top bar additions */
 .docs-brandrow { display: flex; align-items: center; gap: var(--space-3); }
 .docs-crumb {
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  letter-spacing: 0.14em; text-transform: uppercase;
+  font-family: var(--font-body); font-size: var(--text-xs);
   color: var(--text-muted);
   padding-left: var(--space-3);
   border-left: 1px solid var(--border);
@@ -37,8 +36,7 @@
   display: flex; align-items: center; justify-content: space-between;
   list-style: none; cursor: pointer;
   padding: var(--space-1) var(--space-2);
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  letter-spacing: 0.12em; text-transform: uppercase;
+  font-family: var(--font-body); font-size: var(--text-sm); font-weight: 500;
   color: var(--text-muted);
   border-radius: var(--radius-sm);
 }
@@ -71,7 +69,7 @@
 
 /* content */
 .docs-main { padding: var(--space-12) var(--space-8) var(--space-20); min-width: 0; }
-.docs-article { max-width: 46rem; }
+.docs-article { max-width: 40rem; }
 .docs-article h1 {
   font-family: var(--font-display); font-style: italic; font-weight: 400;
   font-size: var(--text-2xl); letter-spacing: -0.01em;
@@ -113,8 +111,8 @@
 }
 .docs-article th {
   background: var(--surface-2);
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500;
+  font-family: var(--font-body); font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--text-muted); white-space: nowrap;
 }
 
@@ -173,8 +171,8 @@
 .docs-pager-next { text-align: right; grid-column: 2; }
 .docs-pager-prev { grid-column: 1; }
 .docs-pager-label {
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted);
+  font-family: var(--font-body); font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 .docs-pager-title { color: var(--accent); font-weight: 500; }
 
@@ -197,7 +195,7 @@
   }
   .docs-scrim {
     display: block; position: fixed; inset: var(--nav-h) 0 0 0; z-index: 80;
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--scrim);
     opacity: 0; visibility: hidden;
     transition: opacity var(--transition), visibility 0s linear 200ms;
   }
@@ -234,7 +232,7 @@
 .docs-article .param-desc { display: block; margin-top: var(--space-1); white-space: normal; max-width: 22rem; color: var(--text-muted); font-size: var(--text-xs); }
 .docs-article .no-params { color: var(--text-muted); font-size: var(--text-sm); }
 .docs-article .examples { margin: var(--space-4) 0; border: 1px solid var(--divider); border-radius: var(--radius-md); background: var(--surface); }
-.docs-article .examples > summary { cursor: pointer; padding: var(--space-3) var(--space-4); font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.docs-article .examples > summary { cursor: pointer; padding: var(--space-3) var(--space-4); font-family: var(--font-body); font-size: var(--text-sm); color: var(--text-muted); }
 .docs-article .examples > summary:hover { color: var(--text); }
 .docs-article .examples[open] > summary { border-bottom: 1px solid var(--divider); }
 .docs-article .examples .example { padding: 0 var(--space-4); }
@@ -250,3 +248,15 @@
 .docs-article table.params th { white-space: normal; }
 .docs-article table.params td:first-child { white-space: normal; }
 .docs-article table.params:has(td code:only-child) td:first-child { white-space: nowrap; }
+
+.docs-article button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.docs-article .release-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  margin: var(--space-4) 0 var(--space-6);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.docs-article .release-tag { margin-inline-end: var(--space-1); }

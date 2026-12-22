@@ -196,6 +196,8 @@ function renderPage({ page, body, groups, prev, next, fontsHref }) {
   <title>${escapeHtml(title)} - Fossel docs</title>
   <meta name="description" content="${escapeHtml(page.description)}" />
   <script>${THEME_SCRIPT}</script>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="${escapeHtml(fontsHref)}" rel="stylesheet">
@@ -227,6 +229,10 @@ ${renderSidebar(groups, page.slug)}
   <main class="docs-main">
     <article class="docs-article">
       <h1>${escapeHtml(page.title)}</h1>
+      <div class="release-strip docs-release">
+        <span><span class="release-tag published">3.3.0</span> published on npm.</span>
+        <span><span class="release-tag unreleased">Unreleased</span> items are on main for the next release.</span>
+      </div>
 ${body}
 ${renderPager(prev, next)}
     </article>

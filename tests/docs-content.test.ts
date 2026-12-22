@@ -66,7 +66,7 @@ test("every MCP tool the docs name is registered by the server", () => {
   const params = new Set(snapshot.flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {})));
   const otherFields = new Set(["valid_to", "valid_from", "legacy_id", "access_count", "source_agent", "memory_rowid", "relates_to", "bug_fix", "reviewer_pattern", "session_id", "hook_event_name", "turn_id", "last_assistant_message"]);
   // Database table names appear in prose and are not tools.
-  const tables = new Set(["memories_fts", "memory_edges", "memory_embeddings", "memory_entities", "memory_file_refs", "repo_aliases"]);
+  const tables = new Set(["memories_fts", "memory_edges", "memory_embeddings", "memory_entities", "memory_file_refs", "repo_aliases", "memory_proposals", "repo_handoffs"]);
   const toolLike = [...mentioned].filter(
     (name) => !name.startsWith("fossel_") && !params.has(name) && !otherFields.has(name) && !tables.has(name),
   );

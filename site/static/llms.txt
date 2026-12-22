@@ -4,6 +4,8 @@
 
 Install: `npx -y fossel init --global` in a repo root registers the server with every detected harness. Node.js 20+. MIT licensed. Source: https://github.com/7vignesh/fossel
 
+Release status: published npm release is Fossel 3.3.0. This file describes main; features marked unreleased below (handoffs, topic recall, agentic onboarding and evaluation, inspector consolidate/history/retire/proposal-next, correction proposals with `supersedes_id`, and the 20-tool surface) are not in 3.3.0.
+
 ## Setup for agents
 
 To set Fossel up for the user, from inside their repository:
