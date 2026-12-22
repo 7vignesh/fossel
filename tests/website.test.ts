@@ -97,9 +97,15 @@ test("site distinguishes published 3.3.0 features from unreleased main features"
 test("docs pages carry release status and mark unreleased capabilities", () => {
   const mcpTools = read("site", "pages", "mcp-tools.html");
   const lifecycle = read("site", "pages", "memory-lifecycle.html");
-  const docsHome = read("site", "pages", "index.html");
+  const docsCli = read("site", "pages", "cli.html");
+  const llms = read("site", "static", "llms.txt");
+  const build = read("scripts", "build-site.mjs");
   assert.match(mcpTools, /publishes 18 tools/);
   assert.match(mcpTools, /Working state \(read-only\) <span class="release-tag unreleased">Unreleased<\/span>/);
   assert.match(lifecycle, /Correction proposals|explicit replacement[\s\S]*release-tag unreleased/);
-  assert.match(docsHome, /is the current npm release/);
+  assert.match(build, /release-strip docs-release/);
+  assert.match(build, /Unreleased<\/span> items are on main for the next release/);
+  assert.match(docsCli, /<code>fossel init --agentic<\/code> <span class="release-tag unreleased">Unreleased<\/span>/);
+  assert.match(docsCli, /18 are published in 3\.3\.0/);
+  assert.match(llms, /Release status: published npm release is Fossel 3\.3\.0/);
 });

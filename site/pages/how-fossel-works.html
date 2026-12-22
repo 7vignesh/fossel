@@ -1,7 +1,7 @@
 <p class="lead">Fossel is a single Node process that speaks MCP over stdio and keeps everything in one SQLite file. This page covers where data lives, how a repo is identified, what a write does, and how a search is answered.</p>
 
 <h2>Storage</h2>
-<p>All memories live in one SQLite database in WAL mode, at <code>~/.fossel/memory.db</code> unless <code>FOSSEL_DB_PATH</code> says otherwise. The schema is built by 15 named migrations that run when the database is opened. They are append-only, and a database from an older release is upgraded in place.</p>
+<p>All memories live in one SQLite database in WAL mode, at <code>~/.fossel/memory.db</code> unless <code>FOSSEL_DB_PATH</code> says otherwise. The schema is built by 20 named migrations that run when the database is opened. They are append-only, and a database from an older release is upgraded in place.</p>
 <table>
   <thead><tr><th>Table</th><th>Holds</th></tr></thead>
   <tbody>
@@ -12,6 +12,8 @@
     <tr><td><code>memory_entities</code></td><td>Entities found in notes: files, packages, services, functions, identifiers and tickets.</td></tr>
     <tr><td><code>memory_file_refs</code></td><td>For each file path a note mentions, the git blob hash of that file when the note was written.</td></tr>
     <tr><td><code>memory_edges</code></td><td>Typed links between memories: <code>fixes</code>, <code>contradicts</code>, <code>supersedes</code>, <code>relates_to</code>.</td></tr>
+    <tr><td><code>memory_proposals</code></td><td>Pending and decided memory proposals awaiting or recording review in <code>fossel inspect</code>. Pending proposals are excluded from live recall, search and exports.</td></tr>
+    <tr><td><code>repo_handoffs</code> <span class="release-tag unreleased">Unreleased</span></td><td>One active working-state handoff per local repository (goal, state, next step), stored separately from durable memories.</td></tr>
   </tbody>
 </table>
 <p>Deleting a memory removes its embedding, entity and file-reference rows with it. Its edges are not removed: they are closed (given an end time), so the history of a relationship survives.</p>

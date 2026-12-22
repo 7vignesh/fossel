@@ -13,9 +13,9 @@
     <tr><td><code>fossel handoff save|show|clear</code></td><td>Save, show or clear the one active handoff (goal, current state, next step) for the local repository. Replacing an existing handoff needs <code>--replace</code>. Handoffs are working state, kept out of memory search and recall.</td></tr>
     <tr><td><code>fossel --help</code>, <code>-h</code></td><td>Print the usage line and exit 0.</td></tr>
     <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
-    <tr><td><code>fossel --version</code>, <code>-v</code></td><td>Print the installed version and exit 0. It does not open the database.</td></tr>
   </tbody>
 </table>
+<p class="note"><span class="release-tag published">3.3.0</span> covers onboarding, doctor, stats, compact, explain, hooks, update and inspector proposal review, decision history and revision. <span class="release-tag unreleased">Unreleased</span> main adds <code>init --agentic</code>, <code>init --topic-recall</code>, <code>explain --topic-recall</code>, <code>fossel handoff</code>, and the inspector's <code>consolidate</code>, <code>supersede</code>, <code>history</code>, <code>retire</code>, <code>proposal-next</code> and status filters.</p>
 <p>Any other command prints <code>Unknown command</code> and the usage line to standard error, and exits 1. An option the command does not accept is rejected the same way, before anything runs: <code>fossel init --no-dedup</code> prints <code>Unknown option for init: --no-dedup (did you mean --no-dedupe?)</code> and exits 1. <code>--help</code> and <code>-h</code> work after any command and print the usage line without running it.</p>
 
 <h2>Usage</h2>
@@ -30,7 +30,7 @@
 <cli-example id="cli-init-again"></cli-example>
 <p>The starter memory is added only when the entire database has no memories at all, not when only this repo has none.</p>
 
-<h3><code>fossel init --topic-recall</code></h3>
+<h3><code>fossel init --topic-recall</code> <span class="release-tag unreleased">Unreleased</span></h3>
 <pre><code>fossel init --topic-recall
 fossel init --hooks --claude --topic-recall
 fossel init --hooks --codex --topic-recall
@@ -38,7 +38,7 @@ fossel init --hooks --codex --topic-recall --capture-proposals
 fossel doctor</code></pre>
 <p>Enable Claude Code and Codex topic recall with literal <code>topicRecall: true</code> in the repository-root <code>.fossel/config.json</code>. The setting can be enabled from a subdirectory; run hook installation from the repository root. Combining both opt-in flags uses one safe merge/write, preserves unrelated keys, and is byte-identical on rerun. Malformed, symlinked, nonregular, oversized or merge-overflowing config is left unchanged with a warning. Plain init enables neither setting and preserves existing opt-ins. Topic recall still needs Claude Code or Codex UserPromptSubmit hooks for the client you use and manual review/trust in <code>/hooks</code>; neither installation nor doctor proves execution or delivery.</p>
 
-<h3><code>fossel init --agentic</code></h3>
+<h3><code>fossel init --agentic</code> <span class="release-tag unreleased">Unreleased</span></h3>
 <pre><code>fossel init --agentic
 fossel init --agentic --hooks --claude --codex</code></pre>
 <p>One explicit flag enables all existing supported repository capabilities in <code>.fossel/config.json</code>: <code>captureProposals</code>, <code>topicRecall</code>, <code>startupHandoff</code> and <code>captureHandoffs</code>. It uses the same safe atomic writer: unrelated keys and an existing <code>startupHandoffMaxAgeHours</code> limit are preserved, rerunning is byte-identical, and malformed, symlinked, non-regular or oversized config is left unchanged with a warning. Plain init stays default-off. Claude Code and Codex support all four capabilities (Stop, UserPromptSubmit and SessionStart hooks); Cursor and Kiro keep their existing behavior for these repository settings. <code>--agentic</code> itself only writes repository configuration: it does not trust hooks, expand the MCP tool surface or permissions or the five-tool default, or enable direct autonomous memory edits. Combining it with <code>--hooks</code> also installs the normal hook files for client review and trust; installation never grants trust or proves execution. Normal <code>init</code> MCP registration still writes the server entry for detected clients unless <code>--no-mcp</code> is given. Proposals and corrections stay pending until human approval in <code>fossel inspect</code>, and handoffs are create-only. Existing Stop-reminder and startup guidance remain the teaching path, including correction markers with <code>supersedes_id</code> and <code>fossel-handoff</code> blocks; <code>fossel doctor</code> reports configuration separately from hook trust and execution.</p>
@@ -90,13 +90,13 @@ Potential duplicate Codex hook events: Stop</code></pre>
 <p><code>--fix</code> moves those memories under the canonical key, rewrites notes that mention the old key, and removes exact duplicates.</p>
 <cli-example id="cli-doctor-fix"></cli-example>
 
-<h2><code>fossel explain --topic-recall</code></h2>
+<h2><code>fossel explain --topic-recall</code> <span class="release-tag unreleased">Unreleased</span></h2>
 <pre><code>fossel explain --topic-recall "production deployment release checklist"</code></pre>
 <p>Explicit read-only diagnostic using the production later-prompt search and relevance gate for Claude Code and Codex. It reports the repo opt-in and disabled, no-candidate, below-gate or eligible outcomes, with at most 12 candidates and 3 terminal-safe 80-character note previews. The first-prompt gate still applies to a session's first substantive prompt, and the preview notes that the strict rollback-anchor fallback is Codex-only. Raw prompts are not echoed or persisted. It does not enable the setting or change normal explain behavior.</p>
 <p>The private in-memory snapshot has a conservative <strong>32 MiB logical-source-size limit</strong>, checked with SQLite page metadata including committed WAL data before serialization. Over-limit returns a clear not-evaluated diagnostic without serialization or live-DB fallback. Stored DB and WAL contents, memory records, aliases, embeddings, access counts, hook files and update-notice state stay unchanged; no source DB means no file is created. Opening a WAL-mode database read-only may touch SQLite's <code>-shm</code> reader-coordination file, and for a cleanly closed WAL database SQLite may create an empty <code>-wal</code> and a <code>-shm</code>; neither holds memory data. Private embedding backfill preserves the production retrieval path, and the existing explicit external-embedder execution boundary still applies.</p>
 <p><strong>Preview only:</strong> fresh empty shown-memory state, not an existing session's dedupe, startup context or rollback anchor. Eligible matches are not proof that Claude Code or Codex hooks ran or delivered memory.</p>
 
-<h2><code>fossel handoff</code></h2>
+<h2><code>fossel handoff</code> <span class="release-tag unreleased">Unreleased</span></h2>
 <pre><code>fossel handoff save --goal "&lt;text&gt;" --state "&lt;text&gt;" --next "&lt;text&gt;" [--replace]
 fossel handoff show
 fossel handoff clear</code></pre>
@@ -123,7 +123,7 @@ fossel handoff clear</code></pre>
     <tr><td><code>FOSSEL_WORKSPACE</code></td><td>the server's working directory</td><td>Project root used to find the repo, and the folder <code>export_memories</code> may write into. Read by the server only. CLI commands use the current directory.</td></tr>
     <tr><td><code>FOSSEL_EMBEDDINGS</code></td><td>off</td><td>Set to <code>1</code>, <code>true</code>, <code>on</code> or <code>yes</code> (any case) to turn on hybrid search with vectors. Anything else leaves it off.</td></tr>
     <tr><td><code>FOSSEL_EMBEDDER_CMD</code></td><td>unset</td><td>A shell command that turns text into a vector, replacing the built-in embedder. Optional, and only used when <code>FOSSEL_EMBEDDINGS</code> is on. Text goes in on standard input and a JSON array of numbers comes out on standard output. For many texts, Fossel sends one JSON-encoded string per line and expects one array per line. It runs with a 120-second timeout, and its output must be a numeric array. Changing the command makes Fossel re-embed every memory on the next search. This is the one place Fossel runs a command you configured.</td></tr>
-    <tr><td><code>FOSSEL_TOOLS</code></td><td>core</td><td>Set to <code>core,propose_memory</code>, <code>core,get_handoff</code> or <code>core,save_handoff</code> to add just that tool to the five core tools (a list can name several, as in <code>core,get_handoff,save_handoff</code>), or <code>all</code> to expose all 20 tools. Unknown or misspelled values stay on the five core tools and print a warning to stderr. The default exposes the five core tools: <code>get_context</code>, <code>search_memory</code>, <code>remember</code>, <code>supersede_memory</code> and <code>delete_memory</code>.</td></tr>
+    <tr><td><code>FOSSEL_TOOLS</code></td><td>core</td><td>Set to <code>core,propose_memory</code>, <code>core,get_handoff</code> or <code>core,save_handoff</code> to add just that tool to the five core tools (a list can name several, as in <code>core,get_handoff,save_handoff</code>), or <code>all</code> to expose all 20 tools on main (18 are published in 3.3.0). Unknown or misspelled values stay on the five core tools and print a warning to stderr. The default exposes the five core tools: <code>get_context</code>, <code>search_memory</code>, <code>remember</code>, <code>supersede_memory</code> and <code>delete_memory</code>.</td></tr>
     <tr><td><code>FOSSEL_AGENT</code></td><td>detected</td><td>Name recorded as a memory's <code>source_agent</code> and shown in <code>get_context</code> as <code>[claude-code · 8m ago]</code>. By default it comes from the MCP client's name (Claude Code, Codex, Cursor, Pi); set it when a client reports something unhelpful.</td></tr>
     <tr><td><code>FOSSEL_NO_UPDATE_NOTICE</code></td><td>unset</td><td>Set to <code>1</code> to never show the once-per-upgrade "Fossel was updated" line.</td></tr>
     <tr><td><code>FOSSEL_HOOK_STATE_DIR</code></td><td><code>~/.fossel/hook-state</code></td><td>Per-session state for <code>fossel hook</code>: first-prompt recall, shown memory ids, the Stop reminder's Git baseline and its one-time flag.</td></tr>

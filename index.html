@@ -624,6 +624,7 @@
     .detail-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-4); font-size: var(--text-sm); margin-bottom: var(--space-4); }
     .detail-list dt { color: var(--text-muted); }
     .detail-list dd { color: var(--text); overflow-wrap: break-word; }
+    .detail-label { font-size: var(--text-xs); color: var(--text-muted); margin-bottom: var(--space-1); }
     .history-list { list-style: none; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--text-muted); margin-bottom: var(--space-4); }
     .inspector-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
     .inspector-message { margin-top: var(--space-3); font-size: var(--text-xs); color: var(--text-muted); min-height: 1.5em; }
@@ -766,7 +767,6 @@
     }
     .tool:hover { border-color: var(--border-hi); }
     .tool[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
-    .tool-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
     .tool-name { font-family: var(--font-mono); font-size: var(--text-xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tool-status { margin-left: auto; flex-shrink: 0; font-family: var(--font-body); font-size: var(--text-xs); color: var(--text-faint); }
     .tool-status.core { color: var(--accent); }
@@ -1167,6 +1167,8 @@
             <dt>Source</dt><dd>claude-code</dd>
             <dt>Access</dt><dd class="tabular-nums">3</dd>
           </dl>
+          <p class="detail-label">History</p>
+          <ul class="history-list"><li>created</li><li>merged duplicate (0.99)</li></ul>
           <button type="button" class="btn btn-ghost btn-sm" data-inspector-retire>Retire</button>
           <p class="inspector-message" data-inspector-message role="status"></p>
         </div>
@@ -1244,7 +1246,7 @@
         <div class="stat-lbl">core MCP tools · 20 in all</div>
       </div>
     </div>
-    <p class="stats-note">Node 22 on i5-1135G7. Tool count is unreleased main (20); published 3.3.0 exposes 18. <a href="/docs/architecture-benchmarks/">Method and limits</a>.</p>
+    <p class="stats-note">Node 22 on i5-1135G7. Tool count: 20 on main, 18 in 3.3.0. <a href="/docs/architecture-benchmarks/">Method and limits</a>.</p>
   </div>
 </section>
 
@@ -1294,18 +1296,17 @@
       <div class="release-group">
         <h3>In published 3.3.0 <span class="release-tag published">3.3.0</span></h3>
         <ul class="release-list">
-          <li>Three-tier FTS5, optional built-in or external vectors, entity matching and access-aware ranking.</li>
+          <li>FTS5, optional local or external vectors, entities, access ranking, supersede/export and git-drift advisories.</li>
           <li>Turning on <code>FOSSEL_EMBEDDINGS=1</code> fuses in built-in local vectors: no model, no network. You can point <code>FOSSEL_EMBEDDER_CMD</code> at your own embedding command.</li>
-          <li>Memory types, merging, conflict review, supersede, export/import and git-drift advisories.</li>
-          <li>MCP proposals plus <code>fossel inspect</code> review, decision history and pending-note revision; init hooks for Claude Code, Cursor and Kiro.</li>
+          <li>Proposals and <code>fossel inspect</code> review/history/revision; init hooks for Claude Code, Cursor and Kiro.</li>
         </ul>
       </div>
       <div class="release-group">
         <h3>Unreleased on main <span class="release-tag unreleased">Next release</span></h3>
         <ul class="release-list">
-          <li>Local handoffs: CLI, opt-in MCP tools, startup delivery and Stop-hook capture.</li>
-          <li>Topic recall for Claude Code and Codex, with <code>explain --topic-recall</code> and doctor diagnostics.</li>
-          <li>Inspector <code>consolidate</code>, <code>history</code>, <code>retire</code>, <code>proposal-next</code> and correction proposals with <code>supersedes_id</code>.</li>
+          <li>Handoffs: CLI, opt-in MCP tools, startup delivery and Stop capture.</li>
+          <li>Topic recall and its doctor/explain diagnostics.</li>
+          <li>Inspector <code>consolidate</code>, <code>history</code>, <code>retire</code>, <code>proposal-next</code> and <code>supersedes_id</code> corrections.</li>
           <li>Agentic onboarding with <code>fossel init --agentic</code> and the offline end-to-end evaluation.</li>
         </ul>
       </div>
@@ -1426,26 +1427,26 @@ remember: API base is /api/v2</pre>
     <p class="tools-release"><span class="release-tag published">3.3.0</span> exposes 18 tools. <span class="release-tag unreleased">Unreleased</span> adds <code>get_handoff</code> and <code>save_handoff</code> to reach 20.</p>
 
     <div class="tool-grid" role="group" aria-label="Fossel MCP tools">
-      <button type="button" class="tool" data-tool="remember" aria-pressed="true"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">remember</span><span class="tool-status core">core</span></button>
-      <button type="button" class="tool" data-tool="get_context" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">get_context</span><span class="tool-status core">core</span></button>
-      <button type="button" class="tool" data-tool="search_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">search_memory</span><span class="tool-status core">core</span></button>
-      <button type="button" class="tool" data-tool="supersede_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">supersede_memory</span><span class="tool-status core">core</span></button>
-      <button type="button" class="tool" data-tool="delete_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">delete_memory</span><span class="tool-status core">core</span></button>
-      <button type="button" class="tool" data-tool="propose_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">propose_memory</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="get_handoff" data-release="unreleased" title="Unreleased on main" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">get_handoff</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="save_handoff" data-release="unreleased" title="Unreleased on main" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">save_handoff</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="consolidate_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">consolidate_memory</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="export_memories" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">export_memories</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="import_memories" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">import_memories</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="dedupe_repo" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">dedupe_repo</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="pin_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">pin_memory</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="unpin_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">unpin_memory</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="update_memory" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">update_memory</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="get_repo_context" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">get_repo_context</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="store_context" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">store_context</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="summarize_repo_context" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">summarize_repo_context</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="list_repos" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">list_repos</span><span class="tool-status">all</span></button>
-      <button type="button" class="tool" data-tool="resolve_repo" aria-pressed="false"><span class="tool-dot" aria-hidden="true"></span><span class="tool-name">resolve_repo</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="remember" aria-pressed="true"><span class="tool-name">remember</span><span class="tool-status core">core</span></button>
+      <button type="button" class="tool" data-tool="get_context" aria-pressed="false"><span class="tool-name">get_context</span><span class="tool-status core">core</span></button>
+      <button type="button" class="tool" data-tool="search_memory" aria-pressed="false"><span class="tool-name">search_memory</span><span class="tool-status core">core</span></button>
+      <button type="button" class="tool" data-tool="supersede_memory" aria-pressed="false"><span class="tool-name">supersede_memory</span><span class="tool-status core">core</span></button>
+      <button type="button" class="tool" data-tool="delete_memory" aria-pressed="false"><span class="tool-name">delete_memory</span><span class="tool-status core">core</span></button>
+      <button type="button" class="tool" data-tool="propose_memory" aria-pressed="false"><span class="tool-name">propose_memory</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="get_handoff" data-release="unreleased" title="Unreleased on main" aria-pressed="false"><span class="tool-name">get_handoff</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="save_handoff" data-release="unreleased" title="Unreleased on main" aria-pressed="false"><span class="tool-name">save_handoff</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="consolidate_memory" aria-pressed="false"><span class="tool-name">consolidate_memory</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="export_memories" aria-pressed="false"><span class="tool-name">export_memories</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="import_memories" aria-pressed="false"><span class="tool-name">import_memories</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="dedupe_repo" aria-pressed="false"><span class="tool-name">dedupe_repo</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="pin_memory" aria-pressed="false"><span class="tool-name">pin_memory</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="unpin_memory" aria-pressed="false"><span class="tool-name">unpin_memory</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="update_memory" aria-pressed="false"><span class="tool-name">update_memory</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="get_repo_context" aria-pressed="false"><span class="tool-name">get_repo_context</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="store_context" aria-pressed="false"><span class="tool-name">store_context</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="summarize_repo_context" aria-pressed="false"><span class="tool-name">summarize_repo_context</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="list_repos" aria-pressed="false"><span class="tool-name">list_repos</span><span class="tool-status">all</span></button>
+      <button type="button" class="tool" data-tool="resolve_repo" aria-pressed="false"><span class="tool-name">resolve_repo</span><span class="tool-status">all</span></button>
     </div>
 
     <div class="tool-detail" aria-live="polite" id="tool-detail">
@@ -2033,6 +2034,7 @@ function node(tag, className, text) {
     row('Source', m.source);
     row('Access', String(m.access));
     detailEl.appendChild(dl);
+    detailEl.appendChild(node('p', 'detail-label', 'History'));
     var ul = node('ul', 'history-list');
     m.history.forEach(function (event) { ul.appendChild(node('li', '', event)); });
     detailEl.appendChild(ul);
