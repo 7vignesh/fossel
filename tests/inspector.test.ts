@@ -331,3 +331,44 @@ test("the inspector help lists consolidate and supersede", () => {
     ctx.cleanup();
   }
 });
+
+test("the inspector help lists history and retire, and pending retirement cancels on EOF or other input", () => {
+  const ctx = createTestDb();
+  try {
+    const id = insertMemory(ctx.db, REPO, "Retire me after preview");
+    const state = createInspectorState(REPO);
+    const help = send(ctx.db, state, "help").lines.join("\n");
+    assert.match(help, /history <id>/);
+    assert.match(help, /retire <id>/);
+    assert.match(help, /supersede <old> <new>/);
+
+    const history = send(ctx.db, state, `history ${id}`).lines.join("\n");
+    assert.match(history, /Status:   live \(active recall\)/);
+    assert.match(history, /  Retire me after preview/);
+    assert.match(history, /no recorded changelog entries/);
+
+    const preview = send(ctx.db, state, `retire ${id}`).lines.join("\n");
+    assert.match(preview, new RegExp(`Retire memory ${id} in ${REPO}\\?`));
+    assert.match(preview, /Type y to retire, anything else to cancel:/);
+    assert.ok(state.pendingRetire);
+    const eof = finishInspector(state);
+    assert.match(eof[0], /Input ended before confirmation\. Nothing was retired\./);
+    assert.equal(state.pendingRetire, null);
+
+    send(ctx.db, state, `retire ${id}`);
+    assert.match(send(ctx.db, state, "n").lines[0], /Cancelled\. Nothing was retired\./);
+    assert.equal((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(id) as { valid_to: number | null }).valid_to, null);
+
+    // Changing the record after preview makes confirmation refuse without writing.
+    send(ctx.db, state, `retire ${id}`);
+    ctx.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run("Edited after preview", id);
+    assert.match(send(ctx.db, state, "y").lines[0], /changed after the preview\. Nothing was retired\./);
+    assert.equal((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(id) as { valid_to: number | null }).valid_to, null);
+
+    send(ctx.db, state, `retire ${id}`);
+    assert.match(send(ctx.db, state, "yes").lines[0], /Retired memory \d+\./);
+    assert.ok((ctx.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(id) as { valid_to: number | null }).valid_to);
+  } finally {
+    ctx.cleanup();
+  }
+});

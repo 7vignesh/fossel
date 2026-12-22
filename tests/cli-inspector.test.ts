@@ -11,6 +11,7 @@ import { runMigrations } from "../src/db/migrate.js";
 import { normalizeText } from "../src/lib/dedupe.js";
 import { MAX_TOPIC_EXPLAIN_SNAPSHOT_BYTES, previewTopicRecall } from "../src/lib/explain.js";
 import { submitPendingProposal } from "../src/lib/proposals.js";
+import { exportMemories } from "../src/lib/portability.js";
 import { insertMemory } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -1031,5 +1032,378 @@ test("inspect supersede rechecks repository scope and missing replacement inside
     } finally {
       s.cleanup();
     }
+  }
+});
+
+// --- inspector history and retire ------------------------------------------
+
+test("inspect history shows live lifecycle, complete terminal-safe note and recorded changelog without writing", () => {
+  const longNote = `HISTORY_START ${"h".repeat(150)}\nsecond history line\nHISTORY_END ${"x".repeat(120)} ${"\u001b[31m"}red${"\u0007"}`;
+  const s = setup([{
+    note: longNote,
+    updatedAt: NOW - 30,
+    metadataJson: JSON.stringify({
+      changelog: [
+        { at: NOW - 50, action: "created" },
+        { at: NOW - 40, action: "merged", similarity: 0.9123, previous_note: "PREVIOUS_NOTE marker" },
+      ],
+    }),
+  }]);
+  try {
+    const db = new Database(s.dbPath);
+    db.prepare("UPDATE memories SET access_count = 3, last_accessed_at = ? WHERE rowid = 1").run(NOW - 20);
+    db.close();
+    const before = snapshotRows(s.dbPath, "memories");
+    const result = run(s.dbPath, s.project, ["inspect"], "history 1\nhistory 1\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Memory 1 {2}\(legacy id: id0\)/);
+    assert.match(result.stdout, /Repo:     proj/);
+    assert.match(result.stdout, /Type:     convention/);
+    assert.match(result.stdout, /Status:   live \(active recall\)/);
+    assert.doesNotMatch(result.stdout, /Status:   superseded/);
+    assert.match(result.stdout, /Pinned:   no/);
+    assert.match(result.stdout, /Created:  \d{4}-\d{2}-\d{2}/);
+    assert.match(result.stdout, /Updated:  \d{4}-\d{2}-\d{2}/);
+    assert.ok(result.stdout.includes(`  HISTORY_START ${"h".repeat(150)}`), "the complete first note line is shown");
+    assert.ok(result.stdout.includes("  second history line"), "all note lines are shown");
+    assert.ok(result.stdout.includes(`  HISTORY_END ${"x".repeat(120)} ?[31mred?`), "the end of the note is shown, terminal-safe");
+    assert.doesNotMatch(result.stdout, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/, "no raw control characters reach the terminal");
+    assert.match(result.stdout, /  - \d{4}-\d{2}-\d{2} created\n/);
+    assert.match(result.stdout, /  - \d{4}-\d{2}-\d{2} merged \(similarity 0\.912, previous note: "PREVIOUS_NOTE marker"\)/);
+    assert.doesNotMatch(result.stdout, /Replacement:|Superseded:/);
+    const after = snapshotRows(s.dbPath, "memories");
+    assert.deepEqual(after, before, "history is read-only and leaves access counts unchanged");
+    assert.equal((after[0] as { access_count: number }).access_count, 3);
+
+    const bad = run(s.dbPath, s.project, ["inspect"], "history\nhistory 1 2\nhistory 999\nquit\n");
+    assert.equal((bad.stdout.match(/Usage: history <id>/g) ?? []).length, 2);
+    assert.match(bad.stdout, /Memory 999 not found\./);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect history shows superseded status, replacement references, missing replacements and export history", () => {
+  const s = setup([
+    { note: "Old fact OLDONLYTOKEN" },
+    { note: "Second fact NEW_HISTORY_MARKER" },
+    { note: "Third fact THIRD_HISTORY_MARKER" },
+    { note: "Other repo memory OTHER_HISTORY_MARKER", repo: "other/repo" },
+  ]);
+  try {
+    const result = run(s.dbPath, s.project, ["inspect"], "supersede 1 2\ny\nhistory 1\nsearch OLDONLYTOKEN\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Superseded memory 1 with memory 2\./);
+    assert.match(result.stdout, /Status:   superseded \(historical; excluded from live recall and search\)/);
+    assert.match(result.stdout, /Superseded: \d{4}-\d{2}-\d{2}/);
+    assert.match(result.stdout, /Replacement: #2 - live \(updated \d{4}-\d{2}-\d{2}\)/);
+    assert.match(result.stdout, /  Old fact OLDONLYTOKEN/);
+    assert.match(result.stdout, /  - \d{4}-\d{2}-\d{2} superseded by #2/);
+    assert.match(result.stdout, /No memory matched in any tier/, "superseded memory is excluded from live recall");
+
+    const db = new Database(s.dbPath);
+    try {
+      const exported = exportMemories(db).memories.find((memory) => memory.id === "id0");
+      assert.ok(exported, "historical memory stays in exports");
+      assert.ok(exported.valid_to, "export keeps the superseded lifecycle");
+      assert.match(exported.note, /OLDONLYTOKEN/);
+      assert.match(exported.metadata_json, /"action":"superseded"/);
+    } finally {
+      db.close();
+    }
+
+    // A replacement that was itself superseded is reported as historical.
+    const chained = run(s.dbPath, s.project, ["inspect"], "supersede 2 3\ny\nhistory 1\nhistory 2\nquit\n");
+    assert.match(chained.stdout, /Replacement: #2 - superseded \d{4}-\d{2}-\d{2} \(historical\)/);
+    assert.match(chained.stdout, /Replacement: #3 - live \(updated \d{4}-\d{2}-\d{2}\)/);
+
+    // A deleted replacement is distinguished from a live or superseded one.
+    const deleteDb = new Database(s.dbPath);
+    deleteDb.prepare("DELETE FROM memories WHERE rowid = 3").run();
+    deleteDb.close();
+    const missing = run(s.dbPath, s.project, ["inspect"], "history 2\nhistory 1\nquit\n");
+    assert.match(missing.stdout, /Replacement: missing \(stable id id2 no longer exists; it may have been deleted\)/);
+    assert.match(missing.stdout, /superseded with missing replacement \(stable id id2\)/);
+    assert.match(missing.stdout, /Replacement: #2 - superseded \d{4}-\d{2}-\d{2} \(historical\) \(stable id id1\)/);
+
+    // Repository isolation: another repo's memory is refused until the scope changes.
+    const isolated = run(s.dbPath, s.project, ["inspect"], "history 4\nquit\n");
+    assert.match(isolated.stdout, /Memory 4 belongs to other\/repo, not proj\. Run `repo other\/repo` or `repo all` first\./);
+    assert.doesNotMatch(isolated.stdout, /OTHER_HISTORY_MARKER/);
+    const all = run(s.dbPath, s.project, ["inspect"], "repo all\nhistory 4\nquit\n");
+    assert.match(all.stdout, /Repo:     other\/repo/);
+    assert.match(all.stdout, /OTHER_HISTORY_MARKER/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect history renders terminal-unsafe changelogs safely and handles malformed metadata", () => {
+  const escape = "\u001b[31m";
+  const bell = "\u0007";
+  const s = setup([
+    {
+      note: `History note ${escape}red${bell}\nsecond`,
+      metadataJson: JSON.stringify({
+        changelog: [
+          { at: NOW - 10, action: "merged", previous_note: `prev ${escape}bad${bell}` },
+          { at: NOW - 5, action: "custom", reason: `why ${escape}x${bell}` },
+          { at: NOW - 4, action: "superseded", superseded_by: "unreadable" },
+        ],
+      }),
+    },
+    { note: "Malformed metadata note", metadataJson: "not json" },
+    { note: "Bad changelog shape", metadataJson: JSON.stringify({ changelog: "not a list" }) },
+  ]);
+  try {
+    const result = run(s.dbPath, s.project, ["inspect"], "history 1\nhistory 2\nhistory 3\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/);
+    assert.ok(result.stdout.includes("  History note ?[31mred?"));
+    assert.ok(result.stdout.includes("  second"));
+    assert.ok(result.stdout.includes('previous note: "prev ?[31mbad?"'));
+    assert.ok(result.stdout.includes("custom (reason: why ?[31mx?)"));
+    assert.match(result.stdout, /\(recorded metadata is not valid JSON; changelog unavailable\)/);
+    assert.match(result.stdout, /\(recorded changelog is not a list; unavailable\)/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect retire confirms, preserves history and exports, excludes recall, and refuses repeats", () => {
+  const s = setup([{ note: "Retire only note RETIRE_ONLY_TOKEN" }, { note: "Keep note" }]);
+  try {
+    const result = run(s.dbPath, s.project, ["inspect"], "retire 1\ny\nrepos\nlist\nhistory 1\nsearch RETIRE_ONLY_TOKEN\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Retire memory 1 in proj\?/);
+    assert.match(result.stdout, /Memory \(becomes historical\): #1 \[convention\] \(live, updated \d{4}-\d{2}-\d{2}\)\n  Retire only note RETIRE_ONLY_TOKEN/);
+    assert.match(result.stdout, /Effect: the memory stops appearing in recall, search and context output; its row, changelog and history are preserved as historical\. Nothing is deleted\./);
+    assert.match(result.stdout, /Type y to retire, anything else to cancel:/);
+    assert.doesNotMatch(result.stdout, /This memory is pinned/);
+    assert.match(result.stdout, /Retired memory 1\. Active recall, search and context no longer return it; its row and history are preserved as historical\./);
+    assert.match(result.stdout, /proj \(current\)\s+1\s+1\s+0/);
+    assert.match(result.stdout, /Status:   superseded \(historical; excluded from live recall and search\)/);
+    assert.match(result.stdout, /Replacement: none \(retired without a replacement\)/);
+    assert.match(result.stdout, /  - \d{4}-\d{2}-\d{2} superseded without a replacement/);
+    assert.match(result.stdout, /No memory matched in any tier/);
+
+    const oldRow = memoryRow(s.dbPath, 1);
+    assert.ok(oldRow.valid_to, "the retired row is preserved and tombstoned");
+    const entries = JSON.parse(String(oldRow.metadata_json)).changelog as Array<Record<string, unknown>>;
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].action, "superseded");
+    assert.equal("superseded_by" in entries[0], false, "retirement names no replacement");
+    const db = new Database(s.dbPath);
+    try {
+      assert.equal((db.prepare("SELECT COUNT(*) AS n FROM memory_edges WHERE type = 'supersedes'").get() as { n: number }).n, 0);
+      const exported = exportMemories(db).memories.find((memory) => memory.id === "id0");
+      assert.ok(exported, "historical memory stays in exports");
+      assert.ok(exported.valid_to);
+      assert.match(exported.note, /RETIRE_ONLY_TOKEN/);
+      assert.match(exported.metadata_json, /"action":"superseded"/);
+    } finally {
+      db.close();
+    }
+
+    const before = snapshotRows(s.dbPath, "memories");
+    const repeat = run(s.dbPath, s.project, ["inspect"], "retire 1\ny\nquit\n");
+    assert.match(repeat.stdout, /Memory 1 is already superseded \(retired\); nothing was changed\./);
+    assert.doesNotMatch(repeat.stdout, /Type y to retire/);
+    assert.deepEqual(snapshotRows(s.dbPath, "memories"), before, "repeat writes nothing");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect retire cancels safely, accepts yes, and validates ids and scope", () => {
+  for (const [answer, success] of [["n", false], ["", false], ["YEP", false], ["yes", true]] as const) {
+    const s = setup([{ note: "Old retire note" }]);
+    try {
+      const input = answer === "" ? "retire 1\n\nquit\n" : `retire 1\n${answer}\nquit\n`;
+      const result = run(s.dbPath, s.project, ["inspect"], input);
+      assert.equal(result.status, 0, result.stderr);
+      if (success) {
+        assert.match(result.stdout, /Retired memory 1\./);
+        assert.ok(memoryRow(s.dbPath, 1).valid_to);
+      } else {
+        assert.match(result.stdout, /Cancelled\. Nothing was retired\./);
+        assert.equal(memoryRow(s.dbPath, 1).valid_to, null, `answer ${JSON.stringify(answer)} cancels`);
+        assert.equal(memoryRow(s.dbPath, 1).metadata_json, "{}");
+      }
+    } finally {
+      s.cleanup();
+    }
+  }
+  const eof = setup([{ note: "Old retire note" }]);
+  try {
+    const before = snapshotRows(eof.dbPath, "memories");
+    const result = run(eof.dbPath, eof.project, ["inspect"], "retire 1\n");
+    assert.match(result.stdout, /Input ended before confirmation\. Nothing was retired\./);
+    assert.deepEqual(snapshotRows(eof.dbPath, "memories"), before);
+  } finally {
+    eof.cleanup();
+  }
+  const s2 = setup([{ note: "Proj note" }, { note: "Other repo note", repo: "other/repo" }]);
+  try {
+    const before = snapshotRows(s2.dbPath, "memories");
+    const usage = run(s2.dbPath, s2.project, ["inspect"], "retire\nretire 1 2\nretire 999\nretire 2\nrepo all\nretire 1\nquit\n");
+    assert.equal((usage.stdout.match(/Usage: retire <id>/g) ?? []).length, 2);
+    assert.match(usage.stdout, /Memory 999 not found\. Nothing was changed\./);
+    assert.match(usage.stdout, /Memory 2 belongs to other\/repo, not proj\. Run `repo other\/repo` or `repo all` first\. Nothing was changed\./);
+    assert.match(usage.stdout, /Retire needs one repo\. Run `repo <key>` first \(see `repos`\)\./);
+    assert.deepEqual(snapshotRows(s2.dbPath, "memories"), before, "refusals write nothing");
+  } finally {
+    s2.cleanup();
+  }
+});
+
+test("inspect retire protects pinned memories with an explicit acknowledgement", () => {
+  const s = setup([{ note: "Pinned memory PINNED_ONLY", pinned: true }, { note: "Unpinned memory" }]);
+  try {
+    const preview = run(s.dbPath, s.project, ["inspect"], "retire 1\nquit\n");
+    assert.match(preview.stdout, /This memory is pinned\. Pinned memories are protected: retiring one removes it from active recall\./);
+    assert.match(preview.stdout, /Type `retire pinned 1` exactly to retire this pinned memory, anything else to cancel:/);
+    assert.doesNotMatch(preview.stdout, /Type y to retire/);
+    assert.match(preview.stdout, /Cancelled\. Nothing was retired\./);
+    assert.equal(memoryRow(s.dbPath, 1).valid_to, null);
+
+    for (const wrong of ["y", "yes", "retire pinned 2", "RETIRE PINNED 1"]) {
+      const refused = run(s.dbPath, s.project, ["inspect"], `retire 1\n${wrong}\nquit\n`);
+      assert.match(refused.stdout, /Cancelled\. Nothing was retired\./, wrong);
+      assert.equal(memoryRow(s.dbPath, 1).valid_to, null, `${wrong} must not retire a pinned memory`);
+      assert.equal(memoryRow(s.dbPath, 1).metadata_json, "{}");
+    }
+
+    const confirmed = run(s.dbPath, s.project, ["inspect"], "retire 1\nretire pinned 1\nquit\n");
+    assert.match(confirmed.stdout, /Retired memory 1\./);
+    assert.ok(memoryRow(s.dbPath, 1).valid_to);
+
+    const plain = run(s.dbPath, s.project, ["inspect"], "retire 2\nyes\nquit\n");
+    assert.match(plain.stdout, /Retired memory 2\./);
+    assert.doesNotMatch(plain.stdout, /This memory is pinned/);
+    assert.ok(memoryRow(s.dbPath, 2).valid_to);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect retire refuses when the memory changes between preview and confirmation", async () => {
+  for (const change of ["note", "pinned", "repo"] as const) {
+    const s = setup([{ note: "Retire preview note" }]);
+    try {
+      const child = spawn(process.execPath, [tsxCli, join(ROOT, "src", "cli.ts"), "inspect"], {
+        cwd: s.project,
+        env: { ...process.env, FOSSEL_DB_PATH: s.dbPath },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+      const previewed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`preview timed out: ${stdout}\n${stderr}`)), 30_000);
+        child.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+          if (stdout.includes("Type y to retire")) { clearTimeout(timer); resolve(); }
+        });
+      });
+      child.stdin.write("retire 1\n");
+      await previewed;
+      const db = new Database(s.dbPath);
+      try {
+        if (change === "note") db.prepare("UPDATE memories SET note = note || ' EDITED', updated_at = updated_at + 5 WHERE rowid = 1").run();
+        if (change === "pinned") db.prepare("UPDATE memories SET pinned = 1 WHERE rowid = 1").run();
+        if (change === "repo") db.prepare("UPDATE memories SET repo = 'other/repo' WHERE rowid = 1").run();
+      } finally {
+        db.close();
+      }
+      child.stdin.write("y\nquit\n");
+      await new Promise<void>((resolve) => child.on("close", () => resolve()));
+      assert.equal(stderr, "");
+      if (change === "repo") {
+        assert.match(stdout, /Memory 1 is no longer in the previewed repository\. Nothing was retired\./);
+      } else {
+        assert.match(stdout, /Memory 1 changed after the preview\. Nothing was retired\. Run `retire 1` again to review and reconfirm\./);
+      }
+      assert.equal(memoryRow(s.dbPath, 1).valid_to, null, `${change} change leaves the memory live`);
+      if (change === "note") assert.match(String(memoryRow(s.dbPath, 1).note), /EDITED/);
+      if (change === "pinned") assert.equal(memoryRow(s.dbPath, 1).pinned, 1);
+    } finally {
+      s.cleanup();
+    }
+  }
+});
+
+test("inspect history labels unverifiable legacy replacement IDs and distinguishes unrecorded or malformed metadata", () => {
+  const s = setup([
+    {
+      note: "Legacy old note LEGACY_OLD",
+      supersede: true,
+      metadataJson: JSON.stringify({ changelog: [{ at: NOW - 20, action: "superseded", superseded_by: 2 }] }),
+    },
+    { note: "Unrelated reused row REUSED_ROW_MARKER" },
+    { note: "Unrecorded old note", supersede: true },
+    {
+      note: "Malformed numeric old note",
+      supersede: true,
+      metadataJson: JSON.stringify({ changelog: [{ at: NOW - 10, action: "superseded", superseded_by: "not-a-number" }] }),
+    },
+    {
+      note: "Malformed stable old note",
+      supersede: true,
+      metadataJson: JSON.stringify({ changelog: [{ at: NOW - 10, action: "superseded", superseded_by: 2, superseded_by_id: 42 }] }),
+    },
+    { note: "Bad metadata old note", supersede: true, metadataJson: "not json" },
+  ]);
+  try {
+    const legacy = run(s.dbPath, s.project, ["inspect"], "history 1\nquit\n");
+    assert.equal(legacy.status, 0, legacy.stderr);
+    assert.match(legacy.stdout, /Replacement: legacy reference #2 \(unverifiable: no stable replacement reference is recorded; the row id may have been reused\)/);
+    assert.match(legacy.stdout, /superseded with legacy reference #2 \(unverifiable\)/);
+    assert.doesNotMatch(legacy.stdout, /REUSED_ROW_MARKER/, "an unverifiable numeric ID is not treated as the replacement");
+    assert.doesNotMatch(legacy.stdout, /Replacement: #2 - live/, "row-ID reuse is never presented as verified");
+
+    const result = run(s.dbPath, s.project, ["inspect"], "history 3\nhistory 4\nhistory 5\nhistory 6\nquit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Replacement: unrecorded \(no supersession entry in recorded history\)/);
+    assert.match(result.stdout, /Replacement: unverifiable \(malformed numeric replacement reference\)/);
+    assert.match(result.stdout, /Replacement: unverifiable \(malformed stable replacement reference\)/);
+    assert.match(result.stdout, /Replacement: unrecorded \(recorded history is unavailable; no replacement can be verified\)/);
+    assert.match(result.stdout, /\(recorded metadata is not valid JSON; changelog unavailable\)/);
+    assert.doesNotMatch(result.stdout, /Replacement: none/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("inspect history records stable replacement references and reuses existing edge provenance for legacy entries", () => {
+  const s = setup([{ note: "Edge old note" }, { note: "Edge new note" }]);
+  try {
+    const superseded = run(s.dbPath, s.project, ["inspect"], "supersede 1 2\ny\nhistory 1\nquit\n");
+    assert.equal(superseded.status, 0, superseded.stderr);
+    const metadata = JSON.parse(String(memoryRow(s.dbPath, 1).metadata_json)) as {
+      changelog: Array<{ superseded_by?: number; superseded_by_id?: string }>;
+    };
+    assert.equal(metadata.changelog.at(-1)?.superseded_by, 2);
+    assert.equal(metadata.changelog.at(-1)?.superseded_by_id, "id1", "new supersessions keep the stable replacement id");
+    assert.match(superseded.stdout, /Replacement: #2 - live \(updated \d{4}-\d{2}-\d{2}\) \(stable id id1\)/);
+    assert.match(superseded.stdout, /superseded by #2 \(stable id id1\)/);
+
+    // Simulate an older numeric-only changelog entry; the recorded edge still provides stable provenance.
+    const db = new Database(s.dbPath);
+    try {
+      const row = db.prepare("SELECT metadata_json FROM memories WHERE rowid = 1").get() as { metadata_json: string };
+      const parsed = JSON.parse(row.metadata_json) as { changelog: Array<Record<string, unknown>> };
+      delete parsed.changelog.at(-1)!.superseded_by_id;
+      db.prepare("UPDATE memories SET metadata_json = ? WHERE rowid = 1").run(JSON.stringify(parsed));
+    } finally {
+      db.close();
+    }
+    const viaEdge = run(s.dbPath, s.project, ["inspect"], "history 1\nquit\n");
+    assert.match(viaEdge.stdout, /Replacement: #2 - live \(updated \d{4}-\d{2}-\d{2}\) \(stable id id1, from recorded edge provenance\)/);
+    assert.match(viaEdge.stdout, /superseded by #2 \(stable id id1\)/);
+  } finally {
+    s.cleanup();
   }
 });

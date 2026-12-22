@@ -59,6 +59,8 @@ interface MetadataChangelogEntry {
   at: number;
   action: string;
   superseded_by?: number;
+  /** Stable legacy id of the replacement, kept alongside the historical row id. */
+  superseded_by_id?: string;
   reason?: string;
 }
 
@@ -94,7 +96,7 @@ export interface SupersedeOptions {
    * are rechecked; anything else writes nothing and returns stale,
    * invalid_scope or cycle. Callers without this binding keep the MCP contract.
    */
-  expected?: { oldFingerprint: string; replacementFingerprint: string; repo: string };
+  expected?: { oldFingerprint: string; replacementFingerprint?: string; repo: string };
 }
 
 export type SupersedeStatus =
@@ -131,6 +133,16 @@ const LIFECYCLE_COLUMNS =
  * Look up a memory by numeric row_id or legacy string id, including superseded
  * rows, so callers can report lifecycle state rather than "not found".
  */
+export function getMemoryLifecycleRecordByStableId(
+  db: Database.Database,
+  stableId: string,
+): MemoryLifecycleRecord | null {
+  const row = db
+    .prepare(`SELECT ${LIFECYCLE_COLUMNS} FROM memories WHERE id = ? ORDER BY rowid LIMIT 1`)
+    .get(stableId) as MemoryLifecycleRecord | undefined;
+  return row ?? null;
+}
+
 export function getMemoryLifecycleRecord(
   db: Database.Database,
   input: MemoryIdInput,
@@ -325,16 +337,23 @@ export function supersedeMemory(
     }
 
     if (expected) {
-      if (!replacement) return staleSupersede(current.row_id);
       if (memoryLifecycleFingerprint(current) !== expected.oldFingerprint) {
         return staleSupersede(current.row_id);
       }
-      if (memoryLifecycleFingerprint(replacement) !== expected.replacementFingerprint) {
-        return staleSupersede(current.row_id);
-      }
-      if (replacement.row_id === current.row_id) return cycleSupersede(current.row_id);
-      if (wouldCreateSupersedeCycle(db, current.row_id, replacement.row_id)) {
-        return cycleSupersede(current.row_id);
+      if (replacementRowId === null) {
+        // Retirement without a replacement binds only the old record.
+        if (expected.replacementFingerprint !== undefined) return staleSupersede(current.row_id);
+      } else {
+        if (!replacement || expected.replacementFingerprint === undefined) {
+          return staleSupersede(current.row_id);
+        }
+        if (memoryLifecycleFingerprint(replacement) !== expected.replacementFingerprint) {
+          return staleSupersede(current.row_id);
+        }
+        if (replacement.row_id === current.row_id) return cycleSupersede(current.row_id);
+        if (wouldCreateSupersedeCycle(db, current.row_id, replacement.row_id)) {
+          return cycleSupersede(current.row_id);
+        }
       }
     }
 
@@ -346,6 +365,7 @@ export function supersedeMemory(
     };
     if (replacement) {
       entry.superseded_by = replacement.row_id;
+      entry.superseded_by_id = replacement.id;
     }
     if (reason !== undefined) {
       entry.reason = reason;

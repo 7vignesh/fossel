@@ -23,6 +23,7 @@ import { analyzeRepo } from "./consolidate.js";
 import {
   findMemoryByAnyId,
   getMemoryLifecycleRecord,
+  getMemoryLifecycleRecordByStableId,
   memoryLifecycleFingerprint,
   supersedeMemory,
   wouldCreateSupersedeCycle,
@@ -75,6 +76,13 @@ export interface PendingSupersedeDecision {
   newFingerprint: string;
 }
 
+export interface PendingRetireDecision {
+  rowId: number;
+  repo: string;
+  fingerprint: string;
+  pinned: boolean;
+}
+
 export interface InspectorState {
   /** Repo key the commands are limited to; null means every repo. */
   scope: string | null;
@@ -84,6 +92,8 @@ export interface InspectorState {
   pendingProposal: PendingProposalDecision | null;
   /** Supersession waiting for a `y` on the next line, or null. */
   pendingSupersede: PendingSupersedeDecision | null;
+  /** Retirement waiting for a confirmation on the next line, or null. */
+  pendingRetire: PendingRetireDecision | null;
 }
 
 export interface InspectorOptions {
@@ -99,7 +109,7 @@ export interface InspectorResult {
 }
 
 export function createInspectorState(scope: string | null): InspectorState {
-  return { scope, pendingDelete: null, pendingProposal: null, pendingSupersede: null };
+  return { scope, pendingDelete: null, pendingProposal: null, pendingSupersede: null, pendingRetire: null };
 }
 
 const DEFAULT_LIST_LIMIT = 20;
@@ -118,6 +128,8 @@ export const INSPECTOR_HELP = [
   "  delete <id>         delete a memory after a y/N confirmation",
   `  consolidate [n]     read-only stale, redundant and possibly contradicted findings in scope (default ${DEFAULT_CONSOLIDATE_LIMIT})`,
   "  supersede <old> <new> tombstone an outdated memory with its replacement after a y/N confirmation",
+  "  history <id>        lifecycle status, timestamps, full note and recorded changelog of a live or superseded memory in scope",
+  "  retire <id>         retire a memory without a replacement after a y/N confirmation (pinned needs an extra acknowledgement)",
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
   "  proposal-next       open the oldest pending proposal and its next commands",
@@ -934,6 +946,365 @@ function confirmSupersede(db: Database.Database, state: InspectorState, answer: 
   }
 }
 
+const HISTORY_USAGE = "Usage: history <id>";
+const RETIRE_USAGE = "Usage: retire <id>";
+
+function lifecycleTarget(
+  db: Database.Database,
+  state: InspectorState,
+  rawId: string,
+): MemoryLifecycleRecord | string {
+  if (!rawId) return "Missing id. Use the number in the id column of `list`.";
+  const record = getMemoryLifecycleRecord(db, rawId);
+  if (!record) return `Memory ${safeOneLine(rawId, 80)} not found.`;
+  if (state.scope && record.repo !== state.scope) {
+    return (
+      `Memory ${record.row_id} belongs to ${safeOneLine(record.repo, 120)}, not ${safeOneLine(state.scope, 120)}. ` +
+      `Run \`repo ${safeOneLine(record.repo, 120)}\` or \`repo all\` first.`
+    );
+  }
+  return record;
+}
+
+interface ParsedChangelog {
+  entries: unknown[];
+  problem?: string;
+}
+
+function readChangelog(record: MemoryLifecycleRecord): ParsedChangelog {
+  let parsed: unknown;
+  try {
+    parsed = record.metadata_json.trim() === "" ? {} : JSON.parse(record.metadata_json);
+  } catch {
+    return { entries: [], problem: "recorded metadata is not valid JSON; changelog unavailable" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { entries: [], problem: "recorded metadata is not an object; changelog unavailable" };
+  }
+  const changelog = (parsed as Record<string, unknown>).changelog;
+  if (changelog === undefined) return { entries: [] };
+  if (!Array.isArray(changelog)) {
+    return { entries: [], problem: "recorded changelog is not a list; unavailable" };
+  }
+  return { entries: changelog };
+}
+
+function latestSupersededEntry(
+  entries: unknown[],
+): { found: false } | { found: true; entry: Record<string, unknown> } {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    if (row.action !== "superseded") continue;
+    return { found: true, entry: row };
+  }
+  return { found: false };
+}
+
+type ReplacementReference =
+  | { kind: "none" }
+  | { kind: "malformed"; reason: string }
+  | { kind: "unverifiable_legacy"; numeric: number }
+  | {
+      kind: "verified";
+      stableId: string;
+      source: "changelog" | "edge";
+      record: MemoryLifecycleRecord | null;
+    };
+
+function supersedesEdgeStableId(
+  db: Database.Database,
+  oldStableId: string,
+): { status: "found"; stableId: string } | { status: "none" } | { status: "ambiguous" } {
+  try {
+    const rows = db
+      .prepare("SELECT src_id FROM memory_edges WHERE type = 'supersedes' AND dst_id = ?")
+      .all(oldStableId) as Array<{ src_id: unknown }>;
+    if (rows.length === 0) return { status: "none" };
+    if (rows.length > 1) return { status: "ambiguous" };
+    const source = rows[0]?.src_id;
+    if (typeof source !== "string" || source.trim() === "") return { status: "ambiguous" };
+    return { status: "found", stableId: source.trim() };
+  } catch {
+    return { status: "ambiguous" };
+  }
+}
+
+function replacementReference(
+  db: Database.Database,
+  record: MemoryLifecycleRecord,
+  entry: Record<string, unknown>,
+): ReplacementReference {
+  const hasNumeric = Object.hasOwn(entry, "superseded_by");
+  const hasStable = Object.hasOwn(entry, "superseded_by_id");
+  if (!hasNumeric && !hasStable) return { kind: "none" };
+  let numeric: number | undefined;
+  if (hasNumeric) {
+    const value = entry.superseded_by;
+    if (typeof value === "number" && Number.isInteger(value) && value > 0) numeric = value;
+    else return { kind: "malformed", reason: "malformed numeric replacement reference" };
+  }
+  let stableFromEntry: string | undefined;
+  if (hasStable) {
+    const value = entry.superseded_by_id;
+    if (typeof value === "string" && value.trim() !== "") stableFromEntry = value.trim();
+    else return { kind: "malformed", reason: "malformed stable replacement reference" };
+  }
+  if (stableFromEntry !== undefined) {
+    return {
+      kind: "verified",
+      stableId: stableFromEntry,
+      source: "changelog",
+      record: getMemoryLifecycleRecordByStableId(db, stableFromEntry),
+    };
+  }
+  // Legacy numeric-only entries: reuse recorded edge provenance when it is unambiguous.
+  const edge = supersedesEdgeStableId(db, record.id);
+  if (edge.status === "found") {
+    return {
+      kind: "verified",
+      stableId: edge.stableId,
+      source: "edge",
+      record: getMemoryLifecycleRecordByStableId(db, edge.stableId),
+    };
+  }
+  if (edge.status === "ambiguous") {
+    return { kind: "malformed", reason: "ambiguous supersession provenance" };
+  }
+  return { kind: "unverifiable_legacy", numeric: numeric as number };
+}
+
+function replacementStatusLine(
+  record: MemoryLifecycleRecord,
+  reference: ReplacementReference,
+): string {
+  switch (reference.kind) {
+    case "none":
+      return "Replacement: none (retired without a replacement)";
+    case "malformed":
+      return `Replacement: unverifiable (${reference.reason})`;
+    case "unverifiable_legacy":
+      return `Replacement: legacy reference #${reference.numeric} (unverifiable: no stable replacement reference is recorded; the row id may have been reused)`;
+    case "verified": {
+      const stable = safeOneLine(reference.stableId, 120);
+      const provenance = reference.source === "edge" ? ", from recorded edge provenance" : "";
+      const replacement = reference.record;
+      if (!replacement) {
+        return `Replacement: missing (stable id ${stable} no longer exists; it may have been deleted)`;
+      }
+      if (replacement.repo !== record.repo) {
+        return `Replacement: in another repository (stable id ${stable}; not shown in ${safeOneLine(record.repo, 120)})`;
+      }
+      const state =
+        replacement.valid_to === null
+          ? `live (updated ${isoDate(replacement.updated_at)})`
+          : `superseded ${isoDate(replacement.valid_to)} (historical)`;
+      return `Replacement: #${replacement.row_id} - ${state} (stable id ${stable}${provenance})`;
+    }
+  }
+}
+
+function formatChangelogEntry(
+  db: Database.Database,
+  record: MemoryLifecycleRecord,
+  entry: unknown,
+): string {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return "  - (malformed history entry)";
+  }
+  const row = entry as Record<string, unknown>;
+  const at =
+    typeof row.at === "number" && Number.isFinite(row.at) && row.at > 0
+      ? isoDate(row.at)
+      : "unknown date";
+  if (row.action === "superseded") {
+    const reference = (() => {
+      try {
+        return replacementReference(db, record, row);
+      } catch {
+        return { kind: "malformed", reason: "replacement reference could not be read" } as ReplacementReference;
+      }
+    })();
+    let by: string;
+    switch (reference.kind) {
+      case "none":
+        by = "without a replacement";
+        break;
+      case "malformed":
+        by = `with an unreadable replacement reference (${reference.reason})`;
+        break;
+      case "unverifiable_legacy":
+        by = `with legacy reference #${reference.numeric} (unverifiable)`;
+        break;
+      case "verified": {
+        const stable = safeOneLine(reference.stableId, 120);
+        const replacement = reference.record;
+        if (!replacement) by = `with missing replacement (stable id ${stable})`;
+        else if (replacement.repo !== record.repo) by = `with a replacement in another repository (stable id ${stable})`;
+        else by = `by #${replacement.row_id} (stable id ${stable})`;
+        break;
+      }
+    }
+    const reason =
+      typeof row.reason === "string" && row.reason.trim()
+        ? `; reason: ${safeOneLine(row.reason, 160)}`
+        : "";
+    return `  - ${at} superseded ${by}${reason}`;
+  }
+  const action =
+    typeof row.action === "string" && row.action.trim()
+      ? safeOneLine(row.action, 40)
+      : "recorded";
+  const extras: string[] = [];
+  if (typeof row.similarity === "number" && Number.isFinite(row.similarity)) {
+    extras.push(`similarity ${row.similarity.toFixed(3)}`);
+  }
+  if (typeof row.merged_from === "number" && Number.isInteger(row.merged_from)) {
+    extras.push(`merged from #${row.merged_from}`);
+  }
+  if (typeof row.previous_note === "string") {
+    extras.push(`previous note: "${safeOneLine(row.previous_note, 160)}"`);
+  }
+  if (typeof row.reason === "string" && row.reason.trim()) {
+    extras.push(`reason: ${safeOneLine(row.reason, 160)}`);
+  }
+  return `  - ${at} ${action}${extras.length > 0 ? ` (${extras.join(", ")})` : ""}`;
+}
+
+function cmdHistory(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  const parts = arg.trim().split(/\s+/).filter(Boolean);
+  if (parts.length !== 1) return [HISTORY_USAGE];
+  const target = lifecycleTarget(db, state, parts[0]);
+  if (typeof target === "string") return [target];
+  const changelog = readChangelog(target);
+  const historical = target.valid_to !== null;
+  const lines = [
+    paint.bold(`Memory ${target.row_id}`) + paint.dim(`  (legacy id: ${safeOneLine(target.id, 120)})`),
+    `Repo:     ${safeOneLine(target.repo, 120)}`,
+    `Type:     ${safeOneLine(target.type, 30)}`,
+    historical
+      ? `Status:   superseded (historical; excluded from live recall and search)`
+      : "Status:   live (active recall)",
+    `Pinned:   ${target.pinned ? "yes" : "no"}`,
+    `Created:  ${isoDate(target.created_at)}`,
+    `Updated:  ${isoDate(target.updated_at)}`,
+  ];
+  if (target.valid_to !== null) {
+    lines.push(`Superseded: ${isoDate(target.valid_to)}`);
+    if (changelog.problem !== undefined) {
+      lines.push("Replacement: unrecorded (recorded history is unavailable; no replacement can be verified)");
+    } else {
+      const latest = latestSupersededEntry(changelog.entries);
+      if (!latest.found) {
+        lines.push("Replacement: unrecorded (no supersession entry in recorded history)");
+      } else {
+        lines.push(replacementStatusLine(target, replacementReference(db, target, latest.entry)));
+      }
+    }
+  }
+  lines.push("Note:");
+  for (const line of safeMultiline(target.note)) lines.push(`  ${line}`);
+  lines.push("History:");
+  if (changelog.problem !== undefined) {
+    lines.push(`  (${changelog.problem})`);
+  } else if (changelog.entries.length === 0) {
+    lines.push("  no recorded changelog entries");
+  } else {
+    for (const entry of changelog.entries) {
+      lines.push(formatChangelogEntry(db, target, entry));
+    }
+  }
+  return lines;
+}
+
+function cmdRetirePreview(
+  db: Database.Database,
+  state: InspectorState,
+  arg: string,
+  paint: Painter,
+): string[] {
+  if (!state.scope) {
+    return ["Retire needs one repo. Run `repo <key>` first (see `repos`)."];
+  }
+  const parts = arg.trim().split(/\s+/).filter(Boolean);
+  if (parts.length !== 1) return [RETIRE_USAGE];
+  const target = lifecycleTarget(db, state, parts[0]);
+  if (typeof target === "string") return [`${target} Nothing was changed.`];
+  if (target.valid_to !== null) {
+    return [`Memory ${target.row_id} is already superseded (retired); nothing was changed.`];
+  }
+  const pinned = target.pinned !== 0;
+  state.pendingRetire = {
+    rowId: target.row_id,
+    repo: target.repo,
+    fingerprint: memoryLifecycleFingerprint(target),
+    pinned,
+  };
+  const lines = [
+    paint.bold(`Retire memory ${target.row_id} in ${safeOneLine(target.repo, 120)}?`),
+    ...describeLifecycleRecord(target, "Memory (becomes historical)", paint),
+    "Effect: the memory stops appearing in recall, search and context output; its row, changelog and history are preserved as historical. Nothing is deleted. Retirement does not name a replacement and is not undone from the inspector.",
+  ];
+  if (pinned) {
+    lines.push(
+      "This memory is pinned. Pinned memories are protected: retiring one removes it from active recall.",
+      `Type \`retire pinned ${target.row_id}\` exactly to retire this pinned memory, anything else to cancel:`,
+    );
+  } else {
+    lines.push("Type y to retire, anything else to cancel:");
+  }
+  return lines;
+}
+
+function confirmRetire(db: Database.Database, state: InspectorState, answer: string): string[] {
+  const pending = state.pendingRetire;
+  state.pendingRetire = null;
+  if (!pending) return [];
+  const cancelled = (): string[] => ["Cancelled. Nothing was retired."];
+  const trimmed = answer.trim();
+  if (pending.pinned) {
+    if (trimmed !== `retire pinned ${pending.rowId}`) return cancelled();
+  } else if (!/^(y|yes)$/i.test(trimmed)) {
+    return cancelled();
+  }
+  let result;
+  try {
+    result = supersedeMemory(db, {
+      id: pending.rowId,
+      expected: { oldFingerprint: pending.fingerprint, repo: pending.repo },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [`Error: ${terminalSafe(message)} Nothing was retired.`];
+  }
+  switch (result.status) {
+    case "superseded":
+      return [
+        `Retired memory ${pending.rowId}. Active recall, search and context no longer return it; its row and history are preserved as historical.`,
+      ];
+    case "already_superseded":
+      return [`Memory ${pending.rowId} is already superseded (retired); nothing was changed.`];
+    case "stale":
+      return [
+        `Memory ${pending.rowId} changed after the preview. Nothing was retired. ` +
+          `Run \`retire ${pending.rowId}\` again to review and reconfirm.`,
+      ];
+    case "not_found":
+      return [`Memory ${pending.rowId} not found. Nothing was retired.`];
+    case "invalid_scope":
+      return [`Memory ${pending.rowId} is no longer in the previewed repository. Nothing was retired.`];
+    case "replacement_not_found":
+    case "cycle":
+      return [`${terminalSafe(result.message)} Nothing was retired.`];
+  }
+}
+
 const REVISE_USAGE = "Usage: revise <id> <new note>";
 
 function parseRevisionArg(arg: string): { id: string; note: string } | string {
@@ -1161,6 +1532,9 @@ export function runInspectorCommand(
   if (state.pendingSupersede !== null) {
     return { lines: confirmSupersede(db, state, line), quit: false };
   }
+  if (state.pendingRetire !== null) {
+    return { lines: confirmRetire(db, state, line), quit: false };
+  }
 
   const trimmed = line.trim();
   if (!trimmed) return { lines: [], quit: false };
@@ -1198,6 +1572,10 @@ export function runInspectorCommand(
         return { lines: cmdConsolidate(db, state, arg, paint), quit: false };
       case "supersede":
         return { lines: cmdSupersedePreview(db, state, arg, paint), quit: false };
+      case "history":
+        return { lines: cmdHistory(db, state, arg, paint), quit: false };
+      case "retire":
+        return { lines: cmdRetirePreview(db, state, arg, paint), quit: false };
       case "proposals":
       case "pending":
         return { lines: cmdProposals(db, state, paint), quit: false };
@@ -1236,6 +1614,10 @@ export function finishInspector(state: InspectorState): string[] {
   if (state.pendingSupersede !== null) {
     state.pendingSupersede = null;
     return ["Input ended before confirmation. Nothing was superseded."];
+  }
+  if (state.pendingRetire !== null) {
+    state.pendingRetire = null;
+    return ["Input ended before confirmation. Nothing was retired."];
   }
   return [];
 }
