@@ -1800,15 +1800,15 @@ function node(tag, className, text) {
       logEl.appendChild(node('p', '', 'Simulation reset. Nothing stored.'));
     } else {
       state.log.forEach(function (line) {
-        logEl.appendChild(node('p', '', String(line).replace(/<[^>]*>/g, '')));
+        logEl.appendChild(node('p', '', line));
       });
     }
   }
 
   function setTranscript(user, tool, output) {
     userEl.textContent = user;
-    toolEl.textContent = String(tool).replace(/<[^>]*>/g, '');
-    outputEl.textContent = String(output).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    toolEl.textContent = tool;
+    outputEl.textContent = output;
   }
 
   function write() {
@@ -1816,15 +1816,15 @@ function node(tag, className, text) {
     var existing = liveMemory(1);
     if (existing) {
       existing.mergeLog.push('merged duplicate');
-      addLog('<span class="accent">merged</span> into #1');
-      setTranscript('Remember: JWT in localStorage.', '<span class="accent">remember</span>({ note: "JWT in localStorage" })', 'Merged into memory 1 (similarity 1.00).');
+      addLog('merged into #1');
+      setTranscript('Remember: JWT in localStorage.', 'remember({ note: "JWT in localStorage" })', 'Merged into memory 1 (similarity 1.00).');
     } else {
       state.memories.push({
         id: 1, text: 'JWT in localStorage', type: 'convention',
         tags: ['jwt', 'login', 'localstorage'], source: agent, status: 'live', access: 0, mergeLog: []
       });
-      addLog('<span class="accent">created</span> #1');
-      setTranscript('Remember: JWT in localStorage.', '<span class="accent">remember</span>({ note: "JWT in localStorage" })', 'Stored memory 1 (convention).');
+      addLog('created #1');
+      setTranscript('Remember: JWT in localStorage.', 'remember({ note: "JWT in localStorage" })', 'Stored memory 1 (convention).');
     }
     render();
   }
@@ -1833,14 +1833,14 @@ function node(tag, className, text) {
     state.last = 'recall';
     var m = liveMemory(1) || liveMemory(2);
     if (!m) {
-      setTranscript('What about auth?', '<span class="accent">get_context</span>({ query: "auth" })', 'No live memories yet. Run step 1.');
+      setTranscript('What about auth?', 'get_context({ query: "auth" })', 'No live memories yet. Run step 1.');
       render();
       return;
     }
     m.access = (m.access || 0) + 1;
-    addLog('<span class="accent">recalled</span> #' + m.id);
-    setTranscript('What about auth?', '<span class="accent">get_context</span>({ query: "auth" })',
-      '<strong>#' + m.id + '</strong> ' + m.text + ' <span class="muted">[' + sourceLabel(m.source) + ']</span>');
+    addLog('recalled #' + m.id);
+    setTranscript('What about auth?', 'get_context({ query: "auth" })',
+      '#' + m.id + ' ' + m.text + ' [' + sourceLabel(m.source) + ']');
     render();
   }
 
@@ -1848,13 +1848,13 @@ function node(tag, className, text) {
     state.last = 'merge';
     var m = liveMemory(1);
     if (!m) {
-      setTranscript('Remember: JWT in localStorage.', '<span class="accent">remember</span>({ note: "JWT in localStorage" })', 'Nothing live to merge yet. Run step 1.');
+      setTranscript('Remember: JWT in localStorage.', 'remember({ note: "JWT in localStorage" })', 'Nothing live to merge yet. Run step 1.');
       render();
       return;
     }
     m.mergeLog.push('merged duplicate');
-    addLog('<span class="accent">merged</span> into #1');
-    setTranscript('Remember: JWT in localStorage.', '<span class="accent">remember</span>({ note: "JWT in localStorage" })',
+    addLog('merged into #1');
+    setTranscript('Remember: JWT in localStorage.', 'remember({ note: "JWT in localStorage" })',
       'Merged into memory 1 (similarity 0.96); source stays ' + sourceLabel(m.source) + '.');
     render();
   }
@@ -1863,7 +1863,7 @@ function node(tag, className, text) {
     state.last = 'correct';
     var old = liveMemory(1);
     if (!old) {
-      setTranscript('JWT moved to httpOnly cookies.', '<span class="accent">supersede_memory</span>({ id: 1, superseded_by: 2 })',
+      setTranscript('JWT moved to httpOnly cookies.', 'supersede_memory({ id: 1, superseded_by: 2 })',
         liveMemory(2) ? 'Memory 1 is already historical, replaced by #2.' : 'No memory to supersede yet. Run step 1.');
       render();
       return;
@@ -1876,8 +1876,8 @@ function node(tag, className, text) {
       tags: ['jwt', 'cookies', 'auth'], source: agent, status: 'live', access: 0, mergeLog: []
     });
     state.memories.sort(function (a, b) { return a.id - b.id; });
-    addLog('<span class="accent">superseded</span> #1 with #2');
-    setTranscript('JWT moved to httpOnly cookies.', '<span class="accent">supersede_memory</span>({ id: 1, superseded_by: 2 })',
+    addLog('superseded #1 with #2');
+    setTranscript('JWT moved to httpOnly cookies.', 'supersede_memory({ id: 1, superseded_by: 2 })',
       'Stored memory 2 by ' + sourceLabel(agent) + '. Retired #1; history remains.');
     render();
   }
@@ -1886,18 +1886,18 @@ function node(tag, className, text) {
     state.last = 'drift';
     var m = liveMemory(2) || liveMemory(1);
     if (!m) {
-      setTranscript('What changed around auth?', '<span class="accent">get_context</span>({ query: "auth" })', 'No live memories to check yet. Run step 1.');
+      setTranscript('What changed around auth?', 'get_context({ query: "auth" })', 'No live memories to check yet. Run step 1.');
       render();
       return;
     }
     if (!/src\/auth\.ts/.test(m.text)) {
-      setTranscript('What changed around auth?', '<span class="accent">get_context</span>({ query: "auth" })', 'Memory #' + m.id + ' has no file reference. Run step 4.');
+      setTranscript('What changed around auth?', 'get_context({ query: "auth" })', 'Memory #' + m.id + ' has no file reference. Run step 4.');
       render();
       return;
     }
-    addLog('<span class="accent">advisory</span> #' + m.id + ': src/auth.ts changed');
-    setTranscript('What changed around auth?', '<span class="accent">get_context</span>({ query: "auth" })',
-      '<strong>#' + m.id + '</strong> ' + m.text + ' <span class="muted">[' + sourceLabel(m.source) + ']</span><br>May be stale: src/auth.ts changed.');
+    addLog('advisory #' + m.id + ': src/auth.ts changed');
+    setTranscript('What changed around auth?', 'get_context({ query: "auth" })',
+      '#' + m.id + ' ' + m.text + ' [' + sourceLabel(m.source) + '] May be stale: src/auth.ts changed.');
     render();
   }
 
