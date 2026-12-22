@@ -958,8 +958,25 @@ export function approvePendingProposal(
         // A merge or repository remap would violate the approval contract.
         throw new Error("Approval did not create one new memory in the stored repository.");
       }
-      if (correctionTarget && saved.superseded?.status !== "superseded") {
-        throw new Error("Approval did not supersede the correction target.");
+      if (correctionTarget) {
+        if (
+          saved.superseded?.status !== "superseded" ||
+          saved.superseded.rowId !== correctionTarget.row_id ||
+          saved.rowId === correctionTarget.row_id
+        ) {
+          throw new Error("Approval did not supersede the correction target with a new replacement.");
+        }
+        const supersededTarget = getMemoryLifecycleRecordByStableId(
+          db,
+          correctionTarget.id,
+        );
+        if (!supersededTarget || supersededTarget.valid_to === null) {
+          throw new Error("Approval did not retire the correction target.");
+        }
+        // A pinned target's replacement inherits the pin.
+        if (correctionTarget.pinned !== 0) {
+          db.prepare("UPDATE memories SET pinned = 1 WHERE rowid = ?").run(saved.rowId);
+        }
       }
       const memory = db
         .prepare("SELECT rowid AS row_id, id FROM memories WHERE rowid = ?")

@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { MAX_CONFIG_FILE_BYTES, readConfigFile } from "./config-inspection.js";
 import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
+import { getMemoryLifecycleRecord, type MemoryIdInput } from "./memory.js";
 import { resolveRepo } from "./repo.js";
 
 export const PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH = ".fossel/config.json";
@@ -156,6 +157,23 @@ export function installRepositoryConfig(cwd: string, optIns: RepositoryConfigOpt
   return { status: "written", path };
 }
 
+/**
+ * Canonical correction-target identity for replay keys. Numeric row ids and
+ * stable legacy ids that resolve to the same memory share one key; unresolved
+ * references keep a raw form so invalid candidates still replay consistently.
+ */
+export function canonicalCorrectionTargetKey(
+  db: Database.Database | undefined,
+  rawTarget: MemoryIdInput | undefined,
+): string | undefined {
+  if (rawTarget === undefined) return undefined;
+  if (db) {
+    const record = getMemoryLifecycleRecord(db, rawTarget);
+    if (record) return `stable:${record.id}`;
+  }
+  return `raw:${typeof rawTarget === "number" ? rawTarget : rawTarget.trim()}`;
+}
+
 /** Literal `true` for one key in <repo root>/.fossel/config.json; anything else is off. */
 export function repositoryConfigFlag(checkoutCwd: string, key: string): boolean {
   try {
@@ -290,8 +308,9 @@ export function prepareStopProposalCapture(options: {
   payload: Record<string, unknown>;
   cwd: string;
   stateDir?: string;
+  db?: Database.Database;
 }): StopProposalCaptureRequest | null {
-  const { client, payload, cwd, stateDir } = options;
+  const { client, payload, cwd, stateDir, db } = options;
   if (client !== "claude" && client !== "codex") return null;
   const sessionId = payload.session_id;
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.includes("\0")) {
@@ -314,7 +333,10 @@ export function prepareStopProposalCapture(options: {
   const rawTarget = candidate.supersedes_id;
   const captureTarget =
     typeof rawTarget === "number" || typeof rawTarget === "string" ? rawTarget : undefined;
-  const captureKey = proposalContentKey(candidate.note, captureTarget);
+  const captureKey = proposalContentKey(
+    candidate.note,
+    canonicalCorrectionTargetKey(db, captureTarget),
+  );
   if (captureKeys(state).includes(captureKey)) return null;
 
   return {

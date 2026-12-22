@@ -599,7 +599,16 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     if (captureRequest) {
-      commitStopProposalCapture(db, captureRequest);
+      // Re-resolve with storage open so numeric and stable correction target
+      // ids share one replay key; a canonical replay already recorded is skipped.
+      captureRequest = prepareStopProposalCapture({
+        client,
+        payload,
+        cwd,
+        stateDir: options.stateDir,
+        db,
+      });
+      if (captureRequest) commitStopProposalCapture(db, captureRequest);
     }
     if (handoffRequest) {
       commitStopHandoffCapture(db, handoffRequest, env);

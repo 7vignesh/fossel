@@ -495,6 +495,20 @@ test("pinned correction targets require an exact extra acknowledgement", { timeo
     const confirmed = cli(s, `approve ${id}\napprove pinned ${id}\nquit\n`);
     assert.match(confirmed, /Approved correction proposal; saved replacement memory/);
     assert.ok(memoryRow(s, target.rowId).valid_to);
+    const replacement = withDb(s, (db) => {
+      const proposal = getProposal(db, "project", id);
+      assert.ok(proposal?.memoryId);
+      return {
+        proposal,
+        row: db
+          .prepare("SELECT rowid, id, note, pinned, valid_to FROM memories WHERE id = ?")
+          .get(proposal.memoryId) as { rowid: number; id: string; note: string; pinned: number; valid_to: number | null },
+      };
+    });
+    assert.equal(replacement.row.pinned, 1, "the replacement preserves the pinned target's pin");
+    assert.equal(replacement.row.valid_to, null);
+    assert.equal(replacement.row.note, "Unpinned replacement convention.");
+    assert.equal(replacement.proposal.memoryRowId, replacement.row.rowid);
   } finally {
     await closeSession(s);
   }
