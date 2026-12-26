@@ -5,7 +5,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { AGENT_RULE_BLOCK_BODY } from "./agent-guidance.js";
+import { AGENT_RULE_BLOCK_BODY, agentRuleBlockBodyFor } from "./agent-guidance.js";
+import { resolveWritePolicy, type WritePolicyResolution } from "./write-policy.js";
 
 export const FOSSEL_BLOCK_START = "<!-- fossel:start -->";
 export const FOSSEL_BLOCK_END = "<!-- fossel:end -->";
@@ -16,8 +17,9 @@ const LEGACY_HINT_LINE =
   "this repo's saved conventions, decisions and bug fixes.";
 
 /** The exact marked block written by `fossel init`. */
-export function renderAgentRuleBlock(): string {
-  return `${FOSSEL_BLOCK_START}\n${AGENT_RULE_BLOCK_BODY}\n${FOSSEL_BLOCK_END}`;
+export function renderAgentRuleBlock(resolution?: WritePolicyResolution): string {
+  const body = resolution ? agentRuleBlockBodyFor(resolution) : AGENT_RULE_BLOCK_BODY;
+  return `${FOSSEL_BLOCK_START}\n${body}\n${FOSSEL_BLOCK_END}`;
 }
 
 /** Claude Code import of AGENTS.md, so the rules live in one file. */
@@ -182,6 +184,7 @@ export function writeInvocationHint(cwd: string): string | null {
   addIfFile(targets, join(cwd, ".rules"));
 
   const written: string[] = [];
+  const block = renderAgentRuleBlock(resolveWritePolicy(cwd));
   for (const path of [...new Set(targets)]) {
     let existing = "";
     try {
@@ -192,7 +195,9 @@ export function writeInvocationHint(cwd: string): string | null {
     }
 
     const next =
-      path === claudePath ? upsertClaudePointer(existing) : upsertMarkedBlock(existing);
+      path === claudePath
+        ? upsertClaudePointer(existing)
+        : upsertMarkedBlock(existing, block);
     if (next === existing) {
       continue;
     }

@@ -23,6 +23,11 @@ import { loadHookState, MAX_SESSION_HANDOFF_KEYS, updateHookState, type HookSess
 import { terminalSafe } from "./inspector.js";
 import { extractStopFence, repositoryConfigFlag, validCheckoutDirectory } from "./proposal-capture.js";
 import { resolveRepo } from "./repo.js";
+import {
+  policyAllowsBookkeeping,
+  policyAllowsHandoffWrites,
+  resolveWritePolicy,
+} from "./write-policy.js";
 
 export const CAPTURE_HANDOFFS_CONFIG_KEY = "captureHandoffs";
 export const HANDOFF_FENCE_MARKER = "fossel-handoff";
@@ -131,6 +136,7 @@ export function prepareStopHandoffCapture(options: {
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.includes("\0")) return null;
   const checkoutCwd = payload.cwd;
   if (typeof checkoutCwd !== "string" || checkoutCwd !== cwd || !validCheckoutDirectory(checkoutCwd)) return null;
+  if (!policyAllowsHandoffWrites(resolveWritePolicy(checkoutCwd))) return null;
   const candidate = extractStopHandoffCandidate(payload.last_assistant_message);
   if (!candidate) return null;
   if (!handoffCaptureEnabled(checkoutCwd)) return null;
@@ -166,6 +172,8 @@ export function commitStopHandoffCapture(
   request: StopHandoffCaptureRequest,
   env: NodeJS.ProcessEnv = process.env,
 ): StopHandoffCaptureOutcome {
+  const policy = resolveWritePolicy(request.checkoutCwd);
+  if (!policyAllowsHandoffWrites(policy)) return { status: "skipped" };
   let claimed = false;
   try {
     const gitEnv = gitDiscoveryEnv(env);
@@ -183,7 +191,10 @@ export function commitStopHandoffCapture(
     if (claim === "skipped") return { status: "skipped" };
     claimed = true;
 
-    const label = terminalSafe(resolveRepo(request.checkoutCwd, db, { gitEnv }).canonical);
+    const label = terminalSafe(resolveRepo(request.checkoutCwd, db, {
+      gitEnv,
+      persistAliases: policyAllowsBookkeeping(policy),
+    }).canonical);
     const result = saveHandoff(db, located.scope.key, label, request.fields, { replace: false });
     return { status: result.status === "exists" ? "existing" : "saved" };
   } catch {

@@ -3,6 +3,10 @@ import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { resolveRepo } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "../lib/write-policy.js";
 
 const resolveRepoInputSchema = {
   cwd: z.string().trim().min(1).optional(),
@@ -25,8 +29,11 @@ export function registerResolveRepoTool(server: McpServer): void {
     async ({ cwd }) => {
       try {
         const db = getDb();
-        const target = cwd?.trim() || getWorkspaceRoot();
-        const resolved = resolveRepo(target, db);
+        const workspace = getWorkspaceRoot();
+        const target = cwd?.trim() || workspace;
+        const resolved = resolveRepo(target, db, {
+          persistAliases: policyAllowsBookkeeping(resolveWritePolicy(workspace)),
+        });
 
         const payload = {
           canonical: resolved.canonical,

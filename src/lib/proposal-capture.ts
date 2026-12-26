@@ -8,6 +8,11 @@ import { loadHookState, saveHookState, type HookSessionState } from "./hook-stat
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
 import { getMemoryLifecycleRecord, type MemoryIdInput } from "./memory.js";
 import { resolveRepo } from "./repo.js";
+import {
+  policyAllowsBookkeeping,
+  policyAllowsProposals,
+  resolveWritePolicy,
+} from "./write-policy.js";
 
 export const PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH = ".fossel/config.json";
 export const MAX_STOP_MESSAGE_LENGTH = 128 * 1024;
@@ -210,10 +215,12 @@ export function proposalCaptureEnabled(checkoutCwd: string): boolean {
 }
 
 /** Guidance appended to the one-shot Stop reminder when capture is opted in for Claude Code or Codex. */
-export function stopProposalGuidance(): string {
+export function stopProposalGuidance(mode: "direct" | "reviewed" = "direct"): string {
   return [
     "Proposal capture is enabled for this repository. If this work established a durable repo fact (a convention, decision, correction, non-obvious root cause/fix or constraint likely to matter again), propose one for explicit user review in `fossel inspect`:",
-    "If the MCP `remember` tool is available, use it as usual; when it is unavailable (for example a hooks-only session), include exactly one standalone block at column 0 in your final message (opening fence line: three backticks followed immediately by fossel-memory; closing line: three backticks):",
+    mode === "reviewed"
+      ? 'Repository write policy is "reviewed": direct MCP memory writes are refused. Use the MCP `propose_memory` tool when it is available; when it is unavailable (for example a hooks-only session), include exactly one standalone block at column 0 in your final message (opening fence line: three backticks followed immediately by fossel-memory; closing line: three backticks):'
+      : "If the MCP `remember` tool is available, use it as usual; when it is unavailable (for example a hooks-only session), include exactly one standalone block at column 0 in your final message (opening fence line: three backticks followed immediately by fossel-memory; closing line: three backticks):",
     "```fossel-memory",
     '{"note": "One self-contained fact with the reason and relevant file paths.", "type": "convention", "tags": ["topic"]}',
     "```",
@@ -338,6 +345,7 @@ export function prepareStopProposalCapture(options: {
   const candidate = extractStopProposalCandidate(payload.last_assistant_message);
   if (!candidate || typeof candidate.note !== "string" || !candidate.note.trim()) return null;
   if (!proposalCaptureEnabled(checkoutCwd)) return null;
+  if (!policyAllowsProposals(resolveWritePolicy(checkoutCwd))) return null;
 
   const state = loadHookState(sessionId, checkoutCwd, stateDir);
   if (!state) return null;
@@ -383,6 +391,8 @@ export function commitStopProposalCapture(
   db: Database.Database,
   request: StopProposalCaptureRequest,
 ): StopProposalCaptureOutcome {
+  const policy = resolveWritePolicy(request.checkoutCwd);
+  if (!policyAllowsProposals(policy)) return { status: "skipped" };
   let claimed = false;
   try {
     const current = loadHookState(request.sessionId, request.checkoutCwd, request.stateDir);
@@ -396,7 +406,9 @@ export function commitStopProposalCapture(
     if (!saveHookState(next, request.stateDir)) return { status: "failed" };
     claimed = true;
 
-    const repo = resolveRepo(request.checkoutCwd, db).canonical;
+    const repo = resolveRepo(request.checkoutCwd, db, {
+      persistAliases: policyAllowsBookkeeping(policy),
+    }).canonical;
     const result = submitPendingProposal(db, request.candidate, {
       repo,
       sourceClient: request.sourceClient,

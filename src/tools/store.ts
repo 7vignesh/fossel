@@ -12,6 +12,11 @@ import { detectSourceAgent } from "../lib/source-agent.js";
 import { groundTemporalReferences } from "../lib/temporal.js";
 import { indexMemoryEmbedding } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const storeContextInputSchema = {
   repo: z.string().trim().min(1).optional(),
@@ -21,11 +26,13 @@ const storeContextInputSchema = {
 };
 
 export function registerStoreContextTool(server: McpServer): void {
+  const description =
+    "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "store_context",
     {
-      description:
-        "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: storeContextInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -35,6 +42,17 @@ export function registerStoreContextTool(server: McpServer): void {
       },
     },
     async ({ repo, type, note: rawNote, tags }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "store_context",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const rejection = unsafeNoteMessage(rawNote);
         if (rejection) {

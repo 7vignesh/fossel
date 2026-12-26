@@ -8,6 +8,11 @@ import { recordFileRefs } from "../lib/file-refs.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
 import { indexMemoryEmbedding } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 interface MemoryRow {
   row_id: number;
@@ -58,11 +63,13 @@ function formatMemory(memory: MemoryRow): string {
 }
 
 export function registerUpdateMemoryTool(server: McpServer): void {
+  const description =
+    "Use to correct or enrich a memory that is still true, by id (numeric or legacy string) with partial fields. When a fact was true but has changed, prefer supersede_memory so the old version remains in history rather than overwriting it.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "update_memory",
     {
-      description:
-        "Use to correct or enrich a memory that is still true, by id (numeric or legacy string) with partial fields. When a fact was true but has changed, prefer supersede_memory so the old version remains in history rather than overwriting it.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: updateMemoryInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -72,6 +79,17 @@ export function registerUpdateMemoryTool(server: McpServer): void {
       },
     },
     async ({ id, content, memory_type }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "update_memory",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         if (!content && !memory_type) {
           return {

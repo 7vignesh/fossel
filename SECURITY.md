@@ -41,6 +41,15 @@ enforced.
   `src/lib/injection.ts`). `remember` and `store_context` redact bearer
   tokens, `NAME=secret` assignments and URL passwords. These are pattern
   filters, so a determined or unusual payload can pass.
+- **Repository write policy.** A repository-root `.fossel/config.json`
+  `writePolicy` of `reviewed` or `read-only` (or an invalid/malformed config) is
+  enforced at the MCP tool and hook layers, not only in guidance. `FOSSEL_TOOLS`
+  selection cannot bypass it, and refused writes leave storage untouched.
+  A `direct` workspace's explicit cross-repo `repo` argument is not checked
+  against another checkout's config; set the policy on the workspace whose
+  agents you restrict. Local human CLI commands (`fossel inspect`,
+  `fossel handoff`, `fossel init`, `fossel doctor --fix`, `fossel compact`) are
+  not restricted.
 - **`FOSSEL_EMBEDDER_CMD` is the one execution boundary.** It is off by
   default. When set, Fossel runs that command through a shell and sends note
   text on stdin. It is read only from the process environment of the Fossel
