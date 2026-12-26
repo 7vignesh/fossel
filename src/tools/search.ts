@@ -8,6 +8,10 @@ import { resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { vectorSearch } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "../lib/write-policy.js";
 
 interface SearchRow extends MemoryRecord {
   rank: number;
@@ -49,8 +53,13 @@ export function registerSearchMemoryTool(server: McpServer): void {
     async ({ query, repo, limit, tags, tagMatch }) => {
       try {
         const db = getDb();
+        const workspace = getWorkspaceRoot();
+        const policy = resolveWritePolicy(workspace);
+        const bookkeeping = policyAllowsBookkeeping(policy);
         const resolvedRepo = repo
-          ? resolveRepoArg(repo, getWorkspaceRoot(), db).canonical
+          ? resolveRepoArg(repo, workspace, db, {
+              persistAliases: bookkeeping,
+            }).canonical
           : undefined;
 
         const tagFilter = makeTagFilter(tags, tagMatch);
@@ -72,7 +81,9 @@ export function registerSearchMemoryTool(server: McpServer): void {
         // are enabled, fall back to vector similarity so paraphrased queries
         // still surface relevant memories. Only runs with a known repo.
         if (rows.length === 0 && resolvedRepo && embeddingsEnabled()) {
-          const semantic = vectorSearch(db, resolvedRepo, query, fetchLimit);
+          const semantic = vectorSearch(db, resolvedRepo, query, fetchLimit, {
+            backfill: bookkeeping,
+          });
           rows = semantic
             .map(({ score, ...row }) => ({
               ...row,
@@ -90,6 +101,8 @@ export function registerSearchMemoryTool(server: McpServer): void {
           const fallback = fetchRepoContext(db, resolvedRepo, limit, undefined, {
             tags,
             tagMatch,
+            recordAccess: bookkeeping,
+            backfillEmbeddings: bookkeeping,
           });
           rows = fallback.map((row) => ({ ...row, rank: 0 }));
           usedFallback = fallback.length > 0;

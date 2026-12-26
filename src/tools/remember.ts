@@ -10,6 +10,11 @@ import {
 } from "../lib/remember.js";
 import { detectSourceAgent } from "../lib/source-agent.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const memoryIdSchema = z.union([
   z.number().int().positive(),
@@ -242,10 +247,11 @@ function formatBatch(results: BatchItemResult[]): string {
 }
 
 export function registerRememberTool(server: McpServer): void {
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "remember",
     {
-      description: REMEMBER_DESCRIPTION,
+      description: policyNote ? `${REMEMBER_DESCRIPTION} ${policyNote}` : REMEMBER_DESCRIPTION,
       inputSchema: rememberInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -255,6 +261,17 @@ export function registerRememberTool(server: McpServer): void {
       },
     },
     async (args) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "remember",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const call = normalizeCall(args);
         const db = getDb();

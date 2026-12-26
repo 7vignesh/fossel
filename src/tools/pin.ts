@@ -2,6 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
+import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 interface MemoryPinRow {
   row_id: number;
@@ -43,11 +49,13 @@ function setPinnedState(rowId: number, pinned: 0 | 1): MemoryPinRow | null {
 }
 
 export function registerPinMemoryTool(server: McpServer): void {
+  const description =
+    "Use when the user wants a memory to always appear at the top of get_context, such as a critical repo convention. Pin a memory by numeric row id or legacy string id.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "pin_memory",
     {
-      description:
-        "Use when the user wants a memory to always appear at the top of get_context, such as a critical repo convention. Pin a memory by numeric row id or legacy string id.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: pinInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -57,6 +65,17 @@ export function registerPinMemoryTool(server: McpServer): void {
       },
     },
     async ({ id }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "pin_memory",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const db = getDb();
         const target = findMemoryByAnyId(db, id);
@@ -112,11 +131,13 @@ export function registerPinMemoryTool(server: McpServer): void {
 }
 
 export function registerUnpinMemoryTool(server: McpServer): void {
+  const description =
+    "Use when a memory should no longer be forced to the top of get_context. Unpin it by numeric row id or legacy string id; the memory itself is kept.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "unpin_memory",
     {
-      description:
-        "Use when a memory should no longer be forced to the top of get_context. Unpin it by numeric row id or legacy string id; the memory itself is kept.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: pinInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -126,6 +147,17 @@ export function registerUnpinMemoryTool(server: McpServer): void {
       },
     },
     async ({ id }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "unpin_memory",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const db = getDb();
         const target = findMemoryByAnyId(db, id);

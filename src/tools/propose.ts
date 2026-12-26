@@ -8,6 +8,12 @@ import {
 import { resolveRepo } from "../lib/repo.js";
 import { detectSourceAgent } from "../lib/source-agent.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const proposeMemoryInputSchema = {
   note: z.string().trim().min(1, "note is required"),
@@ -60,10 +66,16 @@ function formatProposalOutcome(
 }
 
 export function registerProposeMemoryTool(server: McpServer): void {
+  const policyNote = writePolicyToolNote(
+    resolveWritePolicy(getWorkspaceRoot()),
+    "proposal",
+  );
   server.registerTool(
     "propose_memory",
     {
-      description: PROPOSE_MEMORY_DESCRIPTION,
+      description: policyNote
+        ? `${PROPOSE_MEMORY_DESCRIPTION} ${policyNote}`
+        : PROPOSE_MEMORY_DESCRIPTION,
       inputSchema: proposeMemoryInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -72,9 +84,24 @@ export function registerProposeMemoryTool(server: McpServer): void {
       },
     },
     async ({ note, type, tags, supersedes_id }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "proposal",
+        "propose_memory",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const db = getDb();
-        const resolved = resolveRepo(getWorkspaceRoot(), db);
+        const workspace = getWorkspaceRoot();
+        const policy = resolveWritePolicy(workspace);
+        const resolved = resolveRepo(workspace, db, {
+          persistAliases: policyAllowsBookkeeping(policy),
+        });
         const sourceClient =
           detectSourceAgent(process.env, server.server?.getClientVersion()?.name) ?? "mcp";
         const candidate: Record<string, unknown> = { note };

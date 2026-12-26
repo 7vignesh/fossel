@@ -194,20 +194,22 @@ export function canonicalRepoName(
 export function resolveRepo(
   cwd: string,
   db: Database.Database,
-  options: { gitEnv?: NodeJS.ProcessEnv } = {},
+  options: { gitEnv?: NodeJS.ProcessEnv; persistAliases?: boolean } = {},
 ): ResolvedRepo {
   const { canonical, source, gitRemote, folder } = canonicalRepoName(cwd, options);
 
   // Persist self-alias and folder-name alias so subsequent lookups by either
   // form resolve to the same canonical id without re-shelling to git.
-  upsertAlias(db, canonical, canonical);
-  if (folder && folder !== canonical) {
-    const existing = lookupAlias(db, folder);
-    // Avoid clobbering a folder alias that was already mapped elsewhere by the
-    // user (defensive — same folder name across different canonicals is rare
-    // but possible when working in monorepos).
-    if (!existing) {
-      upsertAlias(db, folder, canonical);
+  if (options.persistAliases !== false) {
+    upsertAlias(db, canonical, canonical);
+    if (folder && folder !== canonical) {
+      const existing = lookupAlias(db, folder);
+      // Avoid clobbering a folder alias that was already mapped elsewhere by the
+      // user (defensive — same folder name across different canonicals is rare
+      // but possible when working in monorepos).
+      if (!existing) {
+        upsertAlias(db, folder, canonical);
+      }
     }
   }
 
@@ -231,11 +233,13 @@ export function resolveRepoArg(
   input: string | undefined,
   cwd: string,
   db: Database.Database,
+  options: { persistAliases?: boolean } = {},
 ): ResolvedRepo {
   const trimmed = input?.trim();
+  const persistAliases = options.persistAliases !== false;
 
   if (!trimmed) {
-    return resolveRepo(cwd, db);
+    return resolveRepo(cwd, db, { persistAliases });
   }
 
   const aliasRow = lookupAlias(db, trimmed);
@@ -252,7 +256,7 @@ export function resolveRepoArg(
   // No alias yet. If we can derive a canonical from the workspace, treat the
   // input as an alias of that canonical so memories stored under the input
   // key remain reachable from the workspace key.
-  const workspace = resolveRepo(cwd, db);
+  const workspace = resolveRepo(cwd, db, { persistAliases });
   if (workspace.canonical && workspace.canonical !== trimmed) {
     // Only auto-link when the input clearly refers to the same repo: either
     // the canonical contains the input as its tail segment (e.g. "my-repo"
@@ -260,7 +264,7 @@ export function resolveRepoArg(
     const tail = workspace.canonical.split("/").at(-1) ?? workspace.canonical;
     const inputTail = trimmed.split("/").at(-1) ?? trimmed;
     if (tail === inputTail || tail === trimmed || inputTail === workspace.canonical) {
-      upsertAlias(db, trimmed, workspace.canonical);
+      if (persistAliases) upsertAlias(db, trimmed, workspace.canonical);
       return {
         ...workspace,
         source: "alias",
@@ -270,7 +274,7 @@ export function resolveRepoArg(
   }
 
   // Treat the input as its own canonical and record a self-alias.
-  upsertAlias(db, trimmed, trimmed);
+  if (persistAliases) upsertAlias(db, trimmed, trimmed);
   return {
     canonical: trimmed,
     cwd,

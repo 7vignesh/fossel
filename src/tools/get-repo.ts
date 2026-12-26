@@ -4,6 +4,10 @@ import { getDb, type MemoryRecord, MEMORY_TYPES, type MemoryType } from "../db/c
 import { resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "../lib/write-policy.js";
 
 const getRepoContextInputSchema = {
   repo: z.string().trim().min(1).optional(),
@@ -45,7 +49,10 @@ export function registerGetRepoContextTool(server: McpServer): void {
     async ({ repo, limit }) => {
       try {
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
+        const workspace = getWorkspaceRoot();
+        const resolved = resolveRepoArg(repo, workspace, db, {
+          persistAliases: policyAllowsBookkeeping(resolveWritePolicy(workspace)),
+        });
         const rows = db
           .prepare(
             `

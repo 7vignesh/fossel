@@ -8,6 +8,12 @@ import {
 } from "../lib/merge.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const dedupeRepoInputSchema = {
   repo: z.string().trim().min(1).optional(),
@@ -16,11 +22,13 @@ const dedupeRepoInputSchema = {
 };
 
 export function registerDedupeRepoTool(server: McpServer): void {
+  const description =
+    "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "maintenance");
   server.registerTool(
     "dedupe_repo",
     {
-      description:
-        "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: dedupeRepoInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -31,8 +39,24 @@ export function registerDedupeRepoTool(server: McpServer): void {
     },
     async ({ repo, threshold, apply }) => {
       try {
+        const policy = resolveWritePolicy(getWorkspaceRoot());
+        if (apply) {
+          const denial = writePolicyDenial(
+            policy,
+            "maintenance",
+            "dedupe_repo apply=true",
+          );
+          if (denial) {
+            return {
+              isError: true,
+              content: [{ type: "text", text: denial }],
+            };
+          }
+        }
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
+        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db, {
+          persistAliases: policyAllowsBookkeeping(policy),
+        });
         const rows = fetchMergeCandidates(db, resolved.canonical);
 
         if (rows.length < 2) {

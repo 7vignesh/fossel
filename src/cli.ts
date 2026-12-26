@@ -61,6 +61,13 @@ import {
   terminalSafe,
 } from "./lib/inspector.js";
 import { getVersion } from "./lib/version.js";
+import {
+  describeWritePolicy,
+  policyAllowsDirectWrites,
+  policyAllowsProposals,
+  resolveWritePolicy,
+  writePolicyState,
+} from "./lib/write-policy.js";
 
 const DEFAULT_DB_PATH = join(homedir(), ".fossel", "memory.db");
 // New starter memory: points users at the ambient tools (`remember`,
@@ -169,6 +176,7 @@ function runInit(options: {
   // CLI is always invoked from the user's project root. The MCP server uses
   // FOSSEL_WORKSPACE for the same purpose; the CLI doesn't need it.
   const resolved = resolveRepo(process.cwd(), db);
+  const writePolicy = resolveWritePolicy(process.cwd());
   const candidates = findMergeCandidates(resolved.canonical);
 
   let mergedAliases = 0;
@@ -314,6 +322,9 @@ function runInit(options: {
       console.log("- captureHandoffs: Claude Code and Codex Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff).");
       console.log("- topicRecall: Claude Code and Codex later substantive prompts can recall relevant memories (UserPromptSubmit hook).");
       console.log("- startupHandoff: a fresh Claude Code or Codex SessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
+      if (writePolicy.status === "ok" && writePolicy.policy !== "direct") {
+        console.log(`Repository write policy is "${writePolicy.policy}": direct MCP writes are refused${writePolicy.policy === "read-only" ? ", so proposals and hook capture are blocked" : ", while Stop proposal capture still queues pending proposals for review and hook handoff capture is blocked"}.`);
+      }
       console.log("Configuration opt-ins do not install or trust hooks by themselves.");
       console.log(`Hook status: ${hookInstallStatus()} Cursor and Kiro keep their existing behavior for these repository capabilities.`);
       console.log("The `--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory changes. Normal init MCP configuration is separate: detected clients receive the normal Fossel server entry unless `--no-mcp` is given, and the five core tools remain the default. To let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
@@ -338,6 +349,10 @@ function runInit(options: {
   // Runs last so client directories created above (.cursor/, .kiro/) get
   // their rule files in the same run.
   const rulesResult = writeInvocationHint(process.cwd());
+  if (writePolicy.status === "invalid") {
+    console.log("");
+    console.log(`Warning: repository write policy configuration is invalid (${writePolicy.reason}); MCP writes will be refused until .fossel/config.json is fixed.`);
+  }
   if (rulesResult) {
     console.log("");
     console.log(`Updated Fossel agent guidance in ${rulesResult}.`);
@@ -364,6 +379,7 @@ function gatherDoctorReport(): DoctorReport {
   lines.push(`DB path: ${dbPath}`);
 
   const resolved = resolveRepo(process.cwd(), db);
+  const writePolicy = resolveWritePolicy(process.cwd());
   lines.push(`Canonical repo key: ${resolved.canonical} (source: ${resolved.source})`);
   if (resolved.gitRemote) {
     lines.push(`Git remote: ${resolved.gitRemote}`);
@@ -417,8 +433,11 @@ function gatherDoctorReport(): DoctorReport {
   if (duplicateRows.length > 0) {
     ok = false;
     const total = duplicateRows.reduce((sum, row) => sum + row.count - 1, 0);
+    const dedupeHint = policyAllowsDirectWrites(writePolicy)
+      ? " (or `dedupe_repo` with apply=true)"
+      : "";
     lines.push(
-      `⚠ ${duplicateRows.length} duplicate clusters covering ${total} extra row(s). Run \`fossel doctor --fix\` (or \`dedupe_repo\` with apply=true) to merge.`,
+      `⚠ ${duplicateRows.length} duplicate clusters covering ${total} extra row(s). Run \`fossel doctor --fix\`${dedupeHint} to merge.`,
     );
   } else {
     lines.push("No exact-duplicate memory clusters.");
@@ -432,9 +451,14 @@ function gatherDoctorReport(): DoctorReport {
     ? "Topic recall: enabled (repository configuration only; Claude Code and Codex hook execution and delivery are not verified)."
     : "Topic recall: disabled (default off; enable with `fossel init --topic-recall` or `fossel init --agentic`).");
   const proposalCapture = repositoryConfigFlag(process.cwd(), "captureProposals");
-  lines.push(proposalCapture
+  const proposalPolicyDenied = !policyAllowsProposals(writePolicy);
+  const proposalPolicyNote = proposalPolicyDenied
+    ? ` Blocked by write policy (${writePolicyState(writePolicy)}): the Stop hook will not queue proposals.`
+    : "";
+  lines.push((proposalCapture
     ? "Proposal capture: enabled (repository configuration only; Claude Code and Codex Stop hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`)."
-    : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).");
+    : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).") + proposalPolicyNote);
+  lines.push(describeWritePolicy(writePolicy));
   if (enabled) {
     const root = repositoryRoot(process.cwd());
     const repoHooks = root === process.cwd() ? hookConfigs : inspectHookConfigs({ cwd: root });

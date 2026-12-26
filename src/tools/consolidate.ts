@@ -4,6 +4,10 @@ import { getDb } from "../db/client.js";
 import { analyzeRepo, formatConsolidationReport } from "../lib/consolidate.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "../lib/write-policy.js";
 
 const consolidateInputSchema = {
   repo: z
@@ -46,7 +50,10 @@ export function registerConsolidateTool(server: McpServer): void {
     async ({ repo, max_candidates, stale_days }) => {
       try {
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
+        const workspace = getWorkspaceRoot();
+        const resolved = resolveRepoArg(repo, workspace, db, {
+          persistAliases: policyAllowsBookkeeping(resolveWritePolicy(workspace)),
+        });
         const report = analyzeRepo(db, resolved.canonical, {
           maxCandidates: max_candidates,
           staleDays: stale_days,

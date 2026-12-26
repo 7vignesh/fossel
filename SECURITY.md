@@ -41,6 +41,23 @@ enforced.
   `src/lib/injection.ts`). `remember` and `store_context` redact bearer
   tokens, `NAME=secret` assignments and URL passwords. These are pattern
   filters, so a determined or unusual payload can pass.
+- **Repository write policy.** A repository-root `.fossel/config.json`
+  `writePolicy` of `reviewed` or `read-only` (or an invalid/malformed config or
+  unverifiable checkout root) is enforced at the MCP tool and hook layers, not
+  only in guidance. `FOSSEL_TOOLS` selection cannot bypass it; refused writes
+  leave storage untouched and retrieval/hooks outside direct mode do not persist
+  embeddings, aliases or access counts. `export_memories` JSON responses stay
+  available, while filesystem `path` writes are refused outside direct mode.
+  Root discovery resolves the workspace's physical path with
+  `realpathSync.native`, strips inherited Git repository-selection variables,
+  validates that the discovered physical Git root contains the workspace, and
+  fails closed when a checkout cannot be verified. Enforcement is
+  workspace/checkout scoped, not database-wide: repo keys do not map to local
+  checkout paths, so a `direct` workspace can still write or import rows for
+  another repository key (including by memory id); set the policy on the
+  workspace whose agents and hooks you want restricted. Local human CLI
+  commands (`fossel inspect`, `fossel handoff`, `fossel init`,
+  `fossel doctor --fix`, `fossel compact`) are not restricted.
 - **`FOSSEL_EMBEDDER_CMD` is the one execution boundary.** It is off by
   default. When set, Fossel runs that command through a shell and sends note
   text on stdin. It is read only from the process environment of the Fossel
