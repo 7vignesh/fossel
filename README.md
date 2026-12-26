@@ -404,7 +404,7 @@ The tool never auto-edits or auto-deletes; it flags and the model judges.
 
 ## Advanced mode
 
-Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 20, or a selective list such as `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff,save_handoff` to add only those tools to the five core tools.
+Every original tool is still available for power users. By default the server exposes the five core tools (`get_context`, `search_memory`, `remember`, `supersede_memory`, `delete_memory`). Set `FOSSEL_TOOLS=all` in the MCP server's environment to expose all 20, or a selective list such as `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff,save_handoff` to add only those tools to the five core tools. Tool exposure is independent of a repository's [write policy](#repository-write-policy): even with `FOSSEL_TOOLS=all`, a `reviewed` or `read-only` policy refuses prohibited writes at the tool layer.
 
 | Tool | Purpose |
 |------|---------|
@@ -529,7 +529,7 @@ Plain `init` installs no hooks, and unfiltered `--hooks` keeps the original Clau
 
 #### Agentic onboarding (`fossel init --agentic`)
 
-One explicit flag enables the repository's existing working-memory capabilities in `.fossel/config.json`: `captureProposals: true`, `topicRecall: true`, `startupHandoff: true` and `captureHandoffs: true`. It reuses the same safe, atomic repository-config writer: unrelated keys and an existing `startupHandoffMaxAgeHours` freshness limit are preserved, rerunning is a byte-identical no-op, and malformed, symlinked, non-regular or oversized config is left unchanged with a warning. Plain `init` stays unchanged and default-off.
+One explicit flag enables the repository's existing working-memory capabilities in `.fossel/config.json`: `captureProposals: true`, `topicRecall: true`, `startupHandoff: true` and `captureHandoffs: true`. It reuses the same safe, atomic repository-config writer: unrelated keys and an existing `startupHandoffMaxAgeHours` freshness limit are preserved, rerunning is a byte-identical no-op, and malformed, symlinked, non-regular or oversized config is left unchanged with a warning. Plain `init` stays unchanged and default-off, and an existing `writePolicy` is preserved.
 
 ```bash
 fossel init --agentic
@@ -537,7 +537,7 @@ fossel init --agentic --hooks --claude --codex   # also install hooks for review
 ```
 
 - **Per-client availability.** Claude Code and Codex support all four capabilities: `captureProposals` and `captureHandoffs` through `Stop` hooks, `topicRecall` through `UserPromptSubmit`, and `startupHandoff` through `SessionStart`. Cursor and Kiro keep their existing behavior for these repository capabilities.
-- **Configuration, hooks and MCP stay separate.** `--agentic` itself only writes `.fossel/config.json`: it does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory edits. Combining it with `--hooks` also installs the normal hook files for client review and trust; installation never grants trust or proves execution. Normal `init` MCP registration still writes the server entry for detected clients unless `--no-mcp` is given, and the five core tools remain the default; opt into `propose_memory` separately with `FOSSEL_TOOLS=core,propose_memory` (or `all`) if an agent should propose knowledge or corrections over MCP. Proposals and corrections stay pending until a human approves them in `fossel inspect`; handoffs are create-only.
+- **Configuration, hooks and MCP stay separate.** `--agentic` itself only writes `.fossel/config.json`: it does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory edits. Combining it with `--hooks` also installs the normal hook files for client review and trust; installation never grants trust or proves execution. Normal `init` MCP registration still writes the server entry for detected clients unless `--no-mcp` is given, and the five core tools remain the default; opt into `propose_memory` separately with `FOSSEL_TOOLS=core,propose_memory` (or `all`) if an agent should propose knowledge or corrections over MCP. Proposals and corrections stay pending until a human approves them in `fossel inspect`; handoffs are create-only. A repository write policy can additionally refuse direct agent writes or require review: see [Repository write policy](#repository-write-policy).
 - **Agent guidance is the existing lifecycle guidance.** The Stop reminder already teaches when to propose durable facts (including a correction with `supersedes_id`) and when to emit a create-only `fossel-handoff` block for unfinished work; startup delivery surfaces the handoff. `fossel doctor` reports each setting as repository configuration only and keeps hook trust/execution separate and unverified.
 - **Verification status (3.4.0).** The Codex path was accepted live with an authenticated Codex CLI 0.177.1 on Windows x64: onboarding, proposal and handoff capture, fresh-session handoff recovery, topic recall with repeat suppression, reviewed corrections and handoff clearing. The Claude Code path uses the same documented hooks but is verified with fixtures and `npm run eval:agentic` only, because no live Claude Code client was available for this release.
 
@@ -555,6 +555,30 @@ To verify safely, use a disposable project and isolated `FOSSEL_DB_PATH`/`FOSSEL
 
 Codex combines project, user, inline and plugin sources: registering the same handlers in multiple scopes can execute them twice. Inspect all sources in `/hooks`; the installer warns but does not delete another scope or parse/rewrite inline TOML. To remove Fossel hooks, remove only the command handlers whose complete command targets `fossel hook codex:SessionStart`, `codex:UserPromptSubmit` or `codex:Stop` (including npx forms), and remove an enclosing group only if it becomes empty. Keep unrelated entries and the rest of `hooks.json`.
 
+### Repository write policy
+
+Existing installs keep the **`direct`** policy by default: MCP write tools save, edit, retire, delete and maintain memories as before, and hook capture follows its opt-ins. A repository can restrict agent writes with `writePolicy` in the repository-root `.fossel/config.json`:
+
+```json
+{
+  "writePolicy": "reviewed"
+}
+```
+
+| Value | What agents can do |
+| --- | --- |
+| `direct` (default) | Current behavior; all MCP write tools, proposals, `dedupe_repo` apply, imports and handoffs work as documented. |
+| `reviewed` | Direct MCP writes (`remember` single or batch, `supersede_memory`, `delete_memory`, `update_memory`, `store_context`, `pin_memory`, `unpin_memory`, `dedupe_repo` with `apply=true`, `import_memories` and `save_handoff`) are refused, and Stop hook handoff capture is blocked. `propose_memory` and opted-in Stop proposal capture may queue pending proposals; nothing becomes live until the user approves it in `fossel inspect`. A refused call changes nothing and is never silently turned into a proposal. |
+| `read-only` | Every MCP write is refused, including `propose_memory`, `import_memories`, `save_handoff` and hook proposal/handoff capture. Recall, search, read-only analysis (`consolidate_memory`, `dedupe_repo` dry-run, `export_memories`) and `get_handoff` remain available. |
+
+Enforcement is at the MCP tool and hook layers, not just in guidance:
+
+- **Repository scoped and surface independent.** The policy comes from the repository containing the MCP server's workspace (or the hook payload's checkout), including when the workspace is a subdirectory; a missing config or missing `writePolicy` key means `direct`. `FOSSEL_TOOLS` (including `all` and `core,propose_memory`) cannot bypass or escalate the policy, and a restricted workspace refuses cross-repo writes passed through a tool's `repo` argument. Policies are resolved per workspace/checkout, so another repository sharing the same database keeps its own policy.
+- **Configuration failure fails closed.** Malformed JSON, a non-object config, an unreadable/oversized config path, or an unrecognized `writePolicy` value refuses all MCP and hook writes (including proposals) with a clear error until `.fossel/config.json` is fixed. Read tools still work without writing aliases or access counts, `fossel doctor` reports `Write policy: unavailable (...)`, and `fossel init` prints a warning. Valid `reviewed` and `read-only` policies also suppress automatic alias and access-count bookkeeping from MCP reads and hooks; direct mode keeps existing behavior.
+- **Truthful guidance and diagnostics.** Server instructions, mutating tool descriptions, the `AGENTS.md`/client rule block written by `fossel init`, the Stop proposal reminder and `fossel doctor` reflect the active policy. Doctor reports the policy line and marks Stop proposal or handoff capture that the policy blocks; configuration remains distinct from hook trust and execution.
+- **Human CLI overrides remain available.** The policy governs agents calling MCP tools and client hooks. Local commands a person runs are not restricted: `fossel inspect` (review/approve/reject proposals, delete, supersede, retire), `fossel handoff save/clear`, `fossel init`, `fossel doctor --fix` and `fossel compact` stay available in every mode. `fossel hook` is agent-triggered and honors the policy. There is no environment-variable policy override.
+- **Limitations.** Repo keys do not map reliably to local checkout paths, so a `direct` workspace's explicit `repo` argument targeting another repository is not checked against that other checkout's `.fossel/config.json`; set `reviewed` or `read-only` on the workspace whose agents should be restricted. Hook session state files, the update-notice file and database migrations remain operational bookkeeping rather than memory writes. Enforcement refuses prohibited calls with `isError: true` instead of hiding tools, and the default five-tool surface is unchanged.
+
 ### `fossel doctor`
 
 Reports on:
@@ -570,6 +594,7 @@ Reports on:
 - handoff capture opt-in: enabled, default-off, or unavailable when `captureHandoffs` is not a boolean. When enabled it reports whether a usable Claude Code or Codex `Stop` hook is confirmed in repo-root project/user standalone files for this platform, with `fossel init --hooks` guidance when none is; trust, execution and capture stay unverified.
 - startup handoff opt-in, physical scope, saved update time and freshness: eligible, stale, missing, disabled or unavailable (invalid/unreadable setting or unverifiable scope). Only metadata is shown; use `fossel handoff show` for the saved text. Eligibility uses the same opt-in, scope and freshness rules as Claude Code and Codex startup, not the canonical repo label. If no usable `SessionStart` handler is confirmed for either client in repo-root project/user standalone files for this platform, doctor gives `fossel init --hooks --claude` or `--hooks --codex` and `/hooks` review/trust guidance. A configured hook is not proof of runtime delivery; resume/compact with existing state do not inject again.
 - potential duplicate hook events for the same client across distinct files. Disjoint events, different clients, complementary platform-only registrations and aliases of one physical file are not duplicates; a Windows-only overlap is labeled.
+- the repository-root `writePolicy` setting as `direct` (default or configured), `reviewed`, `read-only` or `unavailable` when the configuration is invalid, and flags enabled Stop proposal or handoff capture that the active policy blocks. This is configuration reporting, not proof of hook execution or delivery.
 
 A healthy project-only setup no longer recommends a global installation. Client configuration results are informational: optional missing, partial or malformed setup does not independently change doctor’s exit status. The new inspection is read-only even with `--fix`; it never runs configured commands, changes trust or repairs client files. Doctor still initializes/resolves its memory database. Pass `--fix` for the existing database repairs: repo-key merges, stale mentions and exact duplicates; without it, database issues still exit nonzero.
 
@@ -1579,9 +1604,9 @@ docker build --no-cache --target builder -t fossel:ci .
 
 ## Offline agentic evaluation
 
-`npm run eval:agentic` is a reproducible offline end-to-end evaluation using real CLI processes, real stdio MCP servers and real lifecycle-hook CLI payloads against disposable repositories (no live model requests). It initializes an opted-in repository with `fossel init --agentic` and exercises: Stop-hook durable knowledge proposal → human approval → fresh-session recall → topic change recall → repeated-prompt silence → unfinished-work handoff → Codex startup recovery → MCP correction proposal → human approval → corrected recall with historical integrity → explicit handoff clear, plus repository isolation, default-off hooks, malformed config/payload failure behavior and doctor configuration-vs-execution reporting.
+`npm run eval:agentic` is a reproducible offline end-to-end evaluation using real CLI processes, real stdio MCP servers and real lifecycle-hook CLI payloads against disposable repositories (no live model requests). It initializes an opted-in repository with `fossel init --agentic` and exercises: Stop-hook durable knowledge proposal → human approval → fresh-session recall → topic change recall → repeated-prompt silence → unfinished-work handoff → Codex startup recovery → MCP correction proposal → human approval → corrected recall with historical integrity → explicit handoff clear, plus repository isolation, default-off hooks, malformed config/payload failure behavior and doctor configuration-vs-execution reporting. It also verifies repository write policies: reviewed mode refuses direct writes and hook handoff capture while proposals stay pending until human approval, read-only mode refuses all MCP writes (including proposals) while human CLI overrides and reads still work, and invalid config fails closed without blocking reads.
 
-The script prints a JSON report with wanted vs unwanted memory injections, duplicate delivery prevention, repository isolation checks, pending-proposal recall leaks, correction/historical integrity failures, working-memory capture/recovery/clear status, configuration and failure-behavior checks, and every named check. It is fixture evidence only and is distinct from the earlier authenticated live Codex acceptance runs.
+The script prints a JSON report with wanted vs unwanted memory injections, duplicate delivery prevention, repository isolation checks, pending-proposal recall leaks, correction/historical integrity failures, working-memory capture/recovery/clear status, configuration, failure-behavior and write-policy checks, and every named check. It is fixture evidence only and is distinct from the earlier authenticated live Codex acceptance runs.
 
 ## Benchmarks
 

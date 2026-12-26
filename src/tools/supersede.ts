@@ -2,6 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { supersedeMemory } from "../lib/memory.js";
+import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const supersedeMemoryInputSchema = {
   // Accept either the numeric row_id or the legacy nanoid string, matching the
@@ -16,11 +22,13 @@ const supersedeMemoryInputSchema = {
 };
 
 export function registerSupersedeMemoryTool(server: McpServer): void {
+  const description =
+    "Use when a memory was true but is no longer true, including when remember reports that a new note contradicts or replaces an older one. Tombstones the old memory so it stops surfacing in live retrieval while preserving the row and its history (Zep invalidate-never-delete pattern). Pass superseded_by with the replacement memory's id when there is one. Accepts either the numeric row_id or the legacy nanoid string.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "supersede_memory",
     {
-      description:
-        "Use when a memory was true but is no longer true, including when remember reports that a new note contradicts or replaces an older one. Tombstones the old memory so it stops surfacing in live retrieval while preserving the row and its history (Zep invalidate-never-delete pattern). Pass superseded_by with the replacement memory's id when there is one. Accepts either the numeric row_id or the legacy nanoid string.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: supersedeMemoryInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -30,6 +38,17 @@ export function registerSupersedeMemoryTool(server: McpServer): void {
       },
     },
     async ({ id, superseded_by, reason }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "supersede_memory",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const result = supersedeMemory(getDb(), {
           id,

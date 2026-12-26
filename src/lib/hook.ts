@@ -49,6 +49,13 @@ import {
 import { MEMORY_CONTEXT_CLOSE } from "./untrusted.js";
 import { takeUpdateNotice, type UpdateNoticeOptions } from "./update-notice.js";
 import { getWorkspaceRoot } from "./workspace.js";
+import {
+  policyAllowsBookkeeping,
+  policyAllowsHandoffWrites,
+  policyAllowsProposals,
+  resolveWritePolicy,
+  writePolicyState,
+} from "./write-policy.js";
 
 export type HookClient = "claude" | "kiro" | "cursor" | "codex" | "unknown";
 export type HookEventKind =
@@ -464,6 +471,7 @@ function topicRecallForPrompt(
   eventName: string,
   stateDir: string | undefined,
   now: number,
+  bookkeeping: boolean,
 ): string | null {
   if (!isSubstantivePrompt(prompt)) return null;
   const anchorClient = client === "codex";
@@ -473,7 +481,7 @@ function topicRecallForPrompt(
     if (previousAnchor !== undefined && !saveHookState(state, stateDir)) return null;
   }
   if (!topicRecallEnabled(cwd)) return null;
-  const repo = resolveRepo(cwd, db).canonical;
+  const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
   const rows = fetchRepoContext(db, repo, TOPIC_RECALL_CANDIDATES, prompt, {
     cwd,
     searchOnly: true,
@@ -493,7 +501,7 @@ function topicRecallForPrompt(
   if (!delivered.text || delivered.deliveredIds.length === 0) return null;
   state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
   if (!saveHookState(state, stateDir)) return null;
-  recordAccess(db, delivered.deliveredIds);
+  if (bookkeeping) recordAccess(db, delivered.deliveredIds);
   return contextOutput(client, delivered.text, eventName);
 }
 
@@ -564,6 +572,11 @@ function runHookEvent(options: RunHookOptions): string | null {
     const env = options.env ?? process.env;
     const now = options.now ?? Math.floor(Date.now() / 1000);
     const cwd = codex ? payload.cwd as string : options.cwd ?? payloadCwd(payload) ?? getWorkspaceRoot();
+    const policy = resolveWritePolicy(cwd);
+    const policyState = writePolicyState(policy);
+    const proposalsAllowed = policyAllowsProposals(policy);
+    const handoffAllowed = policyAllowsHandoffWrites(policy);
+    const bookkeeping = policyAllowsBookkeeping(policy);
     const { client, eventName } = resolveHookInvocation(
       options.eventArg,
       payload,
@@ -577,19 +590,27 @@ function runHookEvent(options: RunHookOptions): string | null {
     let captureRequest: StopProposalCaptureRequest | null = null;
     let handoffRequest: StopHandoffCaptureRequest | null = null;
     if (kind === "stop") {
-      captureRequest = prepareStopProposalCapture({
-        client,
-        payload,
-        cwd,
-        stateDir: options.stateDir,
-      });
-      handoffRequest = prepareStopHandoffCapture({ client, payload, cwd, stateDir: options.stateDir });
+      captureRequest = proposalsAllowed
+        ? prepareStopProposalCapture({
+            client,
+            payload,
+            cwd,
+            stateDir: options.stateDir,
+          })
+        : null;
+      handoffRequest = handoffAllowed
+        ? prepareStopHandoffCapture({ client, payload, cwd, stateDir: options.stateDir })
+        : null;
     }
 
     // Claude/Codex set stop_hook_active when a Stop hook already forced another
     // turn. Capture may observe that final message silently, but never emit
     // another continuation or nudge from an active Stop.
     if (stopActive && !captureRequest && !handoffRequest) {
+      return null;
+    }
+    // A stop reminder only makes sense when at least one write path is allowed.
+    if (kind === "stop" && !proposalsAllowed && !handoffAllowed) {
       return null;
     }
 
@@ -633,7 +654,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         return null;
       }
       // Repo-wide: a note saved by any agent in this repo counts.
-      const repo = resolveRepo(cwd, db).canonical;
+      const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       if (hasMemoryActivitySince(db, repo, state.startedAt)) {
         return null;
       }
@@ -646,9 +667,15 @@ function runHookEvent(options: RunHookOptions): string | null {
       // Observed facts only: Git cannot say which agent made a change. Claude
       // continues the turn with this reason; Kiro uses the same shape.
       const capturing = client === "claude" || client === "codex";
+      const reviewedNote =
+        policyState === "reviewed"
+          ? 'Repository write policy is "reviewed": direct MCP writes are refused; queue durable facts with `propose_memory` (when available) for review in `fossel inspect`.'
+          : "";
       const guidance = [
-        capturing && proposalCaptureEnabled(cwd) ? stopProposalGuidance() : "",
-        capturing ? stopHandoffGuidance(db, cwd, env) : "",
+        capturing && proposalCaptureEnabled(cwd) && proposalsAllowed
+          ? stopProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
+          : reviewedNote,
+        capturing && handoffAllowed ? stopHandoffGuidance(db, cwd, env) : "",
       ].filter(Boolean).map((text) => `\n\n${text}`).join("");
       return JSON.stringify({
         decision: "block",
@@ -668,9 +695,11 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     if (kind === "session_start") {
-      const repo = resolveRepo(cwd, db).canonical;
+      const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const claudeHandoff = client === "claude" && startupHandoffEnabled(cwd);
-      const rows = fetchRepoContext(db, repo, 5, undefined, { recordAccess: !codex && !claudeHandoff });
+      const rows = fetchRepoContext(db, repo, 5, undefined, {
+        recordAccess: bookkeeping && !codex && !claudeHandoff,
+      });
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
       if (client === "claude" || client === "kiro" || (codex && !continuing)) {
         const baseline = gitSnapshot(cwd);
@@ -685,7 +714,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         const delivered = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
         state.shownMemoryIds = delivered.deliveredIds;
         if (!saveHookState(state, options.stateDir)) return null;
-        recordAccess(db, delivered.deliveredIds);
+        if (bookkeeping) recordAccess(db, delivered.deliveredIds);
         const notice = takeUpdateNotice(noticeOptions);
         const handoff = startupHandoffContext(db, cwd, env, now);
         const suffixRoom = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
@@ -703,7 +732,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         const delivered = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
         state.shownMemoryIds = delivered.deliveredIds;
         if (!saveHookState(state, options.stateDir)) return null;
-        recordAccess(db, delivered.deliveredIds);
+        if (bookkeeping) recordAccess(db, delivered.deliveredIds);
         const notice = takeUpdateNotice(noticeOptions);
         const room = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
         const suffix = notice ? notice.slice(0, Math.max(0, room)) : "";
@@ -750,10 +779,10 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       if (state.promptRecallDone) {
         if (codex) {
-          return topicRecallForPrompt("codex", db, state, cwd, payload.prompt as string, eventName, options.stateDir, now);
+          return topicRecallForPrompt("codex", db, state, cwd, payload.prompt as string, eventName, options.stateDir, now, bookkeeping);
         }
         if (client === "claude") {
-          return topicRecallForPrompt("claude", db, state, cwd, payloadPrompt(payload, env), eventName, options.stateDir, now);
+          return topicRecallForPrompt("claude", db, state, cwd, payloadPrompt(payload, env), eventName, options.stateDir, now, bookkeeping);
         }
         return null;
       }
@@ -762,7 +791,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         return null;
       }
       state.promptRecallDone = true;
-      const repo = resolveRepo(cwd, db).canonical;
+      const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,
         searchOnly: true,
@@ -783,7 +812,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         }
         state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
         if (!saveHookState(state, options.stateDir)) return null;
-        recordAccess(db, delivered.deliveredIds);
+        if (bookkeeping) recordAccess(db, delivered.deliveredIds);
         if (!delivered.text) return null;
         return client === "codex"
           ? codexContextOutput(eventName, delivered.text)
@@ -793,10 +822,12 @@ function runHookEvent(options: RunHookOptions): string | null {
         saveHookState(state, options.stateDir);
         return null;
       }
-      recordAccess(
-        db,
-        fresh.map((row) => row.row_id),
-      );
+      if (bookkeeping) {
+        recordAccess(
+          db,
+          fresh.map((row) => row.row_id),
+        );
+      }
       state.shownMemoryIds = uniqueIds([
         ...state.shownMemoryIds,
         ...fresh.map((row) => row.row_id),
@@ -826,7 +857,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       state.promptRecallDone = true;
       clearPendingPrompt(state);
-      const repo = resolveRepo(cwd, db).canonical;
+      const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,
         searchOnly: true,
@@ -839,10 +870,12 @@ function runHookEvent(options: RunHookOptions): string | null {
         saveHookState(state, options.stateDir);
         return null;
       }
-      recordAccess(
-        db,
-        fresh.map((row) => row.row_id),
-      );
+      if (bookkeeping) {
+        recordAccess(
+          db,
+          fresh.map((row) => row.row_id),
+        );
+      }
       state.shownMemoryIds = uniqueIds([
         ...state.shownMemoryIds,
         ...fresh.map((row) => row.row_id),

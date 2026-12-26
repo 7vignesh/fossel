@@ -12,6 +12,12 @@ import {
 } from "../lib/portability.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const exportInputSchema = {
   repo: z.string().trim().min(1).optional(),
@@ -61,8 +67,11 @@ export function registerExportMemoriesTool(server: McpServer): void {
     async ({ repo, path }) => {
       try {
         const db = getDb();
+        const policy = resolveWritePolicy(getWorkspaceRoot());
         const resolved = repo
-          ? resolveRepoArg(repo, getWorkspaceRoot(), db).canonical
+          ? resolveRepoArg(repo, getWorkspaceRoot(), db, {
+              persistAliases: policyAllowsBookkeeping(policy),
+            }).canonical
           : undefined;
         const envelope = exportMemories(db, resolved);
         const json = JSON.stringify(envelope, null, 2);
@@ -118,11 +127,13 @@ export const importInputSchema = {
 };
 
 export function registerImportMemoriesTool(server: McpServer): void {
+  const description =
+    "Use only when the user asks to restore or merge a Fossel export envelope. Additive and idempotent: existing memories with the same id are never overwritten, so re-importing the same file is a no-op. Embeddings, file references and entities are re-derived on import.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "import_memories",
     {
-      description:
-        "Use only when the user asks to restore or merge a Fossel export envelope. Additive and idempotent: existing memories with the same id are never overwritten, so re-importing the same file is a no-op. Embeddings, file references and entities are re-derived on import.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: importInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -132,6 +143,17 @@ export function registerImportMemoriesTool(server: McpServer): void {
       },
     },
     async ({ data }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "import_memories",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       if (data.length > MAX_IMPORT_PAYLOAD_BYTES) {
         return {
           isError: true,

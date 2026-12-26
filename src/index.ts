@@ -6,12 +6,16 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getDb, initDb } from "./db/client.js";
-import { SERVER_INSTRUCTIONS } from "./lib/agent-guidance.js";
+import { serverInstructionsFor } from "./lib/agent-guidance.js";
 import { fetchRepoContext, formatContext } from "./lib/context.js";
 import { resolveRepo } from "./lib/repo.js";
 import { resolveToolSelection, type ToolName } from "./lib/tool-surface.js";
 import { getVersion } from "./lib/version.js";
 import { getWorkspaceRoot } from "./lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "./lib/write-policy.js";
 import { registerConsolidateTool } from "./tools/consolidate.js";
 import { registerDedupeRepoTool } from "./tools/dedupe-repo.js";
 import { registerDeleteMemoryTool } from "./tools/delete.js";
@@ -86,8 +90,13 @@ function registerStartupContextResource(server: McpServer): void {
     async (uri) => {
       try {
         const db = getDb();
-        const resolved = resolveRepo(getWorkspaceRoot(), db);
-        const rows = fetchRepoContext(db, resolved.canonical, 5);
+        const workspace = getWorkspaceRoot();
+        const policy = resolveWritePolicy(workspace);
+        const bookkeeping = policyAllowsBookkeeping(policy);
+        const resolved = resolveRepo(workspace, db, { persistAliases: bookkeeping });
+        const rows = fetchRepoContext(db, resolved.canonical, 5, undefined, {
+          recordAccess: bookkeeping,
+        });
         const text = formatContext(rows, {
           repo: resolved.canonical,
           format: "markdown",
@@ -128,7 +137,7 @@ export async function startServer(): Promise<void> {
       version: getVersion(),
     },
     {
-      instructions: SERVER_INSTRUCTIONS,
+      instructions: serverInstructionsFor(resolveWritePolicy(getWorkspaceRoot())),
     },
   );
 

@@ -14,6 +14,10 @@ import {
 import { CAPTURE_HANDOFFS_CONFIG_KEY, handoffCaptureEnabled } from "./handoff-capture.js";
 import { PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH, repositoryRoot } from "./proposal-capture.js";
 import { formatAge } from "./source-agent.js";
+import {
+  policyAllowsHandoffWrites,
+  resolveWritePolicy,
+} from "./write-policy.js";
 
 export function gatherHandoffDiagnostics(
   db: Database.Database,
@@ -89,10 +93,16 @@ export function gatherHandoffDiagnostics(
   }
 
   const hookConfigs = inspectHookConfigs({ cwd: root });
+  const writePolicy = resolveWritePolicy(cwd);
   if (captureProblem) {
     lines.push(`Handoff capture: unavailable (${captureProblem}; automatic capture is off).`);
   } else if (!handoffCaptureEnabled(cwd)) {
     lines.push(`Handoff capture: disabled (default off; set ${CAPTURE_HANDOFFS_CONFIG_KEY}: true in the repository-root .fossel/config.json).`);
+  } else if (!policyAllowsHandoffWrites(writePolicy)) {
+    const policyProblem = writePolicy.status === "invalid"
+      ? `invalid repository writePolicy: ${writePolicy.reason}`
+      : `writePolicy is "${writePolicy.policy}"`;
+    lines.push(`Handoff capture: blocked by write policy (${policyProblem}; hook handoff writes require writePolicy "direct"). Local \`fossel handoff\` CLI commands remain available.`);
   } else {
     const stopHooks = hookConfigs.filter((config) => {
       const platform = config.eventPlatforms?.Stop ?? "all";

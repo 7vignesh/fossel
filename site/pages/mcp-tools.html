@@ -7,6 +7,7 @@
   <li><strong>Memory types</strong> are <code>convention</code>, <code>bug_fix</code>, <code>reviewer_pattern</code>, <code>decision</code>, <code>issue</code> and <code>general</code>.</li>
   <li><strong>Return format.</strong> Every tool returns one block of plain text. Most of that text is meant for the model to read, not for a program to parse. <code>resolve_repo</code> and <code>export_memories</code> return JSON text.</li>
   <li><strong>Errors.</strong> A failure inside a tool is returned with <code>isError: true</code> and a message, and does not end the session. A call with invalid arguments is rejected by the MCP layer before the tool runs, with a validation message that names the field.</li>
+  <li><strong>Write policy.</strong> A repository-root <code>.fossel/config.json</code> <code>writePolicy</code> can refuse agent writes at the tool layer: <code>reviewed</code> refuses direct mutations and keeps proposals pending until approved in <code>fossel inspect</code>; <code>read-only</code> refuses every MCP write; invalid configuration fails closed for writes. Reads and read-only analysis stay available, <code>FOSSEL_TOOLS=all</code> cannot bypass the policy, and local human CLI overrides remain available. See <a href="/docs/cli/#repository-write-policy">CLI repository write policy</a>.</li>
   <li><strong>Examples</strong> come from one scripted session on a throwaway database, so the ids and numbers in them are consistent from one example to the next. Timestamps in the session are fixed.</li>
 </ul>
 

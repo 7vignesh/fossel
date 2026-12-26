@@ -7,6 +7,10 @@ import { resolveRepoArg } from "../lib/repo.js";
 import { fetchSourceAgents } from "../lib/source-agent.js";
 import { takeUpdateNotice } from "../lib/update-notice.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "../lib/write-policy.js";
 
 const getContextInputSchema = {
   repo: z.string().trim().min(1).optional(),
@@ -34,18 +38,24 @@ export function registerGetContextTool(server: McpServer): void {
     async ({ repo, query, limit, format, tags, tagMatch }) => {
       try {
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
+        const workspace = getWorkspaceRoot();
+        const policy = resolveWritePolicy(workspace);
+        const bookkeeping = policyAllowsBookkeeping(policy);
+        const resolved = resolveRepoArg(repo, workspace, db, {
+          persistAliases: bookkeeping,
+        });
         const rows = fetchRepoContext(db, resolved.canonical, limit, query, {
           tags,
           tagMatch,
-          cwd: getWorkspaceRoot(),
+          cwd: workspace,
+          recordAccess: bookkeeping,
         });
         // Flag any memory whose referenced files have changed since it was
         // written. Fails safe to no advisories outside a git repo.
         const staleRefs = findStaleFileRefs(
           db,
           rows.map((row) => row.row_id),
-          getWorkspaceRoot(),
+          workspace,
         );
         // Paths a note named that git could not resolve: named, never checked.
         // Reported apart from drift so the two are not read as the same thing.

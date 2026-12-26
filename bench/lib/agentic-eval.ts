@@ -85,6 +85,8 @@ export interface AgenticEvalReport {
     configurationFailures: number;
     failureBehaviorChecks: number;
     failureBehaviorFailures: number;
+    writePolicyChecks: number;
+    writePolicyFailures: number;
   };
   checks: Check[];
   allPassed: boolean;
@@ -96,8 +98,11 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
   const project = join(dir, "project");
   const isolated = join(dir, "isolated");
   const broken = join(dir, "broken");
-  for (const path of [home, project, isolated, broken]) mkdirSync(path, { recursive: true });
-  for (const repo of [project, isolated, broken]) {
+  const policyReviewed = join(dir, "policy-reviewed");
+  const policyReadOnly = join(dir, "policy-read-only");
+  const policyInvalid = join(dir, "policy-invalid");
+  for (const path of [home, project, isolated, broken, policyReviewed, policyReadOnly, policyInvalid]) mkdirSync(path, { recursive: true });
+  for (const repo of [project, isolated, broken, policyReviewed, policyReadOnly, policyInvalid]) {
     const init = spawnSync("git", ["init", "-q"], { cwd: repo, env: cleanEnv() });
     assert.equal(init.status, 0, String(init.stderr));
   }
@@ -244,6 +249,8 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
     configurationFailures: 0,
     failureBehaviorChecks: 0,
     failureBehaviorFailures: 0,
+    writePolicyChecks: 0,
+    writePolicyFailures: 0,
   };
   const configCheck = (name: string, condition: boolean, detail?: string): void => {
     metrics.configurationChecks += 1;
@@ -253,6 +260,11 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
   const failureCheck = (name: string, condition: boolean, detail?: string): void => {
     metrics.failureBehaviorChecks += 1;
     if (!condition) metrics.failureBehaviorFailures += 1;
+    expect(name, condition, detail);
+  };
+  const writePolicyCheck = (name: string, condition: boolean, detail?: string): void => {
+    metrics.writePolicyChecks += 1;
+    if (!condition) metrics.writePolicyFailures += 1;
     expect(name, condition, detail);
   };
   const isolationCheck = (name: string, condition: boolean, detail?: string): void => {
@@ -545,6 +557,146 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
         !JSON.stringify(readFileSync(join(project, "AGENTS.md"), "utf8")).includes("FOSSEL_TOOLS"),
     );
 
+    // 11. Repository write policies: reviewed, read-only and invalid fail closed.
+    const writeRepoConfig = (repo: string, value: Record<string, unknown>) => {
+      mkdirSync(join(repo, ".fossel"), { recursive: true });
+      writeFileSync(join(repo, ".fossel", "config.json"), JSON.stringify(value, null, 2));
+    };
+    writeRepoConfig(policyReviewed, { writePolicy: "reviewed", captureProposals: true, captureHandoffs: true });
+    const reviewedMcp = await connect(policyReviewed, "all");
+    try {
+      const refused = await tool(reviewedMcp, "remember", { note: "Reviewed direct write MUST_NOT_SAVE." });
+      writePolicyCheck("reviewed policy refuses direct remember", refused.isError && /Write policy "reviewed"/i.test(refused.text), refused.text);
+      const crossRepo = await tool(reviewedMcp, "remember", { repo: "project", note: "Reviewed cross-repo MUST_NOT_SAVE." });
+      writePolicyCheck("reviewed policy refuses cross-repo direct remember", crossRepo.isError, crossRepo.text);
+      const reviewedMemoryCount = () =>
+        readDb((db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'policy-reviewed'").get() as { n: number }).n);
+      writePolicyCheck("reviewed direct write stored nothing", reviewedMemoryCount() === 0, String(reviewedMemoryCount()));
+      const proposed = await tool(reviewedMcp, "propose_memory", {
+        note: "Reviewed pending convention zebrapending.",
+        type: "convention",
+      });
+      const proposalId = /proposal ([A-Za-z0-9_-]+) for policy-reviewed/.exec(proposed.text)?.[1];
+      writePolicyCheck(
+        "reviewed policy queues proposals pending",
+        !proposed.isError && Boolean(proposalId) && reviewedMemoryCount() === 0,
+        proposed.text,
+      );
+      const pendingRow = readDb(
+        (db) => db.prepare("SELECT status FROM memory_proposals WHERE id = ?").get(proposalId!) as { status: string } | undefined,
+      );
+      writePolicyCheck("reviewed proposal stays pending until approval", pendingRow?.status === "pending", JSON.stringify(pendingRow));
+      const approved = cli(policyReviewed, ["inspect"], `approve ${proposalId}\ny\nquit\n`);
+      writePolicyCheck(
+        "human approval remains available under reviewed policy",
+        /Approved proposal; saved memory/.test(approved) && reviewedMemoryCount() === 1,
+        approved.slice(0, 160),
+      );
+      const handoffRefused = await tool(reviewedMcp, "save_handoff", { goal: "Reviewed handoff MUST_NOT_SAVE", state: "s", next: "n" });
+      writePolicyCheck("reviewed policy refuses save_handoff", handoffRefused.isError, handoffRefused.text);
+      const dedupeRefused = await tool(reviewedMcp, "dedupe_repo", { apply: true });
+      writePolicyCheck("reviewed policy refuses dedupe apply", dedupeRefused.isError, dedupeRefused.text);
+      const reviewedDoctor = cli(policyReviewed, ["doctor"]);
+      writePolicyCheck("doctor reports reviewed write policy", /Write policy: reviewed \(repository configuration only/.test(reviewedDoctor));
+      hook("claude", "SessionStart", policyReviewed, "policy-reviewed-hook");
+      hook("claude", "Stop", policyReviewed, "policy-reviewed-hook", {
+        last_assistant_message: [
+          "```fossel-memory",
+          '{"note":"Reviewed hook proposal zebrahookpending."}',
+          "```",
+          "```fossel-handoff",
+          '{"goal":"Reviewed hook handoff MUST_NOT_SAVE","state":"s","next":"n"}',
+          "```",
+        ].join("\n"),
+      });
+      const reviewedHookProposal = readDb(
+        (db) =>
+          db
+            .prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-reviewed' AND note = 'Reviewed hook proposal zebrahookpending.' AND status = 'pending'")
+            .get() as { n: number },
+      );
+      const reviewedHandoffs = readDb(
+        (db) => (db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'policy-reviewed'").get() as { n: number }).n,
+      );
+      writePolicyCheck(
+        "reviewed policy allows pending hook proposal capture but blocks hook handoff capture",
+        reviewedHookProposal.n === 1 && reviewedHandoffs === 0,
+        JSON.stringify({ proposals: reviewedHookProposal.n, handoffs: reviewedHandoffs }),
+      );
+    } finally {
+      await reviewedMcp.close();
+    }
+
+    writeRepoConfig(policyReadOnly, { writePolicy: "read-only", captureProposals: true, captureHandoffs: true });
+    const readOnlyMcp = await connect(policyReadOnly, "all");
+    try {
+      const refusedWrites = await Promise.all([
+        tool(readOnlyMcp, "remember", { note: "Read-only remember MUST_NOT_SAVE." }),
+        tool(readOnlyMcp, "propose_memory", { note: "Read-only proposal MUST_NOT_QUEUE." }),
+        tool(readOnlyMcp, "import_memories", { data: "{}" }),
+        tool(readOnlyMcp, "save_handoff", { goal: "Read-only handoff MUST_NOT_SAVE", state: "s", next: "n" }),
+      ]);
+      writePolicyCheck(
+        "read-only policy refuses direct writes, proposals, imports and handoffs",
+        refusedWrites.every((entry) => entry.isError && /read-only/i.test(entry.text)),
+        refusedWrites.map((entry) => entry.text).join(" | "),
+      );
+      const readOnlyStored = readDb((db) => ({
+        memories: (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+        handoffs: (db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+      }));
+      writePolicyCheck("read-only refusals wrote nothing", readOnlyStored.memories + readOnlyStored.proposals + readOnlyStored.handoffs === 0, JSON.stringify(readOnlyStored));
+      const readOnlyRead = await tool(readOnlyMcp, "get_context", { query: "anything" });
+      writePolicyCheck("read-only policy keeps read tools available", !readOnlyRead.isError, readOnlyRead.text);
+      hook("claude", "SessionStart", policyReadOnly, "policy-readonly-hook");
+      hook("claude", "Stop", policyReadOnly, "policy-readonly-hook", {
+        last_assistant_message: [
+          "```fossel-memory",
+          '{"note":"Read-only hook proposal MUST_NOT_QUEUE."}',
+          "```",
+          "```fossel-handoff",
+          '{"goal":"Read-only hook handoff MUST_NOT_SAVE","state":"s","next":"n"}',
+          "```",
+        ].join("\n"),
+      });
+      const readOnlyHookWrites = readDb((db) => ({
+        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+        handoffs: (db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+      }));
+      writePolicyCheck("read-only hooks write nothing", readOnlyHookWrites.proposals === 0 && readOnlyHookWrites.handoffs === 0, JSON.stringify(readOnlyHookWrites));
+      const cliHandoff = cli(policyReadOnly, ["handoff", "save", "--goal", "Human override handoff", "--state", "Saved", "--next", "Continue"]);
+      const cliHandoffShown = cli(policyReadOnly, ["handoff", "show"]);
+      writePolicyCheck(
+        "human CLI handoff override remains available under read-only policy",
+        /Saved the handoff/.test(cliHandoff) && cliHandoffShown.includes("Human override handoff"),
+        cliHandoff.slice(0, 120),
+      );
+    } finally {
+      await readOnlyMcp.close();
+    }
+
+    writeRepoConfig(policyInvalid, { writePolicy: "safe" });
+    const invalidMcp = await connect(policyInvalid, "all");
+    try {
+      const invalidRemember = await tool(invalidMcp, "remember", { note: "Invalid policy remember MUST_NOT_SAVE." });
+      const invalidProposal = await tool(invalidMcp, "propose_memory", { note: "Invalid policy proposal MUST_NOT_QUEUE." });
+      writePolicyCheck(
+        "invalid writePolicy fails closed for writes and proposals",
+        invalidRemember.isError && invalidProposal.isError && /configuration is invalid/i.test(invalidRemember.text),
+        `${invalidRemember.text} | ${invalidProposal.text}`,
+      );
+      const invalidRead = await tool(invalidMcp, "get_context", { query: "anything" });
+      writePolicyCheck("invalid writePolicy keeps read tools available", !invalidRead.isError, invalidRead.text);
+      const invalidStored = readDb((db) => ({
+        memories: (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'policy-invalid'").get() as { n: number }).n,
+        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-invalid'").get() as { n: number }).n,
+      }));
+      writePolicyCheck("invalid writePolicy wrote nothing", invalidStored.memories === 0 && invalidStored.proposals === 0, JSON.stringify(invalidStored));
+    } finally {
+      await invalidMcp.close();
+    }
+
     return {
       evidence:
         "Offline fixture evidence: real CLI processes, real stdio MCP servers and real lifecycle-hook CLI payloads. No live model requests or authenticated client sessions.",
@@ -556,6 +708,7 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
         "correction proposal -> human approval -> corrected recall and historical integrity",
         "explicit handoff clear -> no further delivery",
         "repository isolation, default-off and malformed-config/hook failure checks",
+        "write policies: reviewed pending proposals and approval, read-only refusals and CLI override, invalid config fail-closed",
       ],
       metrics,
       checks,

@@ -2,6 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
+import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  resolveWritePolicy,
+  writePolicyDenial,
+  writePolicyToolNote,
+} from "../lib/write-policy.js";
 
 const deleteMemoryInputSchema = {
   // Accept either the numeric row_id or the legacy nanoid string. Tools used
@@ -11,11 +17,13 @@ const deleteMemoryInputSchema = {
 };
 
 export function registerDeleteMemoryTool(server: McpServer): void {
+  const description =
+    "Permanently delete a memory by id, but only when it was stored by mistake or the user explicitly asks for deletion. For a fact that was true but is no longer true, use supersede_memory instead so the history survives. Accepts either the numeric row id or the legacy string id.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "delete_memory",
     {
-      description:
-        "Permanently delete a memory by id, but only when it was stored by mistake or the user explicitly asks for deletion. For a fact that was true but is no longer true, use supersede_memory instead so the history survives. Accepts either the numeric row id or the legacy string id.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: deleteMemoryInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -25,6 +33,17 @@ export function registerDeleteMemoryTool(server: McpServer): void {
       },
     },
     async ({ id }) => {
+      const denial = writePolicyDenial(
+        resolveWritePolicy(getWorkspaceRoot()),
+        "direct",
+        "delete_memory",
+      );
+      if (denial) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: denial }],
+        };
+      }
       try {
         const db = getDb();
         const memory = findMemoryByAnyId(db, id);

@@ -3,6 +3,10 @@ import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
+import {
+  policyAllowsBookkeeping,
+  resolveWritePolicy,
+} from "../lib/write-policy.js";
 
 interface SummaryRow {
   row_id: number;
@@ -41,7 +45,10 @@ export function registerSummarizeRepoContextTool(server: McpServer): void {
     async ({ repo }) => {
       try {
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
+        const workspace = getWorkspaceRoot();
+        const resolved = resolveRepoArg(repo, workspace, db, {
+          persistAliases: policyAllowsBookkeeping(resolveWritePolicy(workspace)),
+        });
         const rows = db
           .prepare(
             `

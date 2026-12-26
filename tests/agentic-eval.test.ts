@@ -13,6 +13,8 @@ test("offline agentic end-to-end evaluation passes all workflow metrics", { time
   assert.equal(report.metrics.repositoryIsolationViolations, 0);
   assert.equal(report.metrics.configurationFailures, 0);
   assert.equal(report.metrics.failureBehaviorFailures, 0);
+  assert.equal(report.metrics.writePolicyFailures, 0);
+  assert.equal(report.metrics.writePolicyChecks >= 12, true);
   assert.equal(report.metrics.handoffCaptured, true);
   assert.equal(report.metrics.handoffRecoveredByOtherClient, true);
   assert.equal(report.metrics.handoffClearedExplicitly, true);
