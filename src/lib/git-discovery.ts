@@ -1,6 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 // `git rev-parse --local-env-vars`: the variables Git itself clears before
 // entering another repository. Inherited, they would point discovery at a
@@ -72,12 +78,15 @@ export type RepositoryRootResult =
 /**
  * Resolve the repository root that owns `cwd` without ever guessing when a
  * checkout is present but unverifiable:
+ * - Resolve the workspace to its physical path first so symlinks/junctions
+ *   cannot hide an ancestor `.git` directory or escape into another checkout.
  * - `cwd` itself has `.git`: use it directly (works without Git installed).
- * - No ancestor has `.git`: genuinely non-Git, use the normalized directory.
+ * - No ancestor has `.git`: genuinely non-Git, use the physical directory.
  * - Ancestor has `.git`: ask Git for `--show-toplevel` with repository-selection
- *   environment variables stripped; missing Git, timeouts, non-zero exits or
- *   invalid output fail closed instead of falling back to `cwd` (which could
- *   miss a repository-root configuration file).
+ *   environment variables stripped and validate that the physical reported
+ *   root contains the physical workspace; missing Git, timeouts, non-zero
+ *   exits, invalid output or unverifiable identity fail closed instead of
+ *   falling back to `cwd` (which could miss a repository-root config file).
  */
 export function resolveRepositoryRoot(
   cwd: string,
@@ -90,11 +99,20 @@ export function resolveRepositoryRoot(
   if (!validCheckoutDirectory(target)) {
     return { ok: false, reason: "repository root could not be verified: workspace is not a readable directory" };
   }
-  if (existsSync(join(target, ".git"))) {
-    return { ok: true, root: target, source: "git" };
+  let workspace: string;
+  try {
+    workspace = realpathSync.native(target);
+  } catch {
+    return { ok: false, reason: "repository root could not be verified: workspace physical path could not be resolved" };
   }
-  if (!insideGitCheckout(target)) {
-    return { ok: true, root: target, source: "directory" };
+  if (!validCheckoutDirectory(workspace)) {
+    return { ok: false, reason: "repository root could not be verified: physical workspace is not a readable directory" };
+  }
+  if (existsSync(join(workspace, ".git"))) {
+    return { ok: true, root: workspace, source: "git" };
+  }
+  if (!insideGitCheckout(workspace)) {
+    return { ok: true, root: workspace, source: "directory" };
   }
 
   const timeout = options.timeoutMs ?? 3000;
@@ -107,7 +125,7 @@ export function resolveRepositoryRoot(
   let result: GitCommandResult;
   try {
     result = runGit(["rev-parse", "--show-toplevel"], {
-      cwd: target,
+      cwd: workspace,
       env: gitDiscoveryEnv(options.env ?? process.env),
       encoding: "utf8",
       timeout,
@@ -133,9 +151,18 @@ export function resolveRepositoryRoot(
   if (!reported || !isAbsolute(reported)) {
     return { ok: false, reason: "repository root could not be verified: Git reported an invalid root" };
   }
-  const root = resolve(reported);
+  let root: string;
+  try {
+    root = realpathSync.native(resolve(reported));
+  } catch {
+    return { ok: false, reason: "repository root could not be verified: Git reported an unverifiable root" };
+  }
   if (!validCheckoutDirectory(root) || !existsSync(join(root, ".git"))) {
     return { ok: false, reason: "repository root could not be verified: Git reported an unusable root" };
+  }
+  const within = relative(root, workspace);
+  if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+    return { ok: false, reason: "repository root could not be verified: Git root does not contain the physical workspace" };
   }
   return { ok: true, root, source: "git" };
 }

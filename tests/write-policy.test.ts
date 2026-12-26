@@ -7,11 +7,12 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -19,6 +20,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { runMigrations } from "../src/db/migrate.js";
 import { EMBEDDING_DIM, EMBEDDING_VERSION } from "../src/lib/embeddings.js";
 import { resolveRepositoryRoot } from "../src/lib/git-discovery.js";
+import { handoffScope } from "../src/lib/handoff.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import {
   AGENT_RULE_BLOCK_BODY,
   SERVER_INSTRUCTIONS,
@@ -241,8 +244,35 @@ function memorySnapshot(w: Workspace): string {
         )
         .all(),
       aliases: db.prepare("SELECT alias, canonical, created_at FROM repo_aliases ORDER BY alias").all(),
+      proposals: db.prepare("SELECT rowid, * FROM memory_proposals ORDER BY rowid").all(),
+      handoffs: db.prepare("SELECT rowid, * FROM repo_handoffs ORDER BY rowid").all(),
     })),
   );
+}
+
+type LinkKind = "symlink" | "junction";
+
+/**
+ * Create a directory link of the requested kind. Windows native directory
+ * symlinks may require Developer Mode/elevation; junction is always attempted
+ * there, while native symlink returns false when unavailable.
+ */
+function createDirectoryLink(target: string, linkPath: string, kind: LinkKind): boolean {
+  mkdirSync(dirname(linkPath), { recursive: true });
+  try {
+    symlinkSync(target, linkPath, kind === "junction" ? "junction" : "dir");
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (
+      process.platform === "win32" &&
+      kind === "symlink" &&
+      ["EPERM", "EACCES", "ENOSYS"].includes(code)
+    ) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 function assertMutationRefused(
@@ -943,11 +973,35 @@ test("write policy discovery ignores inherited Git env, fails closed when Git ca
       assert.equal(fromDefault.status === "ok" && fromDefault.policy, "direct");
     });
 
+    // Genuinely non-Git directories still use the normal directory fallback,
+    // including when reached through a directory link; physical identity wins.
+    const nonGitLinkTarget = join(dir, "nongit-link-target");
+    mkdirSync(nonGitLinkTarget, { recursive: true });
+    writeConfig(nonGitLinkTarget, { writePolicy: "reviewed" });
+    const nonGitLink = join(dir, "nongit-link");
+    symlinkSync(nonGitLinkTarget, nonGitLink, process.platform === "win32" ? "junction" : "dir");
+    const linkedRoot = resolveRepositoryRoot(nonGitLink);
+    assert.deepEqual(linkedRoot, {
+      ok: true,
+      root: realpathSync.native(nonGitLinkTarget),
+      source: "directory",
+    });
+    const linkedPolicy = resolveWritePolicy(nonGitLink);
+    assert.equal(linkedPolicy.status, "ok");
+    assert.equal(linkedPolicy.status === "ok" && linkedPolicy.policy, "reviewed");
+
     // Missing or non-directory roots cannot establish a policy.
     assert.equal(resolveWritePolicy(join(dir, "does-not-exist")).status, "invalid");
     const file = join(dir, "not-a-dir.txt");
     writeFileSync(file, "x", "utf8");
     assert.equal(resolveWritePolicy(file).status, "invalid");
+    const brokenLink = join(dir, "broken-link");
+    try {
+      symlinkSync(join(dir, "missing-target"), brokenLink, process.platform === "win32" ? "junction" : "dir");
+      assert.equal(resolveWritePolicy(brokenLink).status, "invalid");
+    } catch (error) {
+      if (process.platform !== "win32") throw error;
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -964,6 +1018,10 @@ test("repository root discovery handles Git failures, timeouts, invalid output a
     mkdirSync(nested, { recursive: true });
     const noGitRoot = join(dir, "plain");
     mkdirSync(noGitRoot, { recursive: true });
+    const otherRoot = join(dir, "other-repo");
+    mkdirSync(otherRoot, { recursive: true });
+    const otherGit = spawnSync("git", ["init", "-q"], { cwd: otherRoot, env: cleanEnv() });
+    assert.equal(otherGit.status, 0, String(otherGit.stderr));
     const probe = (result: {
       error?: unknown;
       status?: number | null;
@@ -1015,8 +1073,63 @@ test("repository root discovery handles Git failures, timeouts, invalid output a
     assert.equal(unusable.ok, false);
     assert.match(!unusable.ok ? unusable.reason : "", /unusable root/i);
 
+    const unrelated = probe({ status: 0, stdout: otherRoot });
+    assert.equal(unrelated.ok, false);
+    assert.match(!unrelated.ok ? unrelated.reason : "", /does not contain the physical workspace/i);
+
     const valid = probe({ status: 0, stdout: root });
     assert.deepEqual(valid, { ok: true, root, source: "git" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("linked worktrees resolve policy from their own root and preserve shared handoff scope", () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fossel-policy-worktree-")));
+  try {
+    const git = (cwd: string, ...args: string[]) => {
+      const result = spawnSync(
+        "git",
+        [
+          "-c", "user.name=Fossel Test",
+          "-c", "user.email=test@fossel.invalid",
+          "-c", "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd, encoding: "utf8", env: cleanEnv() },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      return result;
+    };
+    const main = join(dir, "app");
+    mkdirSync(main, { recursive: true });
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    const worktree = join(dir, "app-feature");
+    git(main, "worktree", "add", "-q", "-b", "feature", worktree);
+    writeConfig(main, { writePolicy: "direct" });
+    writeConfig(worktree, { writePolicy: "reviewed" });
+    const nested = join(worktree, "pkg", "src");
+    mkdirSync(nested, { recursive: true });
+
+    const resolved = resolveWritePolicy(nested);
+    assert.equal(resolved.status, "ok");
+    assert.equal(resolved.status === "ok" && resolved.policy, "reviewed");
+    assert.deepEqual(resolveRepositoryRoot(nested), {
+      ok: true,
+      root: realpathSync.native(worktree),
+      source: "git",
+    });
+
+    // Linked worktrees keep the existing shared physical handoff scope.
+    const mainScope = handoffScope(main, cleanEnv());
+    const worktreeScope = handoffScope(worktree, cleanEnv());
+    const nestedScope = handoffScope(nested, cleanEnv());
+    assert.equal(mainScope.ok, true);
+    assert.equal(worktreeScope.ok, true);
+    assert.equal(nestedScope.ok, true);
+    assert.equal(mainScope.ok && worktreeScope.ok && mainScope.scope.key === worktreeScope.scope.key, true);
+    assert.equal(worktreeScope.ok && nestedScope.ok && worktreeScope.scope.key === nestedScope.scope.key, true);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -1105,6 +1218,132 @@ test("restricted policies do not persist embeddings during retrieval or hooks; d
     assert.equal(count(direct, "memory_embeddings"), 1, "direct mode preserves on-demand embedding backfill");
   } finally {
     await mcp.close();
+    direct.cleanup();
+  }
+});
+
+test("restricted policies follow symlinked and junctioned nested workspaces and refuse blocked operations without writes", { timeout: 300_000 }, async () => {
+  for (const policy of ["reviewed", "read-only"] as const) {
+    const kinds: LinkKind[] = process.platform === "win32" ? ["junction", "symlink"] : ["symlink"];
+    let tested = 0;
+    for (const kind of kinds) {
+      const w = makeWorkspace(`policy-${policy}-${kind}`);
+      try {
+        writeConfig(w.repo, {
+          writePolicy: policy,
+          captureProposals: true,
+          captureHandoffs: true,
+        });
+        const nested = join(w.repo, "a", "b");
+        mkdirSync(nested, { recursive: true });
+        const linkPath = join(w.dir, "links", `workspace-${kind}`);
+        if (!createDirectoryLink(nested, linkPath, kind)) continue;
+        tested += 1;
+        const linked: Workspace = { ...w, repo: linkPath };
+        const canonical = canonicalRepoName(linkPath, { gitEnv: cleanEnv() }).canonical;
+        const seeded = seedMemory(w, canonical, `Symlink seed ${policy} ${kind} symlinkmarker.`);
+        seedStaleEmbedding(w, seeded.rowId);
+        const before = memorySnapshot(w);
+        const mcp = await connect(linked, { tools: "all", env: { FOSSEL_EMBEDDINGS: "1" } });
+        try {
+          assert.equal((await mcp.client.listTools()).tools.length, 20);
+          const refused = [
+            ["remember", call(mcp, "remember", { note: `Symlink bypass ${policy} ${kind} must not save.` })],
+            ["remember batch", call(mcp, "remember", { notes: [`Symlink batch one ${policy} ${kind}.`, `Symlink batch two ${policy} ${kind}.`] })],
+            ["update_memory", call(mcp, "update_memory", { id: seeded.stableId, content: "Symlink update must not save." })],
+            ["delete_memory", call(mcp, "delete_memory", { id: seeded.stableId })],
+            ["supersede_memory", call(mcp, "supersede_memory", { id: seeded.stableId })],
+            ["pin_memory", call(mcp, "pin_memory", { id: seeded.stableId })],
+            ["save_handoff", call(mcp, "save_handoff", { goal: "Symlink handoff", state: "s", next: "n" })],
+            ["export path", call(mcp, "export_memories", { path: "symlink-export.json" })],
+            ...(policy === "read-only"
+              ? [["propose_memory", call(mcp, "propose_memory", { note: "Symlink proposal must not queue." })] as const]
+              : []),
+          ] as const;
+          for (const [label, promise] of refused) {
+            assertMutationRefused(await promise, `${policy} ${kind} ${label}`);
+          }
+          assert.equal(existsSync(join(w.repo, "symlink-export.json")), false);
+          assert.equal(
+            memorySnapshot(w),
+            before,
+            `${policy} ${kind}: blocked calls must leave memory/embedding/proposal/alias records unchanged`,
+          );
+
+          const context = await call(mcp, "get_context", { query: `Symlink seed ${policy} symlinkmarker` });
+          assert.equal(context.isError, false, context.text);
+          const search = await call(mcp, "search_memory", { query: "zzsymlinkunmatched" });
+          assert.equal(search.isError, false, search.text);
+          assert.equal(
+            memorySnapshot(w),
+            before,
+            `${policy} ${kind}: retrieval must not write embeddings, access counts or aliases`,
+          );
+
+          if (policy === "reviewed") {
+            const proposed = await call(mcp, "propose_memory", { note: `Symlink reviewed proposal ${kind} pending.` });
+            assert.equal(proposed.isError, false, proposed.text);
+            assert.equal(
+              withDb(w, (db) => (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE status = 'pending'").get() as { n: number }).n),
+              1,
+            );
+            assert.equal(count(w, "memories"), 1);
+            assert.equal(
+              withDb(w, (db) =>
+                (db.prepare("SELECT COUNT(*) AS n FROM memory_embeddings WHERE version = ?").get(EMBEDDING_VERSION) as { n: number }).n,
+              ),
+              0,
+            );
+            assert.equal(count(w, "repo_aliases"), 0);
+          } else {
+            const session = `symlink-${policy}-${kind}`;
+            const start = runHook(linked, "SessionStart", session, {}, { env: { FOSSEL_EMBEDDINGS: "1" } });
+            assert.equal(start.status, 0, String(start.stderr));
+            const stop = runHook(linked, "Stop", session, {
+              last_assistant_message: [
+                "Symlink hooks must honor the repository policy.",
+                "```fossel-memory",
+                '{"note":"Symlink read-only hook proposal must not queue."}',
+                "```",
+                "```fossel-handoff",
+                '{"goal":"Symlink read-only hook handoff","state":"s","next":"n"}',
+                "```",
+              ].join("\n"),
+            }, { env: { FOSSEL_EMBEDDINGS: "1" } });
+            assert.equal(stop.status, 0, String(stop.stderr));
+            assert.equal(memorySnapshot(w), before, `${policy} ${kind}: read-only hook must not write records`);
+          }
+        } finally {
+          await mcp.close();
+        }
+      } finally {
+        w.cleanup();
+      }
+    }
+    assert.ok(tested > 0, `${policy}: at least one directory link kind must be testable`);
+  }
+
+  // Direct-mode compatibility through a directory link.
+  const direct = makeWorkspace("policy-direct-link-repo");
+  try {
+    writeConfig(direct.repo, { writePolicy: "direct" });
+    const nested = join(direct.repo, "a", "b");
+    mkdirSync(nested, { recursive: true });
+    const linkPath = join(direct.dir, "links", "workspace");
+    assert.equal(
+      createDirectoryLink(nested, linkPath, process.platform === "win32" ? "junction" : "symlink"),
+      true,
+    );
+    const linked: Workspace = { ...direct, repo: linkPath };
+    const mcp = await connect(linked, { tools: "all" });
+    try {
+      const saved = await call(mcp, "remember", { note: "Direct symlink convention omegadirectlink." });
+      assert.equal(saved.isError, false, saved.text);
+      assert.equal(count(direct, "memories"), 1);
+    } finally {
+      await mcp.close();
+    }
+  } finally {
     direct.cleanup();
   }
 });
