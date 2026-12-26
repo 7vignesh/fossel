@@ -1,5 +1,26 @@
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-26 - Opt-in agentic memory: handoffs, topic recall and reviewed corrections
+
+Fossel 3.4 lets coding agents carry unfinished work across sessions and keep durable memory accurate, without changing anything for existing installs. Every new behavior is an explicit opt-in: the default five MCP tools, plain `fossel init` and existing hook output are unchanged, and the two additive migrations (019 `repo_handoffs`, 020 `memory_proposals.correction_target_json`) preserve existing memories, pins, metadata and history.
+
+### Quick start
+
+```bash
+npx -y fossel@latest init --agentic --hooks --codex   # or --claude; writes .fossel/config.json opt-ins and hook files
+npx -y fossel handoff save --goal "..." --state "..." --next "..."
+npx -y fossel handoff show
+npx -y fossel inspect            # proposal-next, approve, history <id>, retire <id>, consolidate, supersede
+```
+
+Add optional MCP tools with `FOSSEL_TOOLS=core,propose_memory,get_handoff,save_handoff` (or `all`, now 20 tools). Hook files still need review and trust in the client (`/hooks` in Codex).
+
+### Client support and verification
+
+- **Codex CLI:** live authenticated acceptance on Windows x64 with Codex CLI 0.177.1 for agentic onboarding, Stop-hook proposal and handoff capture, fresh-session startup handoff delivery, topic-aware later-prompt recall with repeat suppression, reviewed correction approval (including pinned acknowledgement) and handoff clear without replay.
+- **Claude Code:** the same opt-ins apply through documented `SessionStart`, `UserPromptSubmit` and `Stop` hooks, verified with fixtures and `npm run eval:agentic` only; no live Claude Code client was available for this release. The deployment rollback-anchor follow-up stays Codex-only.
+- **Cursor, Kiro and other MCP clients:** MCP tools only (including the optional handoff and proposal tools); no lifecycle hooks.
+
 ### Added
 
 - **Agentic onboarding (`fossel init --agentic`) and offline end-to-end evaluation (#272).** One explicit flag enables the existing supported repository capabilities in `.fossel/config.json`: `captureProposals`, `topicRecall`, `startupHandoff` and `captureHandoffs`. It reuses the safe atomic config writer, preserves unrelated keys and `startupHandoffMaxAgeHours`, is idempotent, refuses malformed/symlinked/non-regular config without changes, leaves plain `init` unchanged; `--agentic` itself does not trust hooks, change the MCP tool surface or permissions or enable direct autonomous memory edits (combining with `--hooks` installs hook files for client review/trust, and normal `init` MCP registration still runs unless `--no-mcp` is given). It explains Claude Code/Codex availability and what Cursor/Kiro retain, reuses existing Stop/startup lifecycle guidance (including a correction hint with `supersedes_id`), and `fossel doctor` reports each setting as repository configuration separately from hook trust/execution.
