@@ -21,11 +21,13 @@ import {
   type StopHandoffCaptureRequest,
 } from "./handoff-capture.js";
 import {
+  advanceTaskOnPrompt,
   clearPendingPrompt,
   createHookState,
   defaultHookStateDir,
   freshPendingPrompt,
   loadHookState,
+  markCapturedTask,
   MAX_CAPTURE_STOP_REMINDERS,
   readCapturedTaskSeq,
   readLastReminderTaskSeq,
@@ -34,6 +36,7 @@ import {
   readTaskStartedAt,
   recordSubstantiveTask,
   saveHookState,
+  taskOriginOf,
   updateHookState,
   type HookSessionState,
 } from "./hook-state.js";
@@ -431,22 +434,6 @@ function hasMemoryActivitySince(
   return row.n > 0;
 }
 
-function markTaskCaptured(
-  sessionId: string,
-  cwd: string,
-  stateDir: string | undefined,
-): void {
-  try {
-    updateHookState(sessionId, cwd, stateDir, (current) => {
-      const seq = readTaskSeq(current);
-      if (readCapturedTaskSeq(current) === seq) return { state: null, result: true };
-      return { state: { ...current, capturedTaskSeq: seq }, result: true };
-    });
-  } catch {
-    // Capture already succeeded; marking is best-effort for future Stops.
-  }
-}
-
 /**
  * Atomically claim a Stop reminder. Legacy sessions remain one-shot per
  * session; capture-enabled Claude/Codex sessions allow one reminder per
@@ -652,6 +639,8 @@ function runHookEvent(options: RunHookOptions): string | null {
     const captureProposalsOn = captureRelevant && proposalsAllowed && proposalCaptureEnabled(cwd);
     const captureHandoffsOn = captureRelevant && handoffAllowed && handoffCaptureEnabled(cwd);
     const captureReminders = captureProposalsOn || captureHandoffsOn;
+    // Bind capture bookkeeping to the task/generation that produced this Stop.
+    const originState = kind === "stop" ? loadHookState(sessionId, cwd, options.stateDir) : null;
 
     // Prepare capture before opening storage: no-candidate/off Stops keep
     // their original early-exit behavior, including active Stops.
@@ -707,7 +696,9 @@ function runHookEvent(options: RunHookOptions): string | null {
       const outcome = commitStopHandoffCapture(db, handoffRequest, env);
       if (outcome.status === "saved") capturedThisStop = true;
     }
-    if (capturedThisStop) markTaskCaptured(sessionId, cwd, options.stateDir);
+    if (capturedThisStop && originState) {
+      markCapturedTask(sessionId, cwd, options.stateDir, taskOriginOf(originState));
+    }
     if (stopActive) {
       return null;
     }
@@ -882,8 +873,14 @@ function runHookEvent(options: RunHookOptions): string | null {
       const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (state.promptRecallDone) {
         if (captureReminders && isSubstantivePrompt(prompt)) {
-          recordSubstantiveTask(state, now);
-          if (!saveHookState(state, options.stateDir)) return null;
+          const advanced = advanceTaskOnPrompt(sessionId, cwd, options.stateDir, now);
+          if (advanced === null) {
+            recordSubstantiveTask(state, now);
+            if (!saveHookState(state, options.stateDir)) return null;
+          } else {
+            state.taskSeq = advanced;
+            state.taskStartedAt = now;
+          }
         }
         if (codex) {
           return topicRecallForPrompt("codex", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
@@ -898,7 +895,12 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       state.promptRecallDone = true;
       if (captureReminders) {
-        recordSubstantiveTask(state, now);
+        const advanced = advanceTaskOnPrompt(sessionId, cwd, options.stateDir, now);
+        if (advanced === null) recordSubstantiveTask(state, now);
+        else {
+          state.taskSeq = advanced;
+          state.taskStartedAt = now;
+        }
       }
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
