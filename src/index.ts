@@ -96,6 +96,7 @@ function registerStartupContextResource(server: McpServer): void {
         const resolved = resolveRepo(workspace, db, { persistAliases: bookkeeping });
         const rows = fetchRepoContext(db, resolved.canonical, 5, undefined, {
           recordAccess: bookkeeping,
+          backfillEmbeddings: bookkeeping,
         });
         const text = formatContext(rows, {
           repo: resolved.canonical,

@@ -1,9 +1,10 @@
 import type Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { MAX_CONFIG_FILE_BYTES, readConfigFile } from "./config-inspection.js";
+import { validCheckoutDirectory } from "./git-discovery.js";
 import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
 import { getMemoryLifecycleRecord, type MemoryIdInput } from "./memory.js";
@@ -13,6 +14,8 @@ import {
   policyAllowsProposals,
   resolveWritePolicy,
 } from "./write-policy.js";
+
+export { validCheckoutDirectory } from "./git-discovery.js";
 
 export const PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH = ".fossel/config.json";
 export const MAX_STOP_MESSAGE_LENGTH = 128 * 1024;
@@ -34,17 +37,6 @@ export type StopProposalCaptureOutcome =
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-export function validCheckoutDirectory(path: string): boolean {
-  if (!path || path.includes("\0") || !isAbsolute(path)) return false;
-  try {
-    if (!statSync(path).isDirectory()) return false;
-    accessSync(path, constants.R_OK | constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function repositoryRoot(cwd: string): string {

@@ -89,6 +89,9 @@ export interface FetchContextOptions {
   /** Set false when a caller will record access only for rows it actually
    * displays (the hook filters candidates before injection). Defaults true. */
   recordAccess?: boolean;
+  /** Set false under restricted write policies so semantic retrieval never
+   * backfills or rewrites derived embedding rows. Defaults true. */
+  backfillEmbeddings?: boolean;
 }
 
 /**
@@ -234,9 +237,9 @@ export function fetchRepoContext(
     // lib/fusion.ts for the numbers behind the default. When embeddings are
     // disabled this collapses to the original FTS-only behavior.
     const vectorRows = embeddingsEnabled()
-      ? vectorSearch(db, repo, query, fetchLimit).filter(
-          (row) => row.score >= vectorScoreFloor,
-        )
+      ? vectorSearch(db, repo, query, fetchLimit, {
+          backfill: options.backfillEmbeddings,
+        }).filter((row) => row.score >= vectorScoreFloor)
       : [];
 
     // Entity retrieval: extract named entities from the query and find

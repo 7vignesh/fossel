@@ -142,19 +142,25 @@ export function backfillRepoEmbeddings(
  * the repo's vectors, which is fast for a local per-repo store (hundreds to a
  * few thousand rows). Returns up to `limit` matches sorted best-first. Returns
  * an empty list when embeddings are disabled or the repo has no vectors.
+ *
+ * `backfill` defaults true (existing behavior). Read-only policy callers pass
+ * false so retrieval never inserts or rewrites derived embeddings.
  */
 export function vectorSearch(
   db: Database.Database,
   repo: string,
   query: string,
   limit: number,
+  options: { backfill?: boolean } = {},
 ): VectorMatch[] {
   if (!embeddingsEnabled()) {
     return [];
   }
 
   // Make sure anything written before the feature was enabled is searchable.
-  backfillRepoEmbeddings(db, repo);
+  if (options.backfill !== false) {
+    backfillRepoEmbeddings(db, repo);
+  }
 
   // Weight the *query* by inverse document frequency so common words contribute
   // less of its direction. Stored vectors stay unweighted pure-TF — see

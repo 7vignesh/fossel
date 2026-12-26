@@ -1,7 +1,17 @@
-import { spawnSync } from "node:child_process";
-import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { readConfigFile } from "./config-inspection.js";
+import { resolveRepositoryRoot } from "./git-discovery.js";
+
+/**
+ * Repository-scoped agent write policy from `.fossel/config.json`.
+ *
+ * Scope: enforced for every MCP write and hook capture issued through a server
+ * or checkout, including explicit cross-repo `repo` arguments, ID-based
+ * mutations and imports. It is deliberately workspace/checkout-scoped rather
+ * than database-wide protection: stored repo keys do not map reliably to local
+ * checkout paths, so another repository sharing the database cannot have its
+ * own config consulted for a target row.
+ */
 
 export const WRITE_POLICY_CONFIG_KEY = "writePolicy";
 export const WRITE_POLICY_CONFIG_RELATIVE_PATH = ".fossel/config.json";
@@ -16,7 +26,15 @@ export type WritePolicyResolution =
 
 /** direct: current behavior. reviewed: only pending proposals. read-only: no writes. */
 export function resolveWritePolicy(cwd: string): WritePolicyResolution {
-  const path = join(repositoryConfigRoot(cwd), WRITE_POLICY_CONFIG_RELATIVE_PATH);
+  const located = resolveRepositoryRoot(cwd);
+  if (!located.ok) {
+    return {
+      status: "invalid",
+      reason: located.reason,
+      path: join(typeof cwd === "string" && cwd ? cwd : ".", WRITE_POLICY_CONFIG_RELATIVE_PATH),
+    };
+  }
+  const path = join(located.root, WRITE_POLICY_CONFIG_RELATIVE_PATH);
   const file = readConfigFile(path);
   if (file.status === "missing") {
     return { status: "ok", policy: "direct", configured: false, path };
@@ -51,28 +69,6 @@ export function resolveWritePolicy(cwd: string): WritePolicyResolution {
   };
 }
 
-/** Same root discovery as the repository config opt-ins: Git top-level, else the directory. */
-function repositoryConfigRoot(cwd: string): string {
-  try {
-    lstatSync(join(cwd, ".git"));
-    return cwd;
-  } catch {
-    try {
-      const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-        cwd,
-        encoding: "utf8",
-        timeout: 3000,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-      const root = result.status === 0 ? result.stdout.trim() : "";
-      if (root) return root;
-    } catch {
-      // Fall through to the validated directory for non-Git workspaces.
-    }
-    return cwd;
-  }
-}
-
 export function writePolicyState(resolution: WritePolicyResolution): WritePolicyState {
   return resolution.status === "ok" ? resolution.policy : "invalid";
 }
@@ -97,8 +93,7 @@ export function policyAllowsBookkeeping(resolution: WritePolicyResolution): bool
   return policyAllowsDirectWrites(resolution);
 }
 
-export type WriteAction = "direct" | "proposal" | "handoff" | "maintenance";
-
+export type WriteAction = "direct" | "proposal" | "handoff" | "maintenance" | "export";
 function invalidDenial(resolution: Extract<WritePolicyResolution, { status: "invalid" }>): string {
   return `Repository write policy configuration is invalid (${resolution.reason}); all MCP writes are refused until the user fixes .fossel/config.json.`;
 }
@@ -121,6 +116,13 @@ export function writePolicyDenial(
       return `Write policy "reviewed" is active for this repository; ${subject}direct handoff writes are refused. Handoffs are managed with the user's local \`fossel handoff\` CLI.`;
     }
     return `Write policy "read-only" is active for this repository; ${subject}writes are refused. Only read tools are available; the user can change state with the local \`fossel\` CLI.`;
+  }
+  if (action === "export") {
+    if (policyAllowsDirectWrites(resolution)) return null;
+    if (resolution.status === "invalid") {
+      return `${invalidDenial(resolution)} Omit \`path\` to return the JSON export without filesystem writes.`;
+    }
+    return `Write policy "${resolution.policy}" is active for this repository; ${subject}filesystem path writes are refused. Omit \`path\` to return the JSON export instead; the user can choose where to save the returned JSON.`;
   }
   if (policyAllowsDirectWrites(resolution)) return null;
   if (resolution.status === "invalid") return invalidDenial(resolution);
@@ -146,6 +148,12 @@ export function writePolicyToolNote(
     return resolution.status === "invalid"
       ? "This repository's writePolicy configuration is invalid, so this tool refuses all writes until it is fixed."
       : `This repository's writePolicy is "${resolution.policy}", so this tool refuses handoff writes; the user's \`fossel handoff\` CLI remains available.`;
+  }
+  if (action === "export") {
+    if (policyAllowsDirectWrites(resolution)) return "";
+    return resolution.status === "invalid"
+      ? "This repository's writePolicy configuration is invalid, so filesystem path writes are refused; omit `path` to return the JSON export."
+      : `This repository's writePolicy is "${resolution.policy}", so filesystem path writes are refused; omit \`path\` to return the JSON export.`;
   }
   if (policyAllowsDirectWrites(resolution)) return "";
   if (resolution.status === "invalid") {

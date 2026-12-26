@@ -486,6 +486,7 @@ function topicRecallForPrompt(
     cwd,
     searchOnly: true,
     recordAccess: false,
+    backfillEmbeddings: bookkeeping,
   });
   let selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds);
   let fallback = false;
@@ -699,6 +700,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       const claudeHandoff = client === "claude" && startupHandoffEnabled(cwd);
       const rows = fetchRepoContext(db, repo, 5, undefined, {
         recordAccess: bookkeeping && !codex && !claudeHandoff,
+        backfillEmbeddings: bookkeeping,
       });
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
       if (client === "claude" || client === "kiro" || (codex && !continuing)) {
@@ -796,6 +798,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         cwd,
         searchOnly: true,
         recordAccess: false,
+        backfillEmbeddings: bookkeeping,
       });
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),
@@ -862,6 +865,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         cwd,
         searchOnly: true,
         recordAccess: false,
+        backfillEmbeddings: bookkeeping,
       });
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),

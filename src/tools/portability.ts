@@ -51,11 +51,13 @@ function resolveExportPath(userPath: string, workspace: string): string {
 }
 
 export function registerExportMemoriesTool(server: McpServer): void {
+  const description =
+    "Use when the user asks to back up, share, or migrate Fossel memories. Exports all memories (with repo aliases and the edges between memories) as a portable JSON envelope. Embeddings are not included — they are re-derived on import so the file stays small and model-agnostic. Pass a repo to scope the export; omit to export everything. Pass a path to write the envelope to a file (within the workspace) and get a short summary back instead of the full JSON.";
+  const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "export");
   server.registerTool(
     "export_memories",
     {
-      description:
-        "Use when the user asks to back up, share, or migrate Fossel memories. Exports all memories (with repo aliases and the edges between memories) as a portable JSON envelope. Embeddings are not included — they are re-derived on import so the file stays small and model-agnostic. Pass a repo to scope the export; omit to export everything. Pass a path to write the envelope to a file (within the workspace) and get a short summary back instead of the full JSON.",
+      description: policyNote ? `${description} ${policyNote}` : description,
       inputSchema: exportInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -66,8 +68,17 @@ export function registerExportMemoriesTool(server: McpServer): void {
     },
     async ({ repo, path }) => {
       try {
-        const db = getDb();
         const policy = resolveWritePolicy(getWorkspaceRoot());
+        if (path) {
+          const denial = writePolicyDenial(policy, "export", "export_memories");
+          if (denial) {
+            return {
+              isError: true,
+              content: [{ type: "text", text: denial }],
+            };
+          }
+        }
+        const db = getDb();
         const resolved = repo
           ? resolveRepoArg(repo, getWorkspaceRoot(), db, {
               persistAliases: policyAllowsBookkeeping(policy),

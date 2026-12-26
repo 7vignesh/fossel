@@ -13,8 +13,8 @@
 
 import type Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { findInjectionPattern } from "./injection.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
 import { repositoryConfigFlag, repositoryRoot, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH } from "./proposal-capture.js";
@@ -22,6 +22,9 @@ import { readConfigFile } from "./config-inspection.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { formatAge } from "./source-agent.js";
 import { MEMORY_CONTEXT_CLOSE, wrapUntrusted } from "./untrusted.js";
+import { gitDiscoveryEnv, insideGitCheckout } from "./git-discovery.js";
+
+export { gitDiscoveryEnv } from "./git-discovery.js";
 
 export const MAX_HANDOFF_FIELD_LENGTH = 500;
 export const STARTUP_HANDOFF_CONFIG_KEY = "startupHandoff";
@@ -190,39 +193,12 @@ export interface HandoffScope {
 
 export type HandoffScopeResult = { ok: true; scope: HandoffScope } | { ok: false; message: string };
 
-// `git rev-parse --local-env-vars`: the variables Git itself clears before
-// entering another repository. Inherited, they would point discovery at a
-// different checkout than the command's working directory.
-const REPOSITORY_SELECTION_VARS = new Set([
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
-  "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
-  "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
-  "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
-]);
-
-/** The environment for Git discovery: the caller's, minus repository-selection overrides. */
-export function gitDiscoveryEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(([key]) => !REPOSITORY_SELECTION_VARS.has(key.toUpperCase())),
-  );
-}
-
 // realpath.native returns the on-disk spelling, so one directory reached through
 // differently-cased paths on a case-insensitive filesystem yields one key, while
 // case-sensitive directories and literal characters such as `\` stay distinct.
 function physicalScope(kind: HandoffScope["kind"], path: string): HandoffScope {
   const physical = realpathSync.native(path);
   return { key: `${kind === "git" ? "git" : "dir"}:${physical}`, kind, path: physical };
-}
-
-function insideGitCheckout(cwd: string): boolean {
-  let dir = resolve(cwd);
-  for (;;) {
-    if (existsSync(join(dir, ".git"))) return true;
-    const parent = dirname(dir);
-    if (parent === dir) return false;
-    dir = parent;
-  }
 }
 
 /**

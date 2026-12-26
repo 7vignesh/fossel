@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,6 +17,8 @@ import Database from "better-sqlite3";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { runMigrations } from "../src/db/migrate.js";
+import { EMBEDDING_DIM, EMBEDDING_VERSION } from "../src/lib/embeddings.js";
+import { resolveRepositoryRoot } from "../src/lib/git-discovery.js";
 import {
   AGENT_RULE_BLOCK_BODY,
   SERVER_INSTRUCTIONS,
@@ -157,9 +160,10 @@ function runCli(
 
 function runHook(
   w: Workspace,
-  event: "SessionStart" | "Stop",
+  event: "SessionStart" | "UserPromptSubmit" | "Stop",
   sessionId: string,
   extra: Record<string, unknown> = {},
+  options: { env?: Record<string, string> } = {},
 ) {
   const payload = {
     session_id: sessionId,
@@ -170,14 +174,16 @@ function runHook(
     transcript_path: join(w.dir, "never-read-transcript.jsonl"),
     ...(event === "SessionStart"
       ? { source: "startup" }
-      : { stop_hook_active: false, background_tasks: [], session_crons: [] }),
+      : event === "UserPromptSubmit"
+        ? {}
+        : { stop_hook_active: false, background_tasks: [], session_crons: [] }),
     ...extra,
   };
   return spawnSync(process.execPath, [tsxCli, CLI, "hook", `claude:${event}`], {
     cwd: w.repo,
     input: JSON.stringify(payload),
     encoding: "utf8",
-    env: baseEnv(w),
+    env: { ...baseEnv(w), ...options.env },
   });
 }
 
@@ -208,6 +214,37 @@ function seedMemory(w: Workspace, repo: string, note: string): { rowId: number; 
   }
 }
 
+function seedStaleEmbedding(w: Workspace, rowId: number): void {
+  const db = new Database(w.dbPath);
+  try {
+    db.prepare(
+      "INSERT INTO memory_embeddings (memory_rowid, dim, version, vector, updated_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      rowId,
+      EMBEDDING_DIM,
+      EMBEDDING_VERSION - 1,
+      Buffer.alloc(EMBEDDING_DIM * 4, 1),
+      123,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function memorySnapshot(w: Workspace): string {
+  return JSON.stringify(
+    withDb(w, (db) => ({
+      memories: db.prepare("SELECT rowid, * FROM memories ORDER BY rowid").all(),
+      embeddings: db
+        .prepare(
+          "SELECT memory_rowid, dim, version, hex(vector) AS vector, updated_at FROM memory_embeddings ORDER BY memory_rowid",
+        )
+        .all(),
+      aliases: db.prepare("SELECT alias, canonical, created_at FROM repo_aliases ORDER BY alias").all(),
+    })),
+  );
+}
+
 function assertMutationRefused(
   result: { text: string; isError: boolean },
   label: string,
@@ -215,6 +252,26 @@ function assertMutationRefused(
 ): void {
   assert.equal(result.isError, true, `${label} must be refused: ${result.text}`);
   assert.match(result.text, expected, label);
+}
+
+function withEnv(
+  overrides: Record<string, string | undefined>,
+  fn: () => void,
+): void {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(overrides)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 }
 
 test("resolveWritePolicy defaults to direct, parses valid values and fails closed on bad config", () => {
@@ -381,6 +438,29 @@ test("direct write policy preserves all existing MCP write behavior", async () =
     });
     assert.equal(superseded.isError, false, superseded.text);
     assert.equal(count(w, "memories"), 2);
+
+    // Direct mode preserves existing cross-repo explicit repo and ID-based writes.
+    const other = await call(mcp, "remember", {
+      repo: "other-repo",
+      note: "Direct cross-repo convention deltaother.",
+    });
+    assert.equal(other.isError, false, other.text);
+    const otherRow = withDb(w, (db) =>
+      db.prepare("SELECT rowid AS row_id FROM memories WHERE repo = 'other-repo' AND note LIKE '%deltaother%'").get() as
+        | { row_id: number }
+        | undefined,
+    );
+    assert.ok(otherRow, other.text);
+    assert.equal(
+      (await call(mcp, "update_memory", { id: otherRow.row_id, content: "Direct cross-repo convention deltaother updated." })).isError,
+      false,
+    );
+    const exported = await call(mcp, "export_memories", {});
+    assert.equal(exported.isError, false, exported.text);
+    // Direct filesystem export remains unchanged.
+    const written = await call(mcp, "export_memories", { path: "direct-export.json" });
+    assert.equal(written.isError, false, written.text);
+    assert.ok(existsSync(join(w.repo, "direct-export.json")));
   } finally {
     await mcp.close();
     w.cleanup();
@@ -390,6 +470,7 @@ test("direct write policy preserves all existing MCP write behavior", async () =
 test("reviewed policy refuses every direct mutation, keeps proposals pending, and allows human approval", async () => {
   const w = makeWorkspace();
   const seeded = seedMemory(w, "project", "Seed convention alphaunique.");
+  const otherSeed = seedMemory(w, "other-repo", "Other repo target omegaother.");
   writeConfig(w.repo, {
     writePolicy: "reviewed",
     captureProposals: true,
@@ -424,11 +505,24 @@ test("reviewed policy refuses every direct mutation, keeps proposals pending, an
       ["store_context cross-repo", call(mcp, "store_context", { repo: "other-repo", type: "convention", note: "Reviewed cross store refused." })],
       ["pin_memory", call(mcp, "pin_memory", { id: seeded.stableId })],
       ["unpin_memory", call(mcp, "unpin_memory", { id: seeded.stableId })],
+      ["update_memory cross-repo id", call(mcp, "update_memory", { id: otherSeed.stableId, content: "Reviewed cross-repo update refused." })],
+      ["delete_memory cross-repo id", call(mcp, "delete_memory", { id: otherSeed.stableId })],
+      ["supersede_memory cross-repo id", call(mcp, "supersede_memory", { id: otherSeed.stableId })],
+      ["pin_memory cross-repo id", call(mcp, "pin_memory", { id: otherSeed.stableId })],
+      ["unpin_memory cross-repo id", call(mcp, "unpin_memory", { id: otherSeed.stableId })],
       ["dedupe_repo apply", call(mcp, "dedupe_repo", { apply: true })],
       ["save_handoff", call(mcp, "save_handoff", { goal: "Reviewed goal", state: "state", next: "next" })],
     ] as const) {
       assertMutationRefused(await promise, label);
     }
+    const otherAfter = withDb(w, (db) =>
+      db.prepare("SELECT note, pinned, valid_to FROM memories WHERE id = ?").get(otherSeed.stableId) as {
+        note: string;
+        pinned: number;
+        valid_to: number | null;
+      },
+    );
+    assert.deepEqual(otherAfter, { note: "Other repo target omegaother.", pinned: 0, valid_to: null });
 
     const exported = await call(mcp, "export_memories", {});
     assert.equal(exported.isError, false, exported.text);
@@ -567,6 +661,7 @@ test("reviewed policy refuses every direct mutation, keeps proposals pending, an
 test("read-only policy refuses every MCP write including proposals, while CLI overrides and reads remain available", async () => {
   const w = makeWorkspace();
   const seeded = seedMemory(w, "project", "Read-only seed zetaunique.");
+  const otherSeed = seedMemory(w, "other-repo", "Read-only other target thetaother.");
   // Queue one pending proposal while direct, then switch to read-only.
   writeConfig(w.repo, { writePolicy: "direct" });
   const direct = await connect(w, { tools: "core,propose_memory" });
@@ -603,6 +698,11 @@ test("read-only policy refuses every MCP write including proposals, while CLI ov
       ["store_context", call(mcp, "store_context", { type: "convention", note: "Read-only store refused." })],
       ["pin_memory", call(mcp, "pin_memory", { id: seeded.stableId })],
       ["unpin_memory", call(mcp, "unpin_memory", { id: seeded.stableId })],
+      ["update_memory cross-repo id", call(mcp, "update_memory", { id: otherSeed.stableId, content: "Read-only cross-repo update refused." })],
+      ["delete_memory cross-repo id", call(mcp, "delete_memory", { id: otherSeed.stableId })],
+      ["supersede_memory cross-repo id", call(mcp, "supersede_memory", { id: otherSeed.stableId })],
+      ["pin_memory cross-repo id", call(mcp, "pin_memory", { id: otherSeed.stableId })],
+      ["unpin_memory cross-repo id", call(mcp, "unpin_memory", { id: otherSeed.stableId })],
       ["dedupe_repo apply", call(mcp, "dedupe_repo", { apply: true })],
       ["propose_memory", call(mcp, "propose_memory", { note: "Read-only proposal refused." })],
       ["propose_memory correction", call(mcp, "propose_memory", { note: "Read-only correction refused.", supersedes_id: seeded.stableId })],
@@ -611,6 +711,14 @@ test("read-only policy refuses every MCP write including proposals, while CLI ov
     ] as const) {
       assertMutationRefused(await promise, label, /read-only|writePolicy|write policy/i);
     }
+    const otherAfter = withDb(w, (db) =>
+      db.prepare("SELECT note, pinned, valid_to FROM memories WHERE id = ?").get(otherSeed.stableId) as {
+        note: string;
+        pinned: number;
+        valid_to: number | null;
+      },
+    );
+    assert.deepEqual(otherAfter, { note: "Read-only other target thetaother.", pinned: 0, valid_to: null });
     assert.equal((await call(mcp, "dedupe_repo", {})).isError, false);
 
     const reads = await Promise.all([
@@ -777,5 +885,226 @@ test("doctor reports direct, reviewed and read-only policy and init preserves wr
     assert.match(String(agentic.stdout), /Repository write policy is "read-only"/);
   } finally {
     w.cleanup();
+  }
+});
+
+test("write policy discovery ignores inherited Git env, fails closed when Git cannot verify a checkout, and falls back only outside Git", () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fossel-policy-discovery-")));
+  try {
+    const gitInit = (repo: string) => {
+      mkdirSync(repo, { recursive: true });
+      const git = spawnSync("git", ["init", "-q"], { cwd: repo, env: cleanEnv() });
+      assert.equal(git.status, 0, String(git.stderr));
+    };
+    const restricted = join(dir, "restricted");
+    gitInit(restricted);
+    writeConfig(restricted, { writePolicy: "read-only" });
+    const nested = join(restricted, "a", "b");
+    mkdirSync(nested, { recursive: true });
+    const other = join(dir, "other");
+    gitInit(other);
+    writeConfig(other, { writePolicy: "direct" });
+    const nonGit = join(dir, "nongit");
+    mkdirSync(nonGit, { recursive: true });
+    writeConfig(nonGit, { writePolicy: "reviewed" });
+    const nonGitDefault = join(dir, "nongit-empty");
+    mkdirSync(nonGitDefault, { recursive: true });
+
+    // Inherited repository-selection variables must not redirect config discovery.
+    withEnv(
+      { GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other, GIT_COMMON_DIR: join(other, ".git") },
+      () => {
+        const fromNested = resolveWritePolicy(nested);
+        assert.equal(fromNested.status, "ok");
+        assert.equal(fromNested.status === "ok" && fromNested.policy, "read-only");
+        const fromNonGit = resolveWritePolicy(nonGit);
+        assert.equal(fromNonGit.status, "ok");
+        assert.equal(fromNonGit.status === "ok" && fromNonGit.policy, "reviewed");
+      },
+    );
+
+    // Missing Git inside a checkout is unverifiable: fail closed instead of reading cwd.
+    const emptyBin = join(dir, "empty-bin");
+    mkdirSync(emptyBin, { recursive: true });
+    withEnv({ PATH: emptyBin, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined }, () => {
+      const missingGit = resolveWritePolicy(nested);
+      assert.equal(missingGit.status, "invalid");
+      assert.match(
+        missingGit.status === "invalid" ? missingGit.reason : "",
+        /verify|Git|root/i,
+      );
+
+      // Genuinely non-Git directories still use the normal directory fallback.
+      const fromNonGit = resolveWritePolicy(nonGit);
+      assert.equal(fromNonGit.status, "ok");
+      assert.equal(fromNonGit.status === "ok" && fromNonGit.policy, "reviewed");
+      const fromDefault = resolveWritePolicy(nonGitDefault);
+      assert.equal(fromDefault.status, "ok");
+      assert.equal(fromDefault.status === "ok" && fromDefault.policy, "direct");
+    });
+
+    // Missing or non-directory roots cannot establish a policy.
+    assert.equal(resolveWritePolicy(join(dir, "does-not-exist")).status, "invalid");
+    const file = join(dir, "not-a-dir.txt");
+    writeFileSync(file, "x", "utf8");
+    assert.equal(resolveWritePolicy(file).status, "invalid");
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("repository root discovery handles Git failures, timeouts, invalid output and stripped env deterministically", () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fossel-root-discovery-")));
+  try {
+    const root = join(dir, "repo");
+    mkdirSync(root, { recursive: true });
+    const git = spawnSync("git", ["init", "-q"], { cwd: root, env: cleanEnv() });
+    assert.equal(git.status, 0, String(git.stderr));
+    const nested = join(root, "a", "b");
+    mkdirSync(nested, { recursive: true });
+    const noGitRoot = join(dir, "plain");
+    mkdirSync(noGitRoot, { recursive: true });
+    const probe = (result: {
+      error?: unknown;
+      status?: number | null;
+      stdout?: string | null;
+    }) => {
+      let seenArgs: string[] = [];
+      let seenOptions: Record<string, unknown> = {};
+      const located = resolveRepositoryRoot(nested, {
+        timeoutMs: 1234,
+        env: { ...cleanEnv(), GIT_DIR: join(dir, "elsewhere"), GIT_WORK_TREE: dir },
+        runGit: (args, options) => {
+          seenArgs = args;
+          seenOptions = options as unknown as Record<string, unknown>;
+          return result;
+        },
+      });
+      assert.deepEqual(seenArgs, ["rev-parse", "--show-toplevel"]);
+      assert.equal(seenOptions.timeout, 1234);
+      assert.equal((seenOptions.env as NodeJS.ProcessEnv).GIT_DIR, undefined);
+      assert.equal((seenOptions.env as NodeJS.ProcessEnv).GIT_WORK_TREE, undefined);
+      return located;
+    };
+
+    const timedOut = probe({
+      error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+      status: null,
+      stdout: "",
+    });
+    assert.equal(timedOut.ok, false);
+    assert.match(!timedOut.ok ? timedOut.reason : "", /timed out/i);
+
+    const missing = probe({
+      error: Object.assign(new Error("missing"), { code: "ENOENT" }),
+      status: null,
+      stdout: "",
+    });
+    assert.equal(missing.ok, false);
+    assert.match(!missing.ok ? missing.reason : "", /Git was not found/i);
+
+    const failed = probe({ status: 1, stdout: "" });
+    assert.equal(failed.ok, false);
+    assert.match(!failed.ok ? failed.reason : "", /did not report a repository root/i);
+
+    const relative = probe({ status: 0, stdout: "relative/root" });
+    assert.equal(relative.ok, false);
+    assert.match(!relative.ok ? relative.reason : "", /invalid root/i);
+
+    const unusable = probe({ status: 0, stdout: noGitRoot });
+    assert.equal(unusable.ok, false);
+    assert.match(!unusable.ok ? unusable.reason : "", /unusable root/i);
+
+    const valid = probe({ status: 0, stdout: root });
+    assert.deepEqual(valid, { ok: true, root, source: "git" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("export_memories keeps JSON responses but refuses filesystem path writes under restricted policies", async () => {
+  for (const [label, config] of [
+    ["reviewed", { writePolicy: "reviewed" }],
+    ["read-only", { writePolicy: "read-only" }],
+    ["invalid", { writePolicy: "bogus" }],
+  ] as const) {
+    const w = makeWorkspace();
+    seedMemory(w, "project", `Export policy seed ${label} lambdaunique.`);
+    writeConfig(w.repo, config);
+    const mcp = await connect(w, { tools: "all" });
+    try {
+      const exportTool = (await mcp.client.listTools()).tools.find((tool) => tool.name === "export_memories");
+      assert.match(exportTool?.description ?? "", /filesystem path writes are refused/i);
+      const before = memorySnapshot(w);
+      const refused = await call(mcp, "export_memories", { path: "blocked-export.json" });
+      assert.equal(refused.isError, true, `${label}: ${refused.text}`);
+      assert.match(refused.text, /write policy|writePolicy|configuration is invalid|path/i, label);
+      assert.equal(existsSync(join(w.repo, "blocked-export.json")), false, `${label}: no file written`);
+
+      const inline = await call(mcp, "export_memories", {});
+      assert.equal(inline.isError, false, `${label}: ${inline.text}`);
+      const parsed = JSON.parse(inline.text) as { format: string; memories: Array<{ note: string }> };
+      assert.equal(parsed.format, "fossel-export");
+      assert.ok(parsed.memories.some((memory) => memory.note.includes("lambdaunique")));
+      assert.equal(memorySnapshot(w), before, `${label}: export performs no database writes`);
+    } finally {
+      await mcp.close();
+      w.cleanup();
+    }
+  }
+});
+
+test("restricted policies do not persist embeddings during retrieval or hooks; direct policy still backfills", { timeout: 180_000 }, async () => {
+  for (const [label, config] of [
+    ["reviewed", { writePolicy: "reviewed" }],
+    ["read-only", { writePolicy: "read-only" }],
+    ["invalid", { writePolicy: "bogus" }],
+  ] as const) {
+    const w = makeWorkspace();
+    writeConfig(w.repo, config);
+    seedMemory(w, "project", "Missing vector memory omegamissing.");
+    const stale = seedMemory(w, "project", "Stale vector memory omegastale.");
+    seedStaleEmbedding(w, stale.rowId);
+    const before = memorySnapshot(w);
+    const mcp = await connect(w, { tools: "all", env: { FOSSEL_EMBEDDINGS: "1" } });
+    try {
+      assert.match(before, /"version":\s*1/, "stale fixture must start with an outdated vector");
+
+      const context = await call(mcp, "get_context", { query: "vector memory missing stale" });
+      assert.equal(context.isError, false, `${label} get_context: ${context.text}`);
+      const search = await call(mcp, "search_memory", { query: "zzunmatchedsemanticquery" });
+      assert.equal(search.isError, false, `${label} search_memory: ${search.text}`);
+
+      const start = runHook(w, "SessionStart", `${label}-embed-session`, {}, { env: { FOSSEL_EMBEDDINGS: "1" } });
+      assert.equal(start.status, 0, String(start.stderr));
+      const prompt = runHook(
+        w,
+        "UserPromptSubmit",
+        `${label}-embed-session`,
+        { prompt: "How do we handle semantic missing vector storage?" },
+        { env: { FOSSEL_EMBEDDINGS: "1" } },
+      );
+      assert.equal(prompt.status, 0, String(prompt.stderr));
+
+      assert.equal(memorySnapshot(w), before, `${label}: retrieval and hooks must not write embeddings, aliases, or access records`);
+      assert.equal(count(w, "memory_embeddings"), 1, `${label}: stale row is left untouched, missing row stays missing`);
+    } finally {
+      await mcp.close();
+      w.cleanup();
+    }
+  }
+
+  const direct = makeWorkspace();
+  writeConfig(direct.repo, { writePolicy: "direct" });
+  seedMemory(direct, "project", "Direct backfill memory omegadirect.");
+  assert.equal(count(direct, "memory_embeddings"), 0);
+  const mcp = await connect(direct, { tools: "all", env: { FOSSEL_EMBEDDINGS: "1" } });
+  try {
+    const context = await call(mcp, "get_context", { query: "direct backfill memory" });
+    assert.equal(context.isError, false, context.text);
+    assert.equal(count(direct, "memory_embeddings"), 1, "direct mode preserves on-demand embedding backfill");
+  } finally {
+    await mcp.close();
+    direct.cleanup();
   }
 });

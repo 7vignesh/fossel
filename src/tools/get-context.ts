@@ -49,6 +49,7 @@ export function registerGetContextTool(server: McpServer): void {
           tagMatch,
           cwd: workspace,
           recordAccess: bookkeeping,
+          backfillEmbeddings: bookkeeping,
         });
         // Flag any memory whose referenced files have changed since it was
         // written. Fails safe to no advisories outside a git repo.
