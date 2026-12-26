@@ -34,7 +34,12 @@ interface GitResult {
 }
 
 /** Run a git command in `cwd`, swallowing every failure mode into ok:false. */
-function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer = 1024 * 1024): GitResult {
+function git(
+  cwd: string,
+  args: string[],
+  options: { timeout?: number; maxBuffer?: number; input?: string } = {},
+): GitResult {
+  const { timeout = GIT_TIMEOUT_MS, maxBuffer = 1024 * 1024, input } = options;
   if (timeout <= 0) {
     return { ok: false, stdout: "" };
   }
@@ -44,8 +49,9 @@ function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS, maxBuffer = 
       encoding: "utf8",
       timeout: Math.ceil(timeout),
       maxBuffer,
+      input,
       // Silence git's stderr; we only care about status + stdout.
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
     });
     if (result.error || result.status !== 0 || typeof result.stdout !== "string") {
       return { ok: false, stdout: "" };
@@ -76,6 +82,10 @@ export function headSha(cwd: string): string | null {
   return sha.length > 0 ? sha : null;
 }
 
+function blobPath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/^\.?\//, "");
+}
+
 /**
  * Blob sha of `path` at HEAD — the content hash of the committed file, which
  * changes exactly when the file's committed content changes. Returns null when
@@ -86,7 +96,7 @@ export function headSha(cwd: string): string | null {
  * backslash path.
  */
 export function fileBlobSha(cwd: string, path: string): string | null {
-  const normalized = path.replace(/\\/g, "/").replace(/^\.?\//, "");
+  const normalized = blobPath(path);
   if (!normalized) {
     return null;
   }
@@ -98,6 +108,30 @@ export function fileBlobSha(cwd: string, path: string): string | null {
   // rev-parse echoes the input back on failure in some git versions; a real
   // blob sha is 40 hex chars (or 64 under sha256 repos).
   return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+}
+
+/** Resolve a set of repo-relative paths in one process, including deleted files. */
+export function fileBlobShas(cwd: string, paths: string[]): Map<string, string> | null {
+  const result = new Map<string, string>();
+  // cat-file reads one object name per line and replies in input order.
+  const unique = [...new Set(paths)];
+  if (!unique.length) return result;
+  const normalized = unique.map(blobPath);
+  if (normalized.some((path) => !path || /[\r\n\0]/.test(path))) return null;
+  const input = normalized.map((path) => `HEAD:${path}\n`).join("");
+  // Repo stats can check every ref. The longest reply per path is a SHA or the echoed name plus " missing".
+  const maxBuffer = Math.max(1024 * 1024, Buffer.byteLength(input) + 66 * unique.length);
+  const batch = git(cwd, ["cat-file", "--batch-check=%(objectname)"], { input, maxBuffer });
+  const lines = batch.stdout.split("\n");
+  // A failed batch is not evidence that all referenced files were deleted.
+  if (!batch.ok || lines.length !== unique.length + 1 || lines.at(-1) !== "") return null;
+  for (const [i, path] of unique.entries()) {
+    const line = lines[i].trimEnd();
+    if (line === `HEAD:${normalized[i]} missing`) continue;
+    if (!OBJECT_ID.test(line)) return null;
+    result.set(path, line);
+  }
+  return result;
 }
 
 /**
@@ -237,7 +271,7 @@ function fileFingerprint(path: string, budget: number, deadline: number): { hash
 /** Null means the bounded observation failed or changed while being read. */
 export function gitSnapshot(cwd: string, deadline = performance.now() + GIT_TIMEOUT_MS): GitSnapshot | null {
   // Porcelain paths are relative to the worktree root, not to cwd.
-  const observe = (directory: string, args: string[]) => git(directory, args, deadline - performance.now(), 256 * 1024);
+  const observe = (directory: string, args: string[]) => git(directory, args, { timeout: deadline - performance.now(), maxBuffer: 256 * 1024 });
   const top = observe(cwd, ["rev-parse", "--show-toplevel"]);
   const root = top.ok ? top.stdout.trim() : "";
   if (!root) {
@@ -406,7 +440,7 @@ export function gitChangeSince(
     return worktreeChange;
   }
   if (!current.head) return "unknown";
-  const observe: Observe = (args) => git(cwd, args, deadline - performance.now(), 256 * 1024);
+  const observe: Observe = (args) => git(cwd, args, { timeout: deadline - performance.now(), maxBuffer: 256 * 1024 });
   const trees = treeIds(observe, baseline.head, current.head);
   if (!trees) return "unknown";
   // An empty commit or message-only amend keeps the tree, so the status

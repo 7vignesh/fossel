@@ -12,7 +12,7 @@ import { findEdgeNeighbors } from "./edges.js";
 import { findStaleFileRefs, type StaleFileRef } from "./file-refs.js";
 import { formatAge } from "./source-agent.js";
 import { neutralizeDelimiters, wrapUntrusted } from "./untrusted.js";
-import { searchFts, type FtsRow } from "./fts.js";
+import { searchFts } from "./fts.js";
 import {
   DEFAULT_DRIFT_WEIGHT,
   DEFAULT_FUSION_WEIGHTS,
@@ -34,9 +34,7 @@ export interface ContextRow extends MemoryRecord {
  * set, which would blur the signal. */
 export const EDGE_SEED_COUNT = 3;
 
-/** How many of the top fused candidates are checked for drift. Each distinct
- * file costs a git call, and a near-tie boost only matters near the top of the
- * list, so the lookup is bounded rather than run over every candidate. */
+/** Only the top fused candidates can receive the near-tie drift bonus. */
 export const DRIFT_CANDIDATES = 16;
 
 const SECTION_TITLES: Record<MemoryType, string> = {
@@ -81,7 +79,7 @@ export interface FetchContextOptions {
    * only when `cwd` is given and is a git workspace; otherwise ranking is
    * unchanged. */
   driftWeight?: number;
-  /** Workspace to check drift against. Only read when `driftWeight > 0`. */
+  /** Workspace to check drift against. Used for ranking and optional markers. */
   cwd?: string;
   /** Skip pinned and recent rows, returning only query matches. Used by the
    * first-prompt hook so it never pads a query with unrelated recent memory. */
@@ -133,6 +131,19 @@ export function fetchRepoContext(
   query?: string,
   options: FetchContextOptions = {},
 ): ContextRow[] {
+  return fetchRepoContextWithRefs(db, repo, limit, query, options, false).rows;
+}
+
+/** get_context also needs drift markers for pins and backfill, even without a query. */
+export function fetchRepoContextWithRefs(
+  db: Database.Database,
+  repo: string,
+  limit: number,
+  query?: string,
+  options: FetchContextOptions = {},
+  includeMarkers = true,
+) {
+  let staleRefs: Map<number, StaleFileRef[]> | undefined;
   const weights: FusionWeights = {
     ...DEFAULT_FUSION_WEIGHTS,
     ...options.weights,
@@ -150,32 +161,6 @@ export function fetchRepoContext(
   // widen the candidate pool to avoid under-filling when matching rows rank
   // below the cut. Bounded because `limit` itself is capped at 50 upstream.
   const fetchLimit = tagFilterActive ? Math.max(limit * 4, 50) : limit;
-  const rows: ContextRow[] = [];
-  const seen = new Set<number>();
-  const seenNormalized = new Set<string>();
-
-  const push = (memory: MemoryRecord, source: ContextRow["source"], rank?: number) => {
-    if (seen.has(memory.row_id)) {
-      return;
-    }
-    if (!tagFilter(memory)) {
-      return;
-    }
-    const normalized = normalizeText(memory.note);
-    // Pinned rows always win their normalized slot, so we record them first
-    // and let recent/search rows skip when they collide. We never dedupe an
-    // empty normalized form (could happen for purely punctuation notes) so
-    // those rare rows still surface.
-    if (normalized && seenNormalized.has(normalized)) {
-      return;
-    }
-    seen.add(memory.row_id);
-    if (normalized) {
-      seenNormalized.add(normalized);
-    }
-    rows.push({ ...memory, source, rank });
-  };
-
   const pinned = options.searchOnly
     ? []
     : (db
@@ -189,18 +174,48 @@ export function fetchRepoContext(
           `,
         )
         .all(repo, fetchLimit) as MemoryRecord[]);
-  for (const row of pinned) {
-    push(row, "pinned");
-  }
+  let recent: MemoryRecord[] | undefined;
 
-  // Recent backfill. When a query is present we defer this until AFTER search
-  // so relevant matches lead and recent rows only fill leftover slots; without
-  // a query, recent fills immediately (pinned + recent context block).
-  const pushRecent = () => {
-    if (options.searchOnly || rows.length >= limit) {
-      return;
+  // A preview and the final selection must apply exactly the same tag and dedup rules.
+  const select = (matches: Iterable<MemoryRecord & { rank?: number }>, backfill = true) => {
+    const rows: ContextRow[] = [];
+    const seen = new Set<number>();
+    const seenNormalized = new Set<string>();
+
+    const push = (memory: MemoryRecord, source: ContextRow["source"], rank?: number) => {
+      if (seen.has(memory.row_id)) {
+        return;
+      }
+      if (!tagFilter(memory)) {
+        return;
+      }
+      const normalized = normalizeText(memory.note);
+      // Pinned rows always win their normalized slot, so we record them first
+      // and let recent/search rows skip when they collide. We never dedupe an
+      // empty normalized form (could happen for purely punctuation notes) so
+      // those rare rows still surface.
+      if (normalized && seenNormalized.has(normalized)) {
+        return;
+      }
+      seen.add(memory.row_id);
+      if (normalized) {
+        seenNormalized.add(normalized);
+      }
+      rows.push({ ...memory, source, rank });
+    };
+
+    for (const row of pinned) {
+      push(row, "pinned");
     }
-    const recent = db
+
+    for (const row of matches) {
+      if (rows.length >= limit) break;
+      push(row, "search", row.rank);
+    }
+    if (!backfill || options.searchOnly || rows.length >= limit) {
+      return rows.slice(0, limit);
+    }
+    recent ??= db
       .prepare(
         `
           SELECT rowid AS row_id, id, repo, type, note, tags, created_at, updated_at, pinned
@@ -217,12 +232,10 @@ export function fetchRepoContext(
         break;
       }
     }
+    return rows;
   };
 
-  if (!query) {
-    pushRecent();
-  }
-
+  let rows = select([], !query);
   if (query && rows.length < limit) {
     const ftsRows = searchFts(db, query, { repo, limit: fetchLimit }).rows;
 
@@ -311,21 +324,33 @@ export function fetchRepoContext(
         );
       }
 
-      // Optional drift bonus (#30). Scores are RRF sums, so adjacent ranks
-      // differ by well under 1%; a small multiplier is enough to reorder a
-      // near-tie. Pinned rows are already in `rows`, so they keep their place.
+      function* matches() {
+        for (const entry of fused) {
+          // Preserve the BM25 rank for hits from the keyword leg.
+          const position = entry.positions.get(FTS_LIST);
+          const rank = position === undefined ? undefined : ftsRows[position]?.rank;
+          yield { ...entry.item, rank };
+        }
+      }
+
       if (driftActive && fused.length > 0) {
-        const stale = findStaleFileRefs(
-          db,
-          fused.slice(0, DRIFT_CANDIDATES).map((entry) => entry.item.row_id),
-          options.cwd as string,
-        );
-        if (stale.size > 0) {
-          for (const entry of fused) {
-            if (stale.has(entry.item.row_id)) {
-              entry.score *= 1 + driftWeight;
-            }
+        const top = fused.slice(0, DRIFT_CANDIDATES);
+        const ids = new Set(top.map((entry) => entry.item.row_id));
+        // A positive bonus can only reorder the prefix. All displayed rows
+        // outside it (including pins and backfill) are already in this preview.
+        if (includeMarkers) {
+          rows = select(matches());
+          for (const row of rows) ids.add(row.row_id);
+        }
+        staleRefs = findStaleFileRefs(db, [...ids], options.cwd!);
+        let boosted = false;
+        for (const entry of top) {
+          if (staleRefs.has(entry.item.row_id)) {
+            entry.score *= 1 + driftWeight;
+            boosted = true;
           }
+        }
+        if (boosted) {
           fused.sort(
             (a, b) =>
               b.score - a.score ||
@@ -333,41 +358,24 @@ export function fetchRepoContext(
                 Math.min(...b.positions.values()),
           );
         }
-      }
-
-      for (const entry of fused) {
-        // Preserve the BM25 rank when the row came from the keyword leg, so
-        // callers that surface `rank` still see a meaningful value.
-        const ftsPosition = entry.positions.get(FTS_LIST);
-        const rank =
-          ftsPosition === undefined
-            ? undefined
-            : (ftsRows[ftsPosition] as FtsRow | undefined)?.rank;
-        push(entry.item, "search", rank);
-        if (rows.length >= limit) {
-          break;
-        }
+        if (!includeMarkers || boosted) rows = select(matches());
+      } else {
+        rows = select(matches());
       }
     } else {
-      for (const row of ftsRows) {
-        push(row, "search", row.rank);
-        if (rows.length >= limit) {
-          break;
-        }
-      }
+      rows = select(ftsRows);
     }
-
-    // Backfill any slots search didn't fill with recent memories so a query
-    // with few/no matches still returns useful context.
-    pushRecent();
   }
 
-  const accessedIds = rows.slice(0, limit).map(r => r.row_id);
+  const accessedIds = rows.map((r) => r.row_id);
+  if (includeMarkers && !staleRefs && options.cwd !== undefined) {
+    staleRefs = findStaleFileRefs(db, accessedIds, options.cwd);
+  }
   if (options.recordAccess !== false) {
     recordAccess(db, accessedIds);
   }
 
-  return rows.slice(0, limit);
+  return { rows, staleRefs };
 }
 
 export interface FormatContextOptions {
