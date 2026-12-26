@@ -419,31 +419,47 @@ test("a replayed Stop cannot recreate a handoff after an explicit clear; a later
   }
 });
 
-test("active Stop captures silently without emitting another continuation", async () => {
+test("active Stop after a reminder captures silently without emitting another continuation", async () => {
   for (const client of ["claude", "codex"] as const) {
     const h = makeHarness({ config: { captureHandoffs: true, captureProposals: true } });
     try {
       h.start(client, `${client}-1`);
       writeFileSync(join(h.repo, "a.ts"), "export const a = 2;\n");
-      const reminder = h.stop(client, `${client}-1`, `I changed a.ts.${fence(handoff("First STOPGOAL1", "s1", "n1"))}`);
+      const reminder = h.stop(client, `${client}-1`, "I changed a.ts.");
       assert.equal(reminder.status, 0, String(reminder.stderr));
       const body = JSON.parse(String(reminder.stdout)) as { decision?: string; reason?: string };
-      assert.equal(body.decision, "block", "the existing one-shot reminder is unchanged");
+      assert.equal(body.decision, "block", "the existing reminder is unchanged");
       assert.match(String(body.reason), /repository changes/);
       assert.match(String(body.reason), /fossel-handoff/);
       assert.match(String(body.reason), /fossel-memory/);
-      assert.equal(savedOnce(h).goal, "First STOPGOAL1");
-      assert.deepEqual(proposals(h), [], "a handoff block alone queues no proposal");
+      assert.deepEqual(handoffs(h), [], "the reminder itself captures nothing");
 
       const activeMessage = fence(handoff("ACTIVEGOAL2", "s2", "n2"));
       const active = h.stop(client, `${client}-1`, activeMessage, { stop_hook_active: true });
       assertCleanStop(active, client);
       assert.doesNotMatch(String(active.stdout) + String(active.stderr), /ACTIVEGOAL2/);
-      assert.deepEqual(handoffs(h).map((row) => row.goal), ["First STOPGOAL1"], "capture never overwrites from an active Stop");
+      assert.equal(savedOnce(h).goal, "ACTIVEGOAL2", "active Stop captures the handoff silently");
+      assert.deepEqual(proposals(h), [], "a handoff block alone queues no proposal");
 
       const activeReplay = h.stop(client, `${client}-1`, activeMessage, { stop_hook_active: true });
       assertCleanStop(activeReplay, client);
-      assert.deepEqual(handoffs(h).map((row) => row.goal), ["First STOPGOAL1"]);
+      assert.deepEqual(handoffs(h).map((row) => row.goal), ["ACTIVEGOAL2"]);
+    } finally { cleanup(h); }
+  }
+});
+
+test("a handoff captured on Stop suppresses the continuation and is never duplicated", async () => {
+  for (const client of ["claude", "codex"] as const) {
+    const h = makeHarness({ config: { captureHandoffs: true } });
+    try {
+      const session = `${client}-capture-silent`;
+      h.start(client, session);
+      writeFileSync(join(h.repo, "a.ts"), "export const a = 22;\n");
+      const message = fence(handoff("SILENTGOAL", "s", "n"));
+      assertCleanStop(h.stop(client, session, message), client);
+      assert.equal(savedOnce(h).goal, "SILENTGOAL");
+      assertCleanStop(h.stop(client, session, message), client);
+      assert.equal(handoffs(h).length, 1, "a replay does not duplicate the captured handoff");
     } finally { cleanup(h); }
   }
 });

@@ -490,7 +490,7 @@ test("capture binds to the exact session checkout even when repository keys coll
   }
 });
 
-test("active Stop after a one-shot reminder captures silently without emitting another continuation", () => {
+test("active Stop after a reminder captures silently without emitting another continuation", () => {
   for (const client of ["claude", "codex"] as const) {
     const h = makeHarness(client);
     try {
@@ -531,12 +531,22 @@ test("active Stop after a one-shot reminder captures silently without emitting a
         fence({ note: `Captured on the reminder Stop ${firstMarker}.` }),
       );
       assert.equal(both.status, 0, String(both.stderr));
-      const bothFirst = JSON.parse(String(both.stdout)) as { decision?: string; reason?: string };
-      assert.equal(bothFirst.decision, "block", "capture must not suppress the existing reminder");
-      assert.match(String(bothFirst.reason), /repository changes/);
+      assert.equal(both.stdout, expectedStopOutput(client), "a Stop that captured its durable proposal needs no continuation");
       assert.ok(
         proposals(h.dbPath).some((row) => row.note === `Captured on the reminder Stop ${firstMarker}.`),
         "the same Stop still queues its proposal",
+      );
+      const replayAfterCapture = h.sendStop(
+        client,
+        bothSession,
+        fence({ note: `Captured on the reminder Stop ${firstMarker}.` }),
+      );
+      assert.equal(replayAfterCapture.status, 0, String(replayAfterCapture.stderr));
+      assert.equal(replayAfterCapture.stdout, expectedStopOutput(client));
+      assert.equal(
+        proposals(h.dbPath).filter((row) => row.note === `Captured on the reminder Stop ${firstMarker}.`).length,
+        1,
+        "replaying the captured Stop does not duplicate the proposal",
       );
     } finally {
       cleanup(h);

@@ -30,6 +30,16 @@ export interface HookSessionState {
   /** SHA-256 keys of handoffs already captured from Stop in this session, so a
    * replayed Stop cannot recreate a handoff the user has since cleared. */
   handoffCaptureKeys?: string[];
+  /** Monotonic count of substantive user prompts; no prompt text is stored. */
+  taskSeq?: number;
+  /** Unix seconds of the latest substantive prompt, for task-scoped activity. */
+  taskStartedAt?: number;
+  /** Task sequence that already delivered a Stop reminder. */
+  lastReminderTaskSeq?: number;
+  /** Bounded number of Stop reminders emitted in a capture-enabled session. */
+  reminderCount?: number;
+  /** Task sequence that already produced a successful capture. */
+  capturedTaskSeq?: number;
   deploymentAnchor?: DeploymentRecallAnchor;
 }
 
@@ -119,6 +129,45 @@ function isState(value: unknown): value is HookSessionState {
 
 /** Most recent handoff replay keys kept per session; see handoff-capture.ts. */
 export const MAX_SESSION_HANDOFF_KEYS = 32;
+/** Most recent proposal replay keys kept per session; see proposal-capture.ts. */
+export const MAX_SESSION_PROPOSAL_KEYS = 64;
+/** Total Stop reminders a capture-enabled session may receive across tasks. */
+export const MAX_CAPTURE_STOP_REMINDERS = 3;
+const MAX_TASK_SEQUENCE = 10_000;
+
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+export function readTaskSeq(state: HookSessionState): number {
+  return Math.min(nonNegativeInt(state.taskSeq) ?? 0, MAX_TASK_SEQUENCE);
+}
+
+export function readTaskStartedAt(state: HookSessionState): number | undefined {
+  return nonNegativeInt(state.taskStartedAt);
+}
+
+export function readLastReminderTaskSeq(state: HookSessionState): number | undefined {
+  return nonNegativeInt(state.lastReminderTaskSeq);
+}
+
+export function readReminderCount(state: HookSessionState): number {
+  return nonNegativeInt(state.reminderCount) ?? 0;
+}
+
+export function readCapturedTaskSeq(state: HookSessionState): number | undefined {
+  return nonNegativeInt(state.capturedTaskSeq);
+}
+
+/** Advance the content-free task counter on a substantive user prompt. */
+export function recordSubstantiveTask(state: HookSessionState, now: number): number {
+  const next = Math.min(readTaskSeq(state) + 1, MAX_TASK_SEQUENCE);
+  state.taskSeq = next;
+  state.taskStartedAt = now;
+  return next;
+}
 
 // A writer holds the lock only for one small read and rename, so a lock older
 // than this belongs to a crashed process and may be broken.
@@ -221,11 +270,16 @@ export function saveHookState(
     mkdirSync(dir, { recursive: true });
     const path = statePath(state.sessionId, state.cwd, dir);
     return withStateLock(path, () => {
-      const onDisk = validKeys(parseState(path, state.sessionId, state.cwd)?.handoffCaptureKeys);
-      const merged = [...new Set([...onDisk, ...validKeys(state.handoffCaptureKeys)])].slice(-MAX_SESSION_HANDOFF_KEYS);
+      const onDiskState = parseState(path, state.sessionId, state.cwd);
+      const onDiskHandoff = validKeys(onDiskState?.handoffCaptureKeys);
+      const onDiskProposal = validKeys(onDiskState?.proposalCaptureKeys);
+      const mergedHandoff = [...new Set([...onDiskHandoff, ...validKeys(state.handoffCaptureKeys)])].slice(-MAX_SESSION_HANDOFF_KEYS);
+      const mergedProposal = [...new Set([...onDiskProposal, ...validKeys(state.proposalCaptureKeys)])].slice(-MAX_SESSION_PROPOSAL_KEYS);
       const next: HookSessionState = { ...state };
-      if (merged.length > 0) next.handoffCaptureKeys = merged;
+      if (mergedHandoff.length > 0) next.handoffCaptureKeys = mergedHandoff;
       else delete next.handoffCaptureKeys;
+      if (mergedProposal.length > 0) next.proposalCaptureKeys = mergedProposal;
+      else delete next.proposalCaptureKeys;
       writeAtomically(path, JSON.stringify(next));
       return true;
     }) ?? false;

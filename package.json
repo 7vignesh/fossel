@@ -57,6 +57,7 @@
     "bench:topic": "tsx bench/topic-recall.ts",
     "bench:topic:check": "tsx bench/topic-recall.ts --check",
     "eval:agentic": "tsx bench/agentic-eval.ts",
+    "eval:capture": "tsx bench/capture-coverage.ts",
     "ci": "npm run typecheck && npm run typecheck:bench && npm run test && npm run build && npm run build:site && npm run smoke"
   },
   "dependencies": {
