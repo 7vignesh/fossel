@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
-import { fetchRepoContext, formatContext } from "../lib/context.js";
-import { findStaleFileRefs, findUnverifiedFileRefs } from "../lib/file-refs.js";
+import { fetchRepoContextWithRefs, formatContext } from "../lib/context.js";
+import { findUnverifiedFileRefs } from "../lib/file-refs.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { fetchSourceAgents } from "../lib/source-agent.js";
 import { takeUpdateNotice } from "../lib/update-notice.js";
@@ -44,20 +44,13 @@ export function registerGetContextTool(server: McpServer): void {
         const resolved = resolveRepoArg(repo, workspace, db, {
           persistAliases: bookkeeping,
         });
-        const rows = fetchRepoContext(db, resolved.canonical, limit, query, {
+        const { rows, staleRefs } = fetchRepoContextWithRefs(db, resolved.canonical, limit, query, {
           tags,
           tagMatch,
           cwd: workspace,
           recordAccess: bookkeeping,
           backfillEmbeddings: bookkeeping,
         });
-        // Flag any memory whose referenced files have changed since it was
-        // written. Fails safe to no advisories outside a git repo.
-        const staleRefs = findStaleFileRefs(
-          db,
-          rows.map((row) => row.row_id),
-          workspace,
-        );
         // Paths a note named that git could not resolve: named, never checked.
         // Reported apart from drift so the two are not read as the same thing.
         const unverifiedRefs = findUnverifiedFileRefs(

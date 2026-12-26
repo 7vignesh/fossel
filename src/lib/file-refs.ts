@@ -12,7 +12,7 @@
  */
 
 import type Database from "better-sqlite3";
-import { changedFiles, fileBlobSha, isGitRepo } from "./git.js";
+import { changedFiles, fileBlobSha, fileBlobShas, isGitRepo } from "./git.js";
 
 /**
  * Placeholder blob sha for a path git could not resolve.
@@ -163,20 +163,13 @@ export function findStaleFileRefs(
   }
 
   const working = changedFiles(cwd);
-  // Cache blob lookups: several memories may reference the same file.
-  const currentSha = new Map<string, string | null>();
+  const currentSha = fileBlobShas(cwd, rows.map((row) => row.path));
 
   for (const row of rows) {
-    let current = currentSha.get(row.path);
-    if (current === undefined) {
-      current = fileBlobSha(cwd, row.path);
-      currentSha.set(row.path, current);
-    }
-
     // Drift = the committed content changed since the memory was written, or the
-    // file is dirty in the working tree right now. A file deleted since (current
-    // is null) also counts as drift.
-    const committedChanged = current !== row.blob_sha;
+    // file is dirty in the working tree right now. A missing blob in a
+    // successful batch means the file was deleted.
+    const committedChanged = currentSha !== null && currentSha.get(row.path) !== row.blob_sha;
     const dirty = working.has(row.path);
     if (!committedChanged && !dirty) {
       continue;

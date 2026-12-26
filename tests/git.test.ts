@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import {
   changedFiles,
   fileBlobSha,
+  fileBlobShas,
   headSha,
   gitChangeSince,
   gitSnapshot,
@@ -71,6 +72,17 @@ test("headSha, fileBlobSha, changedFiles fail safe outside a repo", () => {
   assert.equal(headSha(dir), null);
   assert.equal(fileBlobSha(dir, "src/index.ts"), null);
   assert.deepEqual(changedFiles(dir), new Set());
+});
+
+test("fileBlobShas batches distinct paths and distinguishes missing files from errors", { skip: !GIT_AVAILABLE }, () => {
+  assert.equal(fileBlobShas(dir, ["a.ts"]), null);
+  initRepo();
+  commitFile("src/a b.ts", "hello", "initial");
+  const path = ".\\src\\a b.ts";
+  const sha = fileBlobSha(dir, path);
+  assert.ok(sha);
+  assert.deepEqual(fileBlobShas(dir, [path, "missing.ts", path]), new Map([[path, sha]]));
+  assert.equal(fileBlobShas(dir, ["a\nb.ts"]), null);
 });
 
 test("fileBlobSha of a nonexistent path in a real repo is null", { skip: !GIT_AVAILABLE }, () => {

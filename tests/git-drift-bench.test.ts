@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { fetchRepoContext } from "../src/lib/context.js";
+import { closeDb, initDb } from "../src/db/client.js";
+import { registerGetContextTool } from "../src/tools/get-context.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { DRIFT_CANDIDATES, fetchRepoContext, fetchRepoContextWithRefs } from "../src/lib/context.js";
 import { DEFAULT_DRIFT_WEIGHT } from "../src/lib/fusion.js";
 import {
   DRIFT_STATES,
@@ -165,6 +169,74 @@ test("drift ranking does not move non-contested categories", { skip: !GIT }, () 
       assert.equal(on[category].mrr, off[category].mrr, `${category} MRR must not change`);
     }
     assert.equal(on.contested.mrr, 1);
+  } finally {
+    ingest.cleanup();
+  }
+});
+
+test("get_context shares one drift check for ranking, pinned and recent markers", { skip: !GIT }, async (t) => {
+  const ingest = ingestDrift(DATASET);
+  const previous = process.env.FOSSEL_WORKSPACE;
+  try {
+    process.env.FOSSEL_WORKSPACE = ingest.dir;
+    const db = initDb(join(ingest.dir, "memory.db"));
+    const pinned = DATASET.memories.find((m) => m.drift === "deleted")!;
+    db.prepare("UPDATE memories SET pinned = 1 WHERE rowid = ?").run(ingest.keyToRowId.get(pinned.key));
+    type Handler = (args: object) => Promise<{ content: { text: string }[] }>;
+    let run: Handler | undefined;
+    registerGetContextTool({
+      registerTool: (_name: string, _config: object, handler: Handler) => { run = handler; },
+    } as unknown as McpServer);
+    assert.ok(run);
+
+    const spawn = t.mock.method(childProcess, "spawnSync");
+    syncBuiltinESMExports();
+    const query = DATASET.queries.find((q) => q.id === "q-contested-worker")!.query;
+    const result = await run({ repo: DATASET.repo, query, limit: 50, format: "text" });
+    const text = result.content[0].text;
+    for (const memory of DATASET.memories.filter((m) => m.drift !== "unchanged")) {
+      assert.ok(text.includes(`may be stale: ${memory.file}`), memory.key);
+    }
+    const git = spawn.mock.calls.filter(({ arguments: args }) => args[0] === "git");
+    assert.equal(git.filter(({ arguments: args }) => args[1]?.[0] === "status").length, 1);
+    // Repo identity may be resolved separately on the first call.
+    const blobs = git.filter(({ arguments: [, args] }) =>
+      args?.[0] === "cat-file" || (args?.[0] === "rev-parse" && args[1]?.startsWith("HEAD:")),
+    );
+    assert.equal(blobs.length, 1);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (previous === undefined) delete process.env.FOSSEL_WORKSPACE;
+    else process.env.FOSSEL_WORKSPACE = previous;
+    closeDb();
+    ingest.cleanup();
+  }
+});
+
+test("drift outside the ranking window gets a marker but no bonus", { skip: !GIT }, () => {
+  const limit = DRIFT_CANDIDATES + 1;
+  const ingest = ingestDrift({
+    name: "ranking window",
+    repo: DATASET.repo,
+    files: { "shared.ts": "initial" },
+    memories: Array.from({ length: limit }, (_, i) => ({
+      key: String(i), file: "shared.ts", note: `scheduler ${i} shared.ts`, drift: "unchanged" as const,
+    })),
+    queries: [],
+  });
+  try {
+    const { db, dir: cwd } = ingest;
+    const options = { cwd, recordAccess: false };
+    const before = fetchRepoContext(db, DATASET.repo, limit, "scheduler", options);
+    assert.equal(before.length, limit);
+    const last = before[limit - 1].row_id;
+    db.prepare("UPDATE memory_file_refs SET blob_sha = ? WHERE memory_rowid = ?").run("0".repeat(40), last);
+    const { rows, staleRefs } = fetchRepoContextWithRefs(db, DATASET.repo, limit, "scheduler", {
+      ...options, driftWeight: 1,
+    });
+    assert.ok(staleRefs?.has(last));
+    assert.deepEqual(rows, before);
   } finally {
     ingest.cleanup();
   }
