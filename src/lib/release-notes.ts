@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "3.4.0": {
+    highlight:
+      "opt-in agentic memory: fossel init --agentic, repository handoffs (fossel handoff, get_handoff, save_handoff), Stop-hook handoff capture, topic-aware recall, and reviewed correction proposals with history/retire in fossel inspect",
+    refreshConfigs: false,
+  },
   "3.3.0": {
     highlight:
       "fossel inspect adds proposal-history [n] and revise <id> <new note>; edit pending proposals and approve separately, with stale previews requiring reload and reconfirm",
