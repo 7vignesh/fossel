@@ -13,15 +13,16 @@ import { piAgentDir } from "./pi-extension.js";
  * Malformed files are skipped with a warning rather than rewritten.
  */
 
-export type McpClient = "claude" | "codex" | "pi" | "cursor";
+export type McpClient = "claude" | "codex" | "pi" | "cursor" | "kiro";
 
-export const MCP_CLIENTS: McpClient[] = ["claude", "codex", "pi", "cursor"];
+export const MCP_CLIENTS: McpClient[] = ["claude", "codex", "pi", "cursor", "kiro"];
 
 const CLIENT_LABELS: Record<McpClient, string> = {
   claude: "Claude Code",
   codex: "Codex CLI",
   pi: "Pi",
   cursor: "Cursor",
+  kiro: "Kiro",
 };
 
 export interface McpInstallOptions {
@@ -67,6 +68,7 @@ export function detectMcpClients(
   if (any(codexHome(home, env), join(cwd, ".codex"))) found.push("codex");
   if (any(piAgentDir(home, env), join(cwd, ".pi"))) found.push("pi");
   if (any(join(home, ".cursor"), join(cwd, ".cursor"))) found.push("cursor");
+  if (any(join(home, ".kiro"), join(cwd, ".kiro"))) found.push("kiro");
   return found;
 }
 
@@ -86,13 +88,15 @@ export function mcpConfigPath(
       return global ? join(piAgentDir(home, options.env ?? process.env), "mcp.json") : join(cwd, ".pi", "mcp.json");
     case "cursor":
       return global ? join(home, ".cursor", "mcp.json") : join(cwd, ".cursor", "mcp.json");
+    case "kiro":
+      return global ? join(home, ".kiro", "settings", "mcp.json") : join(cwd, ".kiro", "settings", "mcp.json");
   }
 }
 
 /**
  * The launch command for one client. Claude Code and Codex spawn without a
  * shell, so on Windows `npx` (really `npx.cmd`) needs a `cmd /c` wrapper.
- * Cursor and Pi resolve `.cmd` shims themselves.
+ * Cursor, Pi and Kiro resolve `.cmd` shims themselves.
  */
 export function serverCommand(
   client: McpClient,

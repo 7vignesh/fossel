@@ -425,7 +425,7 @@ test("README cleanup guard removes only a positively identified disposable root"
 });
 
 test("every page names the same clients for init --global and doctor", () => {
-  assert.deepEqual([...MCP_CLIENTS].sort(), ["claude", "codex", "cursor", "pi"]);
+  assert.deepEqual([...MCP_CLIENTS].sort(), ["claude", "codex", "cursor", "kiro", "pi"]);
   for (const [name, text] of [
     ["docs/cli", docsCli],
     ["docs/index", docsHome],

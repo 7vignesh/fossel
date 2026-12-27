@@ -38,7 +38,8 @@ test("detects harnesses from their home and project footprints", () => {
   mkdirSync(join(home, ".codex"));
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
   mkdirSync(join(cwd, ".cursor"));
-  assert.deepEqual(detectMcpClients(cwd, home, {}), ["claude", "codex", "pi", "cursor"]);
+  mkdirSync(join(cwd, ".kiro"));
+  assert.deepEqual(detectMcpClients(cwd, home, {}), ["claude", "codex", "pi", "cursor", "kiro"]);
 });
 
 test("CODEX_HOME moves Codex detection and its global config", () => {
@@ -51,9 +52,9 @@ test("CODEX_HOME moves Codex detection and its global config", () => {
 });
 
 test("workspace install writes project configs for every client, and a rerun is byte-identical", () => {
-  const clients = ["claude", "codex", "pi", "cursor"] as const;
+  const clients = ["claude", "codex", "pi", "cursor", "kiro"] as const;
   const first = installMcpConfigs({ cwd, homeDir: home, clients: [...clients], platform: "linux" });
-  assert.equal(first.registered.length, 4);
+  assert.equal(first.registered.length, 5);
   assert.deepEqual(first.warnings, []);
 
   assert.deepEqual(json(join(cwd, ".mcp.json")), {
@@ -65,14 +66,15 @@ test("workspace install writes project configs for every client, and a rerun is 
     env: { FOSSEL_WORKSPACE: "${workspaceFolder}" },
   });
   assert.deepEqual(json(join(cwd, ".pi", "mcp.json")).mcpServers.fossel, { command: "npx", args: ["-y", "fossel"] });
+  assert.deepEqual(json(join(cwd, ".kiro", "settings", "mcp.json")).mcpServers.fossel, { command: "npx", args: ["-y", "fossel"] });
   assert.equal(read(join(cwd, ".codex", "config.toml")), `${renderCodexTable("linux")}\n`);
   assert.equal(readdirSync(home).length, 0, "a workspace install never writes to home");
 
-  const snapshot = () => ["/.mcp.json", "/.cursor/mcp.json", "/.pi/mcp.json", "/.codex/config.toml"].map((p) => read(cwd + p));
+  const snapshot = () => ["/.mcp.json", "/.cursor/mcp.json", "/.pi/mcp.json", "/.kiro/settings/mcp.json", "/.codex/config.toml"].map((p) => read(cwd + p));
   const before = snapshot();
   const second = installMcpConfigs({ cwd, homeDir: home, clients: [...clients], platform: "linux" });
   assert.deepEqual(second.registered, []);
-  assert.equal(second.present.length, 4);
+  assert.equal(second.present.length, 5);
   assert.deepEqual(snapshot(), before);
 });
 
@@ -236,8 +238,12 @@ test("fossel init end to end: detects harnesses, wires MCP + rules, and a second
   // --hooks adds hook files (and Kiro steering for the new .kiro/), then is stable too.
   assert.equal(runInitCli(["--hooks"]).status, 0);
   const third = runInitCli(["--hooks"]);
-  assert.doesNotMatch(third.stdout, /Registered|Updated Fossel agent guidance|Installed Fossel hooks/);
+  assert.match(third.stdout, /Registered the Fossel MCP server in Kiro /, "Kiro is detected once .kiro exists and gets its MCP config");
+  assert.doesNotMatch(third.stdout, /Updated Fossel agent guidance|Installed Fossel hooks/);
   assert.deepEqual(files(), before);
+  assert.ok(existsSync(join(cwd, ".kiro", "settings", "mcp.json")));
+  const fourth = runInitCli(["--hooks"]);
+  assert.doesNotMatch(fourth.stdout, /Registered|Updated Fossel agent guidance|Installed Fossel hooks/);
   assert.equal(readFileSync(join(home, ".claude.json"), "utf8"), "{}", "home untouched without --global");
 });
 

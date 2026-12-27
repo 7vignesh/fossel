@@ -207,6 +207,16 @@ export function proposalCaptureEnabled(checkoutCwd: string): boolean {
 }
 
 /** Guidance appended to a capture-enabled Stop reminder. */
+export function stopKiroProposalGuidance(mode: "direct" | "reviewed" = "direct"): string {
+  return [
+    "Kiro CLI automatic Stop-hook proposal capture is unavailable because Kiro's Stop event payload has no assistant final message; Fossel does not read transcripts or invent assistant text.",
+    mode === "reviewed"
+      ? 'Repository write policy is "reviewed": direct MCP memory writes are refused. If the MCP `propose_memory` tool is available, queue durable facts or corrections for review in `fossel inspect`; if it is unavailable, skip capture and let the user add them with the local `fossel` CLI.'
+      : "If the MCP `propose_memory` tool is available, queue durable facts or corrections for review in `fossel inspect`; if the MCP `remember` tool is available, you may use it as usual for durable facts. When neither tool is available, skip capture and let the user add them with the local `fossel` CLI.",
+    "Do not emit an uncaptured fenced marker block: Kiro CLI Stop hooks cannot capture it. Type, tags and corrections are optional; never include secrets. If this was one-off task work, progress, a plan or has nothing durable to save, skip it.",
+  ].join("\n");
+}
+
 export function stopProposalGuidance(mode: "direct" | "reviewed" = "direct"): string {
   return [
     "Proposal capture is enabled for this repository. If this work established a durable repo fact (a convention, decision, correction, non-obvious root cause/fix or constraint likely to matter again), propose one for explicit user review in `fossel inspect`:",
