@@ -380,6 +380,79 @@ safely and fall back to hashed vectors; `tests/external-embedder.test.ts`,
 `tests/embedder-batch.test.ts` and `tests/neural-hybrid-eval.test.ts` pin those
 behaviors.
 
+## Semantic-aware topic eligibility evaluation (`npm run bench:semantic-topic`, #295)
+
+`bench/datasets/semantic-topic.json` adds 12 negative/abstention prompts (4
+train / 8 eval) across short, vague, off-topic and shared-vocabulary categories
+(one train and two eval negatives per category). Positive paraphrase,
+identifier, multilingual and hard-negative queries reuse the fixed held-out
+split from `bench/datasets/neural-hybrid.json` (72 memories; 8 train / 24 eval
+queries; 6 eval queries per positive category). For each candidate system and
+policy, the runner reports recall, precision, false-positive injection rate,
+negative abstention, hard-negative decoy rejection, exact-identifier,
+paraphrase and multilingual recall, mean context size and latency.
+
+The runner compares the shipped lexical overlap gate (`selectTopicRecallRows`)
+with a confidence-aware gate (`selectSemanticTopicRows`):
+
+1. drop session-shown rows;
+2. if the prompt contains identifier-shaped tokens (snake_case, camelCase,
+   hyphenated/CLI flags, function calls, filenames/paths), select only candidates
+   containing the exact token and abstain on a miss;
+3. otherwise accept vector candidates at or above a cosine threshold, and
+   optionally abstain when the top candidate's lead over the runner-up is below
+   a margin.
+
+Candidate order is preserved, output stays capped at three memories and the
+2,500-character bounded context; the gate never reranks. Threshold candidates
+(0.05–0.80) and margin candidates (0–0.20, 80 combinations) are calibrated on
+the 12 train samples only; eval labels are never read during calibration.
+
+Committed run (warm model cache, CPU-only; candidate uses a separate production
+`vectorSearch` call to read cosine scores, so external latency includes two
+embedder process spawns per query):
+
+| System | Threshold / margin | Retrieval p50 (ms) | Candidate total p50 (ms) | Recall (shipped → candidate) | Precision | Exact ID | Paraphrase | FP injection | Neg. abstain | Hard-neg. reject | Mean context chars |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| lexical | n/a | 1.06 | n/a | 20.8% → n/a | 45.5% → n/a | 83.3% → n/a | 0.0% → n/a | 15.6% → n/a | 100.0% → n/a | 83.3% → n/a | 116.7 → n/a |
+| hashed-hybrid | 0.25 / 0.05 | 1.86 | 2.63 | 20.8% → 25.0% | 45.5% → 35.3% | 83.3% → 100.0% | 0.0% → 0.0% | 15.6% → 12.5% | 100.0% → 87.5% | 79.2% → 100.0% | 116.7 → 213.0 |
+| neural-hybrid-minilm | 0.50 / 0 | 534.70 | 1059.52 | 20.8% → 45.8% | 45.5% → 61.1% | 83.3% → 100.0% | 0.0% → 33.3% | 15.6% → 18.8% | 100.0% → 100.0% | 83.3% → 79.2% | 115.8 → 250.8 |
+| neural-hybrid-multilingual | 0.65 / 0 | 2143.82 | 4287.17 | 20.8% → 29.2% | 45.5% → 77.8% | 83.3% → 100.0% | 0.0% → 0.0% | 15.6% → 6.3% | 100.0% → 100.0% | 79.2% → 91.7% | 116.7 → 164.9 |
+
+Topic-recall replay over non-rollback scenarios (18 scenarios, 36 later-prompt
+steps) starts from the shipped first-step deliveries and reports recalled notes,
+unwanted notes and silent-correct steps: shipped 23 / 3 / 11 of 12 for every
+system; candidate hashed-hybrid 22 / 12 / 9, MiniLM 23 / 0 / 12 and
+multilingual 20 / 0 / 12. Safeguards verify session dedupe, the three-memory
+cap, the 2,500-character cap, repository and pending-proposal isolation, exact
+identifier decoy rejection and stale/revised decoy evaluation. The existing
+default topic-recall benchmark matches its committed snapshot and no baseline
+snapshot is modified.
+
+**Decision: no-go for a runtime or default retrieval change.** No candidate met
+the bar (no held-out recall regression, at least 5 percentage points lower
+false-positive injection, a paraphrase gain, preserved exact identifier, negative
+abstention and hard-negative rejection, and no replay degradation). The hashed
+candidate lost abstention and exploded replay unwanted notes (3 → 12); MiniLM
+gained paraphrase recall but increased false-positive injection (15.6% → 18.8%)
+and lowered hard-negative rejection (83.3% → 79.2%) while doubling latency;
+multilingual MiniLM reduced false-positive injection (15.6% → 6.3%) but gained
+no paraphrase recall and dropped replay recall (23 → 20) at ~2.1 s per query
+before the extra score lookup. Default retrieval stays dependency-free and
+unchanged; exact identifiers, session dedupe and bounded context already hold in
+the shipped path.
+
+**Limits.** The dataset is synthetic and small (24 held-out positive queries and
+8 held-out negatives; one query is several points within a category). Only 12
+train samples calibrate the grid, eval negatives have two queries per category,
+and the external embedder spawns a process per query. The replay excludes
+`rollback-followup` because that fallback path is separate and pinned by
+existing tests. Scores are read via a second `vectorSearch` call in the
+benchmark rather than surfaced by `fetchRepoContext`, so candidate latency is an
+upper bound. `bench/results/semantic-topic.json` records the full metrics, and
+`tests/semantic-topic-eval.test.ts` pins the schema, safeguards, training-only
+calibration metadata and no-go evidence; wall-clock fields are not snapshot-checked.
+
 ## Adding a benchmark case
 
 A retrieval change only counts if the numbers support it, and the numbers come from the

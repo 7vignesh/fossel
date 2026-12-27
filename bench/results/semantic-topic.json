@@ -1,0 +1,3692 @@
+{
+  "generatedBy": "npm run bench:semantic-topic",
+  "generatedAt": "2026-12-27T23:23:08.097Z",
+  "dataset": {
+    "name": "semantic-topic",
+    "version": 1,
+    "positiveDataset": {
+      "name": "neural-hybrid",
+      "version": 1,
+      "memories": 72,
+      "queries": 32,
+      "trainQueries": 8,
+      "evalQueries": 24,
+      "categories": [
+        "hard-negative",
+        "identifier",
+        "multilingual",
+        "paraphrase"
+      ]
+    },
+    "negatives": 12,
+    "trainNegatives": 4,
+    "evalNegatives": 8,
+    "negativeCategories": [
+      "off-topic",
+      "shared-vocabulary",
+      "short",
+      "vague"
+    ],
+    "synthetic": true,
+    "splitPolicy": "Fixed train/eval split in both datasets; threshold and margin are calibrated on train only and eval is never read during calibration."
+  },
+  "method": {
+    "candidatePolicy": "Exact identifier lexical branch OR cosine threshold with optional top1-top2 abstain margin; preserves candidate order, session dedupe, max 3 memories and 2500-char bounded context.",
+    "thresholdCandidates": [
+      0.05,
+      0.1,
+      0.15,
+      0.2,
+      0.25,
+      0.3,
+      0.35,
+      0.4,
+      0.45,
+      0.5,
+      0.55,
+      0.6,
+      0.65,
+      0.7,
+      0.75,
+      0.8
+    ],
+    "marginCandidates": [
+      0,
+      0.02,
+      0.05,
+      0.1,
+      0.2
+    ],
+    "calibrationMetric": "train micro F1, then fewer false-positive rows, fewer false-positive queries, more negative abstentions, more decoy rejections, smaller margin, higher threshold",
+    "fusionWeight": 0.8,
+    "vectorScoreAccess": "fetchRepoContext candidates plus a separate production vectorSearch call to read cosine scores; external candidate latency therefore includes two embedder process spawns per query",
+    "replayExcludedCategories": [
+      "rollback-followup"
+    ],
+    "existingDefaultBenchmarkMatchesSnapshot": true,
+    "defaultRetrievalChanged": false,
+    "baselineSnapshotsModified": false,
+    "liveGenerativeModelCalled": false,
+    "tokenSavingsEstimated": false
+  },
+  "existingDefaultBenchmark": {
+    "generatedBy": "npm run bench:topic",
+    "later": {
+      "steps": 45,
+      "expectedNotes": 28,
+      "recalledNotes": 26,
+      "missedNotes": 1,
+      "alreadyShownNotes": 1,
+      "unwantedNotes": 3,
+      "silentSteps": 19,
+      "silentCorrect": 18,
+      "ok": 42
+    },
+    "matchesCommittedSnapshot": true
+  },
+  "environment": {
+    "node": "v22.23.2",
+    "os": "linux 5.10.134-18.0.15.lifsea8.x86_64 x64",
+    "cpu": "Intel(R) Xeon(R) Platinum",
+    "logicalCores": 4,
+    "memoryGb": 7.5,
+    "sqlite": "3.53.0"
+  },
+  "safeguards": {
+    "sessionDedupe": true,
+    "maxMemoriesBounded": true,
+    "textLimitBounded": true,
+    "repositoryIsolation": true,
+    "pendingProposalIsolation": true,
+    "exactIdentifierDecoyRejection": true,
+    "staleRevisedDecoysEvaluated": true,
+    "details": {
+      "sessionDedupe": "shown row id excluded before semantic eligibility",
+      "maxMemoriesBounded": "selection capped at 3 memories",
+      "textLimitBounded": "formatted context capped at 2500 chars and marked truncated",
+      "repositoryIsolation": "fetchRepoContext only returned rows from the requested repo",
+      "pendingProposalIsolation": "pending proposal marker never appeared in fetchRepoContext candidates",
+      "exactIdentifierDecoyRejection": "exact identifier branch selected the matching sibling, not the stale decoy",
+      "staleRevisedDecoysEvaluated": "every neural-hybrid positive query carries a labelled stale/revised hard-negative decoy; rejection is scored in hardNegativeRejectionRate"
+    }
+  },
+  "decision": {
+    "decision": "no-go",
+    "scope": "no runtime or default retrieval change",
+    "rationale": [
+      "no candidate system met the held-out false-positive, paraphrase, safety and replay bar",
+      "hashed-hybrid: held-out recall 20.8% -> 25.0%; paraphrase 0.0% -> 0.0%",
+      "hashed-hybrid: held-out false-positive injection 15.6% -> 12.5%; negative abstention 100.0% -> 87.5%",
+      "hashed-hybrid: held-out exact identifier 83.3% -> 100.0%; hard-negative rejection 79.2% -> 100.0%",
+      "hashed-hybrid: topic-recall replay recalled 23 -> 22, unwanted 3 -> 12, silent correct 11 -> 9",
+      "hashed-hybrid: failed checks: paraphrase_gain, false_positive_reduced_at_least_5pp, negative_abstention_preserved, replay_no_degradation",
+      "neural-hybrid-minilm: held-out recall 20.8% -> 45.8%; paraphrase 0.0% -> 33.3%",
+      "neural-hybrid-minilm: held-out false-positive injection 15.6% -> 18.8%; negative abstention 100.0% -> 100.0%",
+      "neural-hybrid-minilm: held-out exact identifier 83.3% -> 100.0%; hard-negative rejection 83.3% -> 79.2%",
+      "neural-hybrid-minilm: topic-recall replay recalled 23 -> 23, unwanted 3 -> 0, silent correct 11 -> 12",
+      "neural-hybrid-minilm: candidate requires the optional external embedder path and local model cache",
+      "neural-hybrid-minilm: failed checks: false_positive_reduced_at_least_5pp, hard_negative_preserved",
+      "neural-hybrid-multilingual: held-out recall 20.8% -> 29.2%; paraphrase 0.0% -> 0.0%",
+      "neural-hybrid-multilingual: held-out false-positive injection 15.6% -> 6.3%; negative abstention 100.0% -> 100.0%",
+      "neural-hybrid-multilingual: held-out exact identifier 83.3% -> 100.0%; hard-negative rejection 79.2% -> 91.7%",
+      "neural-hybrid-multilingual: topic-recall replay recalled 23 -> 20, unwanted 3 -> 0, silent correct 11 -> 12",
+      "neural-hybrid-multilingual: candidate requires the optional external embedder path and local model cache",
+      "neural-hybrid-multilingual: failed checks: paraphrase_gain, replay_no_degradation"
+    ],
+    "systems": [
+      {
+        "id": "hashed-hybrid",
+        "label": "Fossel hybrid (FTS5 + hashed vectors, weight 0.8)",
+        "passes": false,
+        "checks": {
+          "recall_no_regression": true,
+          "exact_identifier_preserved": true,
+          "paraphrase_gain": false,
+          "false_positive_reduced_at_least_5pp": false,
+          "hard_negative_preserved": true,
+          "negative_abstention_preserved": false,
+          "replay_no_degradation": false
+        },
+        "notes": [
+          "held-out recall 20.8% -> 25.0%; paraphrase 0.0% -> 0.0%",
+          "held-out false-positive injection 15.6% -> 12.5%; negative abstention 100.0% -> 87.5%",
+          "held-out exact identifier 83.3% -> 100.0%; hard-negative rejection 79.2% -> 100.0%",
+          "topic-recall replay recalled 23 -> 22, unwanted 3 -> 12, silent correct 11 -> 9",
+          "failed checks: paraphrase_gain, false_positive_reduced_at_least_5pp, negative_abstention_preserved, replay_no_degradation"
+        ]
+      },
+      {
+        "id": "neural-hybrid-minilm",
+        "label": "Fossel hybrid + MiniLM (external embedder)",
+        "passes": false,
+        "checks": {
+          "recall_no_regression": true,
+          "exact_identifier_preserved": true,
+          "paraphrase_gain": true,
+          "false_positive_reduced_at_least_5pp": false,
+          "hard_negative_preserved": false,
+          "negative_abstention_preserved": true,
+          "replay_no_degradation": true
+        },
+        "notes": [
+          "held-out recall 20.8% -> 45.8%; paraphrase 0.0% -> 33.3%",
+          "held-out false-positive injection 15.6% -> 18.8%; negative abstention 100.0% -> 100.0%",
+          "held-out exact identifier 83.3% -> 100.0%; hard-negative rejection 83.3% -> 79.2%",
+          "topic-recall replay recalled 23 -> 23, unwanted 3 -> 0, silent correct 11 -> 12",
+          "candidate requires the optional external embedder path and local model cache",
+          "failed checks: false_positive_reduced_at_least_5pp, hard_negative_preserved"
+        ]
+      },
+      {
+        "id": "neural-hybrid-multilingual",
+        "label": "Fossel hybrid + multilingual MiniLM (external embedder)",
+        "passes": false,
+        "checks": {
+          "recall_no_regression": true,
+          "exact_identifier_preserved": true,
+          "paraphrase_gain": false,
+          "false_positive_reduced_at_least_5pp": true,
+          "hard_negative_preserved": true,
+          "negative_abstention_preserved": true,
+          "replay_no_degradation": false
+        },
+        "notes": [
+          "held-out recall 20.8% -> 29.2%; paraphrase 0.0% -> 0.0%",
+          "held-out false-positive injection 15.6% -> 6.3%; negative abstention 100.0% -> 100.0%",
+          "held-out exact identifier 83.3% -> 100.0%; hard-negative rejection 79.2% -> 91.7%",
+          "topic-recall replay recalled 23 -> 20, unwanted 3 -> 0, silent correct 11 -> 12",
+          "candidate requires the optional external embedder path and local model cache",
+          "failed checks: paraphrase_gain, replay_no_degradation"
+        ]
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "lexical",
+      "label": "Fossel lexical (no vectors, shipped gate baseline)",
+      "embedder": {
+        "kind": "lexical",
+        "model": null,
+        "license": null,
+        "licenseSource": null,
+        "vectorDim": null,
+        "vectorWeight": null
+      },
+      "storage": {
+        "vectorRows": 0,
+        "vectorDim": null,
+        "modelCacheBytes": 0,
+        "modelCacheMb": 0
+      },
+      "calibration": null,
+      "latencyMs": {
+        "evalQueries": 32,
+        "retrieval": {
+          "n": 32,
+          "p50": 1.056,
+          "p95": 1.623,
+          "mean": 1.056,
+          "min": 0.461,
+          "max": 2.007
+        },
+        "scoreLookup": null,
+        "shippedGate": {
+          "n": 32,
+          "p50": 0.138,
+          "p95": 0.313,
+          "mean": 0.124,
+          "min": 0.004,
+          "max": 0.341
+        },
+        "candidateGate": null,
+        "shippedTotal": {
+          "n": 32,
+          "p50": 1.178,
+          "p95": 1.795,
+          "mean": 1.18,
+          "min": 0.465,
+          "max": 2.32
+        },
+        "candidateTotal": null,
+        "replayCollectionMs": 31.4
+      },
+      "eval": {
+        "shipped": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 5,
+          "recall": 0.2083,
+          "relevantSelected": 5,
+          "selectedRows": 11,
+          "precision": 0.4545,
+          "falsePositiveInjectionCount": 5,
+          "falsePositiveInjectionRate": 0.1563,
+          "falsePositiveRows": 6,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 4,
+          "hardNegativeRejectionRate": 0.8333,
+          "negativeAbstentionRate": 1,
+          "positiveAbstentionRate": 0.7917,
+          "exactIdentifierRecall": 0.8333,
+          "paraphraseRecall": 0,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 116.66,
+            "p50Chars": 0,
+            "maxChars": 862,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 5,
+              "recall": 0.8333,
+              "relevantSelected": 5,
+              "selectedRows": 11,
+              "precision": 0.4545,
+              "falsePositiveInjectionCount": 5,
+              "falsePositiveInjectionRate": 0.8333,
+              "falsePositiveRows": 6,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 4,
+              "hardNegativeRejectionRate": 0.3333,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.1667
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            }
+          }
+        },
+        "candidate": null
+      },
+      "replay": {
+        "excludedCategories": [
+          "rollback-followup"
+        ],
+        "shipped": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 23,
+          "missedNotes": 2,
+          "alreadyShownNotes": 1,
+          "unwantedNotes": 3,
+          "silentSteps": 12,
+          "silentCorrect": 11,
+          "okSteps": 32
+        },
+        "candidate": null
+      },
+      "evalCases": [
+        {
+          "id": "p-eval-01",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "expectedKeys": [
+            "p03"
+          ],
+          "hardNegativeKeys": [
+            "d-p03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "p-eval-02",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "expectedKeys": [
+            "p04"
+          ],
+          "hardNegativeKeys": [
+            "d-p04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "p-eval-03",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "expectedKeys": [
+            "p05"
+          ],
+          "hardNegativeKeys": [
+            "d-p05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "p-eval-04",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "When does the lookup index get refreshed without taking search offline?",
+          "expectedKeys": [
+            "p06"
+          ],
+          "hardNegativeKeys": [
+            "d-p06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "p-eval-05",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are unsent email alerts delivered in bulk, and what happens to messages that keep failing?",
+          "expectedKeys": [
+            "p07"
+          ],
+          "hardNegativeKeys": [
+            "d-p07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "p-eval-06",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "expectedKeys": [
+            "p08"
+          ],
+          "hardNegativeKeys": [
+            "d-p08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "i-eval-01",
+          "source": "positive",
+          "category": "identifier",
+          "query": "PAY_WEBHOOK_SIG_V2",
+          "expectedKeys": [
+            "i03"
+          ],
+          "hardNegativeKeys": [
+            "d-i03"
+          ],
+          "shippedSelectedKeys": [
+            "i03",
+            "d-i03"
+          ],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "i-eval-02",
+          "source": "positive",
+          "category": "identifier",
+          "query": "--settlement-batch-size",
+          "expectedKeys": [
+            "i04"
+          ],
+          "hardNegativeKeys": [
+            "d-i04"
+          ],
+          "shippedSelectedKeys": [
+            "i04",
+            "d-i04"
+          ],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "i-eval-03",
+          "source": "positive",
+          "category": "identifier",
+          "query": "ERR_CARD_EXPIRED_17",
+          "expectedKeys": [
+            "i05"
+          ],
+          "hardNegativeKeys": [
+            "d-i05"
+          ],
+          "shippedSelectedKeys": [
+            "i05",
+            "d-i05"
+          ],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "i-eval-04",
+          "source": "positive",
+          "category": "identifier",
+          "query": "buildInvoiceManifest()",
+          "expectedKeys": [
+            "i06"
+          ],
+          "hardNegativeKeys": [
+            "d-i06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "i-eval-05",
+          "source": "positive",
+          "category": "identifier",
+          "query": "LEDGER_DB_POOL_MAX",
+          "expectedKeys": [
+            "i07"
+          ],
+          "hardNegativeKeys": [
+            "d-i07"
+          ],
+          "shippedSelectedKeys": [
+            "i07",
+            "d-i07"
+          ],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "i-eval-06",
+          "source": "positive",
+          "category": "identifier",
+          "query": "RETRY_AFTER_SECONDS",
+          "expectedKeys": [
+            "i08"
+          ],
+          "hardNegativeKeys": [
+            "d-i08"
+          ],
+          "shippedSelectedKeys": [
+            "i08",
+            "d-p01",
+            "p01"
+          ],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "m-eval-01",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+          "expectedKeys": [
+            "m03"
+          ],
+          "hardNegativeKeys": [
+            "d-m03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "m-eval-02",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+          "expectedKeys": [
+            "m04"
+          ],
+          "hardNegativeKeys": [
+            "d-m04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "m-eval-03",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "expectedKeys": [
+            "m05"
+          ],
+          "hardNegativeKeys": [
+            "d-m05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "m-eval-04",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "expectedKeys": [
+            "m06"
+          ],
+          "hardNegativeKeys": [
+            "d-m06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "m-eval-05",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Perché il rilascio rifiuta immagini con un tag che cambia continuamente?",
+          "expectedKeys": [
+            "m07"
+          ],
+          "hardNegativeKeys": [
+            "d-m07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "m-eval-06",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+          "expectedKeys": [
+            "m08"
+          ],
+          "hardNegativeKeys": [
+            "d-m08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "h-eval-01",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "expectedKeys": [
+            "h03"
+          ],
+          "hardNegativeKeys": [
+            "d-h03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "h-eval-02",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "expectedKeys": [
+            "h04"
+          ],
+          "hardNegativeKeys": [
+            "d-h04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "h-eval-03",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "expectedKeys": [
+            "h05"
+          ],
+          "hardNegativeKeys": [
+            "d-h05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "h-eval-04",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What key controls access to stored database snapshots, and how long do they remain available?",
+          "expectedKeys": [
+            "h06"
+          ],
+          "hardNegativeKeys": [
+            "d-h06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "h-eval-05",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What happens to current users and pending invitations after a team goes over its allowed member count?",
+          "expectedKeys": [
+            "h07"
+          ],
+          "hardNegativeKeys": [
+            "d-h07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "h-eval-06",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which actions are tracked in the compliance history?",
+          "expectedKeys": [
+            "h08"
+          ],
+          "hardNegativeKeys": [
+            "d-h08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-short-eval-01",
+          "source": "negative",
+          "category": "short",
+          "query": "HTTP 401",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-short-eval-02",
+          "source": "negative",
+          "category": "short",
+          "query": "Postgres pool",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-vague-eval-01",
+          "source": "negative",
+          "category": "vague",
+          "query": "Summarize what we discussed",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-vague-eval-02",
+          "source": "negative",
+          "category": "vague",
+          "query": "And how do we undo it if it goes wrong?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-offtopic-eval-01",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "What is the weather in Paris tomorrow?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-offtopic-eval-02",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "Who won the 1998 World Cup final?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-shared-eval-01",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "How many production release candidates did the mobile team ship last quarter?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        },
+        {
+          "id": "neg-shared-eval-02",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "Can the mobile team follow the design checklist before launch?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": null
+        }
+      ],
+      "notes": [
+        "Baseline: shipped lexical overlap gate over fetchRepoContext with embeddings off; semantic candidate is not applicable without vectors.",
+        "Topic-recall replay includes non-rollback scenarios; rollback-followup is a separate unchanged fallback path pinned by existing tests.",
+        "coldStartMs=13.6; indexBuildMs=4; dbSizeKb=204"
+      ]
+    },
+    {
+      "id": "hashed-hybrid",
+      "label": "Fossel hybrid (FTS5 + hashed vectors, weight 0.8)",
+      "embedder": {
+        "kind": "hashed",
+        "model": null,
+        "license": null,
+        "licenseSource": null,
+        "vectorDim": 256,
+        "vectorWeight": 0.8
+      },
+      "storage": {
+        "vectorRows": 72,
+        "vectorDim": 256,
+        "modelCacheBytes": 0,
+        "modelCacheMb": 0
+      },
+      "calibration": {
+        "threshold": 0.25,
+        "margin": 0.05,
+        "score": {
+          "tp": 3,
+          "fp": 3,
+          "fn": 5,
+          "precision": 0.5,
+          "recall": 0.375,
+          "f1": 0.4286,
+          "falsePositiveQueries": 2,
+          "negativeAbstentions": 3,
+          "decoyRejections": 7
+        },
+        "gridSize": 80,
+        "calibratedOn": "train",
+        "splitSize": 12
+      },
+      "latencyMs": {
+        "evalQueries": 32,
+        "retrieval": {
+          "n": 32,
+          "p50": 1.862,
+          "p95": 3.284,
+          "mean": 1.978,
+          "min": 0.76,
+          "max": 3.981
+        },
+        "scoreLookup": {
+          "n": 32,
+          "p50": 0.752,
+          "p95": 1.261,
+          "mean": 0.848,
+          "min": 0.082,
+          "max": 3.324
+        },
+        "shippedGate": {
+          "n": 32,
+          "p50": 0.144,
+          "p95": 0.272,
+          "mean": 0.15,
+          "min": 0.004,
+          "max": 0.345
+        },
+        "candidateGate": {
+          "n": 32,
+          "p50": 0.02,
+          "p95": 0.112,
+          "mean": 0.032,
+          "min": 0.006,
+          "max": 0.181
+        },
+        "shippedTotal": {
+          "n": 32,
+          "p50": 1.931,
+          "p95": 3.428,
+          "mean": 2.127,
+          "min": 0.773,
+          "max": 4.149
+        },
+        "candidateTotal": {
+          "n": 32,
+          "p50": 2.632,
+          "p95": 5.064,
+          "mean": 2.857,
+          "min": 1.024,
+          "max": 5.178
+        },
+        "replayCollectionMs": 40.1
+      },
+      "eval": {
+        "shipped": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 5,
+          "recall": 0.2083,
+          "relevantSelected": 5,
+          "selectedRows": 11,
+          "precision": 0.4545,
+          "falsePositiveInjectionCount": 5,
+          "falsePositiveInjectionRate": 0.1563,
+          "falsePositiveRows": 6,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 5,
+          "hardNegativeRejectionRate": 0.7917,
+          "negativeAbstentionRate": 1,
+          "positiveAbstentionRate": 0.7917,
+          "exactIdentifierRecall": 0.8333,
+          "paraphraseRecall": 0,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 116.66,
+            "p50Chars": 0,
+            "maxChars": 862,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 5,
+              "recall": 0.8333,
+              "relevantSelected": 5,
+              "selectedRows": 11,
+              "precision": 0.4545,
+              "falsePositiveInjectionCount": 5,
+              "falsePositiveInjectionRate": 0.8333,
+              "falsePositiveRows": 6,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 5,
+              "hardNegativeRejectionRate": 0.1667,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.1667
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            }
+          }
+        },
+        "candidate": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 6,
+          "recall": 0.25,
+          "relevantSelected": 6,
+          "selectedRows": 17,
+          "precision": 0.3529,
+          "falsePositiveInjectionCount": 4,
+          "falsePositiveInjectionRate": 0.125,
+          "falsePositiveRows": 11,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 0,
+          "hardNegativeRejectionRate": 1,
+          "negativeAbstentionRate": 0.875,
+          "positiveAbstentionRate": 0.625,
+          "exactIdentifierRecall": 1,
+          "paraphraseRecall": 0,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 213,
+            "p50Chars": 0,
+            "maxChars": 909,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 6,
+              "precision": 0,
+              "falsePositiveInjectionCount": 2,
+              "falsePositiveInjectionRate": 0.3333,
+              "falsePositiveRows": 6,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.6667
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 6,
+              "recall": 1,
+              "relevantSelected": 6,
+              "selectedRows": 6,
+              "precision": 1,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 2,
+              "precision": 0,
+              "falsePositiveInjectionCount": 1,
+              "falsePositiveInjectionRate": 0.1667,
+              "falsePositiveRows": 2,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.8333
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 3,
+              "precision": 0,
+              "falsePositiveInjectionCount": 1,
+              "falsePositiveInjectionRate": 0.5,
+              "falsePositiveRows": 3,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 0.5,
+              "positiveAbstentionRate": 0
+            }
+          }
+        }
+      },
+      "replay": {
+        "excludedCategories": [
+          "rollback-followup"
+        ],
+        "shipped": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 23,
+          "missedNotes": 2,
+          "alreadyShownNotes": 1,
+          "unwantedNotes": 3,
+          "silentSteps": 12,
+          "silentCorrect": 11,
+          "okSteps": 32
+        },
+        "candidate": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 22,
+          "missedNotes": 4,
+          "alreadyShownNotes": 0,
+          "unwantedNotes": 12,
+          "silentSteps": 12,
+          "silentCorrect": 9,
+          "okSteps": 24
+        }
+      },
+      "evalCases": [
+        {
+          "id": "p-eval-01",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "expectedKeys": [
+            "p03"
+          ],
+          "hardNegativeKeys": [
+            "d-p03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-02",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "expectedKeys": [
+            "p04"
+          ],
+          "hardNegativeKeys": [
+            "d-p04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-m04",
+            "m04"
+          ]
+        },
+        {
+          "id": "p-eval-03",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "expectedKeys": [
+            "p05"
+          ],
+          "hardNegativeKeys": [
+            "d-p05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-04",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "When does the lookup index get refreshed without taking search offline?",
+          "expectedKeys": [
+            "p06"
+          ],
+          "hardNegativeKeys": [
+            "d-p06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-05",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are unsent email alerts delivered in bulk, and what happens to messages that keep failing?",
+          "expectedKeys": [
+            "p07"
+          ],
+          "hardNegativeKeys": [
+            "d-p07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-06",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "expectedKeys": [
+            "p08"
+          ],
+          "hardNegativeKeys": [
+            "d-p08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "i-eval-01",
+          "source": "positive",
+          "category": "identifier",
+          "query": "PAY_WEBHOOK_SIG_V2",
+          "expectedKeys": [
+            "i03"
+          ],
+          "hardNegativeKeys": [
+            "d-i03"
+          ],
+          "shippedSelectedKeys": [
+            "i03",
+            "d-i03"
+          ],
+          "candidateSelectedKeys": [
+            "i03"
+          ]
+        },
+        {
+          "id": "i-eval-02",
+          "source": "positive",
+          "category": "identifier",
+          "query": "--settlement-batch-size",
+          "expectedKeys": [
+            "i04"
+          ],
+          "hardNegativeKeys": [
+            "d-i04"
+          ],
+          "shippedSelectedKeys": [
+            "i04",
+            "d-i04"
+          ],
+          "candidateSelectedKeys": [
+            "i04"
+          ]
+        },
+        {
+          "id": "i-eval-03",
+          "source": "positive",
+          "category": "identifier",
+          "query": "ERR_CARD_EXPIRED_17",
+          "expectedKeys": [
+            "i05"
+          ],
+          "hardNegativeKeys": [
+            "d-i05"
+          ],
+          "shippedSelectedKeys": [
+            "i05",
+            "d-i05"
+          ],
+          "candidateSelectedKeys": [
+            "i05"
+          ]
+        },
+        {
+          "id": "i-eval-04",
+          "source": "positive",
+          "category": "identifier",
+          "query": "buildInvoiceManifest()",
+          "expectedKeys": [
+            "i06"
+          ],
+          "hardNegativeKeys": [
+            "d-i06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "i06"
+          ]
+        },
+        {
+          "id": "i-eval-05",
+          "source": "positive",
+          "category": "identifier",
+          "query": "LEDGER_DB_POOL_MAX",
+          "expectedKeys": [
+            "i07"
+          ],
+          "hardNegativeKeys": [
+            "d-i07"
+          ],
+          "shippedSelectedKeys": [
+            "i07",
+            "d-i07"
+          ],
+          "candidateSelectedKeys": [
+            "i07"
+          ]
+        },
+        {
+          "id": "i-eval-06",
+          "source": "positive",
+          "category": "identifier",
+          "query": "RETRY_AFTER_SECONDS",
+          "expectedKeys": [
+            "i08"
+          ],
+          "hardNegativeKeys": [
+            "d-i08"
+          ],
+          "shippedSelectedKeys": [
+            "i08",
+            "p01",
+            "d-i08"
+          ],
+          "candidateSelectedKeys": [
+            "i08"
+          ]
+        },
+        {
+          "id": "m-eval-01",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+          "expectedKeys": [
+            "m03"
+          ],
+          "hardNegativeKeys": [
+            "d-m03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-02",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+          "expectedKeys": [
+            "m04"
+          ],
+          "hardNegativeKeys": [
+            "d-m04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-03",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "expectedKeys": [
+            "m05"
+          ],
+          "hardNegativeKeys": [
+            "d-m05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-04",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "expectedKeys": [
+            "m06"
+          ],
+          "hardNegativeKeys": [
+            "d-m06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-05",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Perché il rilascio rifiuta immagini con un tag che cambia continuamente?",
+          "expectedKeys": [
+            "m07"
+          ],
+          "hardNegativeKeys": [
+            "d-m07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-06",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+          "expectedKeys": [
+            "m08"
+          ],
+          "hardNegativeKeys": [
+            "d-m08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-01",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "expectedKeys": [
+            "h03"
+          ],
+          "hardNegativeKeys": [
+            "d-h03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "h02",
+            "d-h02",
+            "i05"
+          ]
+        },
+        {
+          "id": "h-eval-02",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "expectedKeys": [
+            "h04"
+          ],
+          "hardNegativeKeys": [
+            "d-h04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-03",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "expectedKeys": [
+            "h05"
+          ],
+          "hardNegativeKeys": [
+            "d-h05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-04",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What key controls access to stored database snapshots, and how long do they remain available?",
+          "expectedKeys": [
+            "h06"
+          ],
+          "hardNegativeKeys": [
+            "d-h06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-05",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What happens to current users and pending invitations after a team goes over its allowed member count?",
+          "expectedKeys": [
+            "h07"
+          ],
+          "hardNegativeKeys": [
+            "d-h07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-06",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which actions are tracked in the compliance history?",
+          "expectedKeys": [
+            "h08"
+          ],
+          "hardNegativeKeys": [
+            "d-h08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-m01",
+            "m03",
+            "f05"
+          ]
+        },
+        {
+          "id": "neg-short-eval-01",
+          "source": "negative",
+          "category": "short",
+          "query": "HTTP 401",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-short-eval-02",
+          "source": "negative",
+          "category": "short",
+          "query": "Postgres pool",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-vague-eval-01",
+          "source": "negative",
+          "category": "vague",
+          "query": "Summarize what we discussed",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-vague-eval-02",
+          "source": "negative",
+          "category": "vague",
+          "query": "And how do we undo it if it goes wrong?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "i02",
+            "d-i02",
+            "i06"
+          ]
+        },
+        {
+          "id": "neg-offtopic-eval-01",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "What is the weather in Paris tomorrow?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-offtopic-eval-02",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "Who won the 1998 World Cup final?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-shared-eval-01",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "How many production release candidates did the mobile team ship last quarter?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-shared-eval-02",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "Can the mobile team follow the design checklist before launch?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        }
+      ],
+      "notes": [
+        "Built-in feature-hashed vectors (256 dim, shipped vector weight 0.8); threshold and margin calibrated on train split only.",
+        "Topic-recall replay includes non-rollback scenarios; rollback-followup is a separate unchanged fallback path pinned by existing tests.",
+        "coldStartMs=11.9; indexBuildMs=14.9; dbSizeKb=300"
+      ]
+    },
+    {
+      "id": "neural-hybrid-minilm",
+      "label": "Fossel hybrid + MiniLM (external embedder)",
+      "embedder": {
+        "kind": "external",
+        "model": "Xenova/all-MiniLM-L6-v2",
+        "license": "Apache-2.0",
+        "licenseSource": "https://huggingface.co/Xenova/all-MiniLM-L6-v2",
+        "vectorDim": 384,
+        "vectorWeight": 0.8
+      },
+      "storage": {
+        "vectorRows": 72,
+        "vectorDim": 384,
+        "modelCacheBytes": 23685047,
+        "modelCacheMb": 22.6
+      },
+      "calibration": {
+        "threshold": 0.5,
+        "margin": 0,
+        "score": {
+          "tp": 4,
+          "fp": 2,
+          "fn": 4,
+          "precision": 0.6667,
+          "recall": 0.5,
+          "f1": 0.5714,
+          "falsePositiveQueries": 2,
+          "negativeAbstentions": 4,
+          "decoyRejections": 6
+        },
+        "gridSize": 80,
+        "calibratedOn": "train",
+        "splitSize": 12
+      },
+      "latencyMs": {
+        "evalQueries": 32,
+        "retrieval": {
+          "n": 32,
+          "p50": 534.704,
+          "p95": 602.095,
+          "mean": 537.587,
+          "min": 471.441,
+          "max": 618.456
+        },
+        "scoreLookup": {
+          "n": 32,
+          "p50": 525.35,
+          "p95": 588.164,
+          "mean": 530.182,
+          "min": 470.74,
+          "max": 626.302
+        },
+        "shippedGate": {
+          "n": 32,
+          "p50": 0.142,
+          "p95": 0.247,
+          "mean": 0.143,
+          "min": 0.003,
+          "max": 0.347
+        },
+        "candidateGate": {
+          "n": 32,
+          "p50": 0.012,
+          "p95": 0.089,
+          "mean": 0.021,
+          "min": 0.005,
+          "max": 0.171
+        },
+        "shippedTotal": {
+          "n": 32,
+          "p50": 534.884,
+          "p95": 602.237,
+          "mean": 537.729,
+          "min": 471.688,
+          "max": 618.461
+        },
+        "candidateTotal": {
+          "n": 32,
+          "p50": 1059.519,
+          "p95": 1163.461,
+          "mean": 1067.79,
+          "min": 981.23,
+          "max": 1178.15
+        },
+        "replayCollectionMs": 28777.9
+      },
+      "eval": {
+        "shipped": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 5,
+          "recall": 0.2083,
+          "relevantSelected": 5,
+          "selectedRows": 11,
+          "precision": 0.4545,
+          "falsePositiveInjectionCount": 5,
+          "falsePositiveInjectionRate": 0.1563,
+          "falsePositiveRows": 6,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 4,
+          "hardNegativeRejectionRate": 0.8333,
+          "negativeAbstentionRate": 1,
+          "positiveAbstentionRate": 0.7917,
+          "exactIdentifierRecall": 0.8333,
+          "paraphraseRecall": 0,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 115.78,
+            "p50Chars": 0,
+            "maxChars": 834,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 5,
+              "recall": 0.8333,
+              "relevantSelected": 5,
+              "selectedRows": 11,
+              "precision": 0.4545,
+              "falsePositiveInjectionCount": 5,
+              "falsePositiveInjectionRate": 0.8333,
+              "falsePositiveRows": 6,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 4,
+              "hardNegativeRejectionRate": 0.3333,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.1667
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            }
+          }
+        },
+        "candidate": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 11,
+          "recall": 0.4583,
+          "relevantSelected": 11,
+          "selectedRows": 18,
+          "precision": 0.6111,
+          "falsePositiveInjectionCount": 6,
+          "falsePositiveInjectionRate": 0.1875,
+          "falsePositiveRows": 7,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 5,
+          "hardNegativeRejectionRate": 0.7917,
+          "negativeAbstentionRate": 1,
+          "positiveAbstentionRate": 0.5,
+          "exactIdentifierRecall": 1,
+          "paraphraseRecall": 0.3333,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 250.78,
+            "p50Chars": 0,
+            "maxChars": 810,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 3,
+              "recall": 0.5,
+              "relevantSelected": 3,
+              "selectedRows": 8,
+              "precision": 0.375,
+              "falsePositiveInjectionCount": 4,
+              "falsePositiveInjectionRate": 0.6667,
+              "falsePositiveRows": 5,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 3,
+              "hardNegativeRejectionRate": 0.5,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.3333
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 6,
+              "recall": 1,
+              "relevantSelected": 6,
+              "selectedRows": 6,
+              "precision": 1,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 2,
+              "recall": 0.3333,
+              "relevantSelected": 2,
+              "selectedRows": 4,
+              "precision": 0.5,
+              "falsePositiveInjectionCount": 2,
+              "falsePositiveInjectionRate": 0.3333,
+              "falsePositiveRows": 2,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 2,
+              "hardNegativeRejectionRate": 0.6667,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.6667
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            }
+          }
+        }
+      },
+      "replay": {
+        "excludedCategories": [
+          "rollback-followup"
+        ],
+        "shipped": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 23,
+          "missedNotes": 2,
+          "alreadyShownNotes": 1,
+          "unwantedNotes": 3,
+          "silentSteps": 12,
+          "silentCorrect": 11,
+          "okSteps": 32
+        },
+        "candidate": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 23,
+          "missedNotes": 3,
+          "alreadyShownNotes": 0,
+          "unwantedNotes": 0,
+          "silentSteps": 12,
+          "silentCorrect": 12,
+          "okSteps": 33
+        }
+      },
+      "evalCases": [
+        {
+          "id": "p-eval-01",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "expectedKeys": [
+            "p03"
+          ],
+          "hardNegativeKeys": [
+            "d-p03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-02",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "expectedKeys": [
+            "p04"
+          ],
+          "hardNegativeKeys": [
+            "d-p04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-03",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "expectedKeys": [
+            "p05"
+          ],
+          "hardNegativeKeys": [
+            "d-p05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-04",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "When does the lookup index get refreshed without taking search offline?",
+          "expectedKeys": [
+            "p06"
+          ],
+          "hardNegativeKeys": [
+            "d-p06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-p06",
+            "p06"
+          ]
+        },
+        {
+          "id": "p-eval-05",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are unsent email alerts delivered in bulk, and what happens to messages that keep failing?",
+          "expectedKeys": [
+            "p07"
+          ],
+          "hardNegativeKeys": [
+            "d-p07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "p07",
+            "d-p07"
+          ]
+        },
+        {
+          "id": "p-eval-06",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "expectedKeys": [
+            "p08"
+          ],
+          "hardNegativeKeys": [
+            "d-p08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "i-eval-01",
+          "source": "positive",
+          "category": "identifier",
+          "query": "PAY_WEBHOOK_SIG_V2",
+          "expectedKeys": [
+            "i03"
+          ],
+          "hardNegativeKeys": [
+            "d-i03"
+          ],
+          "shippedSelectedKeys": [
+            "i03",
+            "d-i03"
+          ],
+          "candidateSelectedKeys": [
+            "i03"
+          ]
+        },
+        {
+          "id": "i-eval-02",
+          "source": "positive",
+          "category": "identifier",
+          "query": "--settlement-batch-size",
+          "expectedKeys": [
+            "i04"
+          ],
+          "hardNegativeKeys": [
+            "d-i04"
+          ],
+          "shippedSelectedKeys": [
+            "i04",
+            "d-i04"
+          ],
+          "candidateSelectedKeys": [
+            "i04"
+          ]
+        },
+        {
+          "id": "i-eval-03",
+          "source": "positive",
+          "category": "identifier",
+          "query": "ERR_CARD_EXPIRED_17",
+          "expectedKeys": [
+            "i05"
+          ],
+          "hardNegativeKeys": [
+            "d-i05"
+          ],
+          "shippedSelectedKeys": [
+            "i05",
+            "d-i05"
+          ],
+          "candidateSelectedKeys": [
+            "i05"
+          ]
+        },
+        {
+          "id": "i-eval-04",
+          "source": "positive",
+          "category": "identifier",
+          "query": "buildInvoiceManifest()",
+          "expectedKeys": [
+            "i06"
+          ],
+          "hardNegativeKeys": [
+            "d-i06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "i06"
+          ]
+        },
+        {
+          "id": "i-eval-05",
+          "source": "positive",
+          "category": "identifier",
+          "query": "LEDGER_DB_POOL_MAX",
+          "expectedKeys": [
+            "i07"
+          ],
+          "hardNegativeKeys": [
+            "d-i07"
+          ],
+          "shippedSelectedKeys": [
+            "i07",
+            "d-i07"
+          ],
+          "candidateSelectedKeys": [
+            "i07"
+          ]
+        },
+        {
+          "id": "i-eval-06",
+          "source": "positive",
+          "category": "identifier",
+          "query": "RETRY_AFTER_SECONDS",
+          "expectedKeys": [
+            "i08"
+          ],
+          "hardNegativeKeys": [
+            "d-i08"
+          ],
+          "shippedSelectedKeys": [
+            "i08",
+            "d-p01",
+            "h02"
+          ],
+          "candidateSelectedKeys": [
+            "i08"
+          ]
+        },
+        {
+          "id": "m-eval-01",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+          "expectedKeys": [
+            "m03"
+          ],
+          "hardNegativeKeys": [
+            "d-m03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-02",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+          "expectedKeys": [
+            "m04"
+          ],
+          "hardNegativeKeys": [
+            "d-m04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-03",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "expectedKeys": [
+            "m05"
+          ],
+          "hardNegativeKeys": [
+            "d-m05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-04",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "expectedKeys": [
+            "m06"
+          ],
+          "hardNegativeKeys": [
+            "d-m06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-05",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Perché il rilascio rifiuta immagini con un tag che cambia continuamente?",
+          "expectedKeys": [
+            "m07"
+          ],
+          "hardNegativeKeys": [
+            "d-m07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-06",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+          "expectedKeys": [
+            "m08"
+          ],
+          "hardNegativeKeys": [
+            "d-m08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-01",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "expectedKeys": [
+            "h03"
+          ],
+          "hardNegativeKeys": [
+            "d-h03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "h02",
+            "d-h02"
+          ]
+        },
+        {
+          "id": "h-eval-02",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "expectedKeys": [
+            "h04"
+          ],
+          "hardNegativeKeys": [
+            "d-h04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-03",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "expectedKeys": [
+            "h05"
+          ],
+          "hardNegativeKeys": [
+            "d-h05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-h05",
+            "h05"
+          ]
+        },
+        {
+          "id": "h-eval-04",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What key controls access to stored database snapshots, and how long do they remain available?",
+          "expectedKeys": [
+            "h06"
+          ],
+          "hardNegativeKeys": [
+            "d-h06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-h06",
+            "h06"
+          ]
+        },
+        {
+          "id": "h-eval-05",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What happens to current users and pending invitations after a team goes over its allowed member count?",
+          "expectedKeys": [
+            "h07"
+          ],
+          "hardNegativeKeys": [
+            "d-h07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-h07",
+            "h07"
+          ]
+        },
+        {
+          "id": "h-eval-06",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which actions are tracked in the compliance history?",
+          "expectedKeys": [
+            "h08"
+          ],
+          "hardNegativeKeys": [
+            "d-h08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-short-eval-01",
+          "source": "negative",
+          "category": "short",
+          "query": "HTTP 401",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-short-eval-02",
+          "source": "negative",
+          "category": "short",
+          "query": "Postgres pool",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-vague-eval-01",
+          "source": "negative",
+          "category": "vague",
+          "query": "Summarize what we discussed",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-vague-eval-02",
+          "source": "negative",
+          "category": "vague",
+          "query": "And how do we undo it if it goes wrong?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-offtopic-eval-01",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "What is the weather in Paris tomorrow?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-offtopic-eval-02",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "Who won the 1998 World Cup final?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-shared-eval-01",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "How many production release candidates did the mobile team ship last quarter?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-shared-eval-02",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "Can the mobile team follow the design checklist before launch?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        }
+      ],
+      "notes": [
+        "Model Xenova/all-MiniLM-L6-v2, q8 via examples/embedder-transformers.mjs; 384 dimensions; license Apache-2.0; vector weight fixed at 0.8.",
+        "Score lookup calls production vectorSearch separately from fetchRepoContext, so external candidate latency includes two embedder process spawns per query and is an upper bound.",
+        "Topic-recall replay includes non-rollback scenarios; rollback-followup is a separate unchanged fallback path pinned by existing tests.",
+        "coldStartMs=586.9; indexBuildMs=2248.2; dbSizeKb=348"
+      ]
+    },
+    {
+      "id": "neural-hybrid-multilingual",
+      "label": "Fossel hybrid + multilingual MiniLM (external embedder)",
+      "embedder": {
+        "kind": "external",
+        "model": "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
+        "license": "Apache-2.0 (inherited from base sentence-transformers model; Xenova conversion card omits a license field)",
+        "licenseSource": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        "vectorDim": 384,
+        "vectorWeight": 0.8
+      },
+      "storage": {
+        "vectorRows": 72,
+        "vectorDim": 384,
+        "modelCacheBytes": 135392208,
+        "modelCacheMb": 129.1
+      },
+      "calibration": {
+        "threshold": 0.65,
+        "margin": 0,
+        "score": {
+          "tp": 4,
+          "fp": 1,
+          "fn": 4,
+          "precision": 0.8,
+          "recall": 0.5,
+          "f1": 0.6154,
+          "falsePositiveQueries": 1,
+          "negativeAbstentions": 4,
+          "decoyRejections": 7
+        },
+        "gridSize": 80,
+        "calibratedOn": "train",
+        "splitSize": 12
+      },
+      "latencyMs": {
+        "evalQueries": 32,
+        "retrieval": {
+          "n": 32,
+          "p50": 2143.82,
+          "p95": 2215.471,
+          "mean": 2155.045,
+          "min": 2054.7,
+          "max": 2559.499
+        },
+        "scoreLookup": {
+          "n": 32,
+          "p50": 2135.153,
+          "p95": 2268.672,
+          "mean": 2142.544,
+          "min": 2033.578,
+          "max": 2270.565
+        },
+        "shippedGate": {
+          "n": 32,
+          "p50": 0.146,
+          "p95": 0.333,
+          "mean": 0.162,
+          "min": 0.004,
+          "max": 0.444
+        },
+        "candidateGate": {
+          "n": 32,
+          "p50": 0.014,
+          "p95": 0.031,
+          "mean": 0.019,
+          "min": 0.005,
+          "max": 0.167
+        },
+        "shippedTotal": {
+          "n": 32,
+          "p50": 2143.948,
+          "p95": 2215.797,
+          "mean": 2155.207,
+          "min": 2054.87,
+          "max": 2559.655
+        },
+        "candidateTotal": {
+          "n": 32,
+          "p50": 4287.166,
+          "p95": 4412.777,
+          "mean": 4297.608,
+          "min": 4122.285,
+          "max": 4761.966
+        },
+        "replayCollectionMs": 116321.2
+      },
+      "eval": {
+        "shipped": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 5,
+          "recall": 0.2083,
+          "relevantSelected": 5,
+          "selectedRows": 11,
+          "precision": 0.4545,
+          "falsePositiveInjectionCount": 5,
+          "falsePositiveInjectionRate": 0.1563,
+          "falsePositiveRows": 6,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 5,
+          "hardNegativeRejectionRate": 0.7917,
+          "negativeAbstentionRate": 1,
+          "positiveAbstentionRate": 0.7917,
+          "exactIdentifierRecall": 0.8333,
+          "paraphraseRecall": 0,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 116.66,
+            "p50Chars": 0,
+            "maxChars": 862,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 5,
+              "recall": 0.8333,
+              "relevantSelected": 5,
+              "selectedRows": 11,
+              "precision": 0.4545,
+              "falsePositiveInjectionCount": 5,
+              "falsePositiveInjectionRate": 0.8333,
+              "falsePositiveRows": 6,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 5,
+              "hardNegativeRejectionRate": 0.1667,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.1667
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 1
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            }
+          }
+        },
+        "candidate": {
+          "queries": 32,
+          "positiveQueries": 24,
+          "negativeQueries": 8,
+          "targetHits": 7,
+          "recall": 0.2917,
+          "relevantSelected": 7,
+          "selectedRows": 9,
+          "precision": 0.7778,
+          "falsePositiveInjectionCount": 2,
+          "falsePositiveInjectionRate": 0.0625,
+          "falsePositiveRows": 2,
+          "hardNegativeQueries": 24,
+          "decoySelectedQueries": 2,
+          "hardNegativeRejectionRate": 0.9167,
+          "negativeAbstentionRate": 1,
+          "positiveAbstentionRate": 0.625,
+          "exactIdentifierRecall": 1,
+          "paraphraseRecall": 0,
+          "multilingualRecall": 0,
+          "contextSize": {
+            "meanChars": 164.94,
+            "p50Chars": 0,
+            "maxChars": 639,
+            "truncatedQueries": 0
+          },
+          "byPositiveCategory": {
+            "hard-negative": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 1,
+              "recall": 0.1667,
+              "relevantSelected": 1,
+              "selectedRows": 1,
+              "precision": 1,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.8333
+            },
+            "identifier": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 6,
+              "recall": 1,
+              "relevantSelected": 6,
+              "selectedRows": 6,
+              "precision": 1,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 1,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0
+            },
+            "multilingual": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 1,
+              "precision": 0,
+              "falsePositiveInjectionCount": 1,
+              "falsePositiveInjectionRate": 0.1667,
+              "falsePositiveRows": 1,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 1,
+              "hardNegativeRejectionRate": 0.8333,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.8333
+            },
+            "paraphrase": {
+              "queries": 6,
+              "positiveQueries": 6,
+              "negativeQueries": 0,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 1,
+              "precision": 0,
+              "falsePositiveInjectionCount": 1,
+              "falsePositiveInjectionRate": 0.1667,
+              "falsePositiveRows": 1,
+              "hardNegativeQueries": 6,
+              "decoySelectedQueries": 1,
+              "hardNegativeRejectionRate": 0.8333,
+              "negativeAbstentionRate": 0,
+              "positiveAbstentionRate": 0.8333
+            }
+          },
+          "byNegativeCategory": {
+            "off-topic": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "shared-vocabulary": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "short": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            },
+            "vague": {
+              "queries": 2,
+              "positiveQueries": 0,
+              "negativeQueries": 2,
+              "targetHits": 0,
+              "recall": 0,
+              "relevantSelected": 0,
+              "selectedRows": 0,
+              "precision": 0,
+              "falsePositiveInjectionCount": 0,
+              "falsePositiveInjectionRate": 0,
+              "falsePositiveRows": 0,
+              "hardNegativeQueries": 0,
+              "decoySelectedQueries": 0,
+              "hardNegativeRejectionRate": 0,
+              "negativeAbstentionRate": 1,
+              "positiveAbstentionRate": 0
+            }
+          }
+        }
+      },
+      "replay": {
+        "excludedCategories": [
+          "rollback-followup"
+        ],
+        "shipped": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 23,
+          "missedNotes": 2,
+          "alreadyShownNotes": 1,
+          "unwantedNotes": 3,
+          "silentSteps": 12,
+          "silentCorrect": 11,
+          "okSteps": 32
+        },
+        "candidate": {
+          "scenarios": 18,
+          "steps": 36,
+          "expectedNotes": 26,
+          "recalledNotes": 20,
+          "missedNotes": 6,
+          "alreadyShownNotes": 0,
+          "unwantedNotes": 0,
+          "silentSteps": 12,
+          "silentCorrect": 12,
+          "okSteps": 30
+        }
+      },
+      "evalCases": [
+        {
+          "id": "p-eval-01",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "expectedKeys": [
+            "p03"
+          ],
+          "hardNegativeKeys": [
+            "d-p03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-02",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "expectedKeys": [
+            "p04"
+          ],
+          "hardNegativeKeys": [
+            "d-p04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-03",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "expectedKeys": [
+            "p05"
+          ],
+          "hardNegativeKeys": [
+            "d-p05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-04",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "When does the lookup index get refreshed without taking search offline?",
+          "expectedKeys": [
+            "p06"
+          ],
+          "hardNegativeKeys": [
+            "d-p06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-p06"
+          ]
+        },
+        {
+          "id": "p-eval-05",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "How are unsent email alerts delivered in bulk, and what happens to messages that keep failing?",
+          "expectedKeys": [
+            "p07"
+          ],
+          "hardNegativeKeys": [
+            "d-p07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "p-eval-06",
+          "source": "positive",
+          "category": "paraphrase",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "expectedKeys": [
+            "p08"
+          ],
+          "hardNegativeKeys": [
+            "d-p08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "i-eval-01",
+          "source": "positive",
+          "category": "identifier",
+          "query": "PAY_WEBHOOK_SIG_V2",
+          "expectedKeys": [
+            "i03"
+          ],
+          "hardNegativeKeys": [
+            "d-i03"
+          ],
+          "shippedSelectedKeys": [
+            "i03",
+            "d-i03"
+          ],
+          "candidateSelectedKeys": [
+            "i03"
+          ]
+        },
+        {
+          "id": "i-eval-02",
+          "source": "positive",
+          "category": "identifier",
+          "query": "--settlement-batch-size",
+          "expectedKeys": [
+            "i04"
+          ],
+          "hardNegativeKeys": [
+            "d-i04"
+          ],
+          "shippedSelectedKeys": [
+            "i04",
+            "d-i04"
+          ],
+          "candidateSelectedKeys": [
+            "i04"
+          ]
+        },
+        {
+          "id": "i-eval-03",
+          "source": "positive",
+          "category": "identifier",
+          "query": "ERR_CARD_EXPIRED_17",
+          "expectedKeys": [
+            "i05"
+          ],
+          "hardNegativeKeys": [
+            "d-i05"
+          ],
+          "shippedSelectedKeys": [
+            "i05",
+            "d-i05"
+          ],
+          "candidateSelectedKeys": [
+            "i05"
+          ]
+        },
+        {
+          "id": "i-eval-04",
+          "source": "positive",
+          "category": "identifier",
+          "query": "buildInvoiceManifest()",
+          "expectedKeys": [
+            "i06"
+          ],
+          "hardNegativeKeys": [
+            "d-i06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "i06"
+          ]
+        },
+        {
+          "id": "i-eval-05",
+          "source": "positive",
+          "category": "identifier",
+          "query": "LEDGER_DB_POOL_MAX",
+          "expectedKeys": [
+            "i07"
+          ],
+          "hardNegativeKeys": [
+            "d-i07"
+          ],
+          "shippedSelectedKeys": [
+            "i07",
+            "d-i07"
+          ],
+          "candidateSelectedKeys": [
+            "i07"
+          ]
+        },
+        {
+          "id": "i-eval-06",
+          "source": "positive",
+          "category": "identifier",
+          "query": "RETRY_AFTER_SECONDS",
+          "expectedKeys": [
+            "i08"
+          ],
+          "hardNegativeKeys": [
+            "d-i08"
+          ],
+          "shippedSelectedKeys": [
+            "i08",
+            "p01",
+            "d-i08"
+          ],
+          "candidateSelectedKeys": [
+            "i08"
+          ]
+        },
+        {
+          "id": "m-eval-01",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+          "expectedKeys": [
+            "m03"
+          ],
+          "hardNegativeKeys": [
+            "d-m03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "d-m03"
+          ]
+        },
+        {
+          "id": "m-eval-02",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+          "expectedKeys": [
+            "m04"
+          ],
+          "hardNegativeKeys": [
+            "d-m04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-03",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "expectedKeys": [
+            "m05"
+          ],
+          "hardNegativeKeys": [
+            "d-m05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-04",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "expectedKeys": [
+            "m06"
+          ],
+          "hardNegativeKeys": [
+            "d-m06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-05",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "Perché il rilascio rifiuta immagini con un tag che cambia continuamente?",
+          "expectedKeys": [
+            "m07"
+          ],
+          "hardNegativeKeys": [
+            "d-m07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "m-eval-06",
+          "source": "positive",
+          "category": "multilingual",
+          "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+          "expectedKeys": [
+            "m08"
+          ],
+          "hardNegativeKeys": [
+            "d-m08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-01",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "expectedKeys": [
+            "h03"
+          ],
+          "hardNegativeKeys": [
+            "d-h03"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-02",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "expectedKeys": [
+            "h04"
+          ],
+          "hardNegativeKeys": [
+            "d-h04"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-03",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "expectedKeys": [
+            "h05"
+          ],
+          "hardNegativeKeys": [
+            "d-h05"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-04",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What key controls access to stored database snapshots, and how long do they remain available?",
+          "expectedKeys": [
+            "h06"
+          ],
+          "hardNegativeKeys": [
+            "d-h06"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": [
+            "h06"
+          ]
+        },
+        {
+          "id": "h-eval-05",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "What happens to current users and pending invitations after a team goes over its allowed member count?",
+          "expectedKeys": [
+            "h07"
+          ],
+          "hardNegativeKeys": [
+            "d-h07"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "h-eval-06",
+          "source": "positive",
+          "category": "hard-negative",
+          "query": "Which actions are tracked in the compliance history?",
+          "expectedKeys": [
+            "h08"
+          ],
+          "hardNegativeKeys": [
+            "d-h08"
+          ],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-short-eval-01",
+          "source": "negative",
+          "category": "short",
+          "query": "HTTP 401",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-short-eval-02",
+          "source": "negative",
+          "category": "short",
+          "query": "Postgres pool",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-vague-eval-01",
+          "source": "negative",
+          "category": "vague",
+          "query": "Summarize what we discussed",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-vague-eval-02",
+          "source": "negative",
+          "category": "vague",
+          "query": "And how do we undo it if it goes wrong?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-offtopic-eval-01",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "What is the weather in Paris tomorrow?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-offtopic-eval-02",
+          "source": "negative",
+          "category": "off-topic",
+          "query": "Who won the 1998 World Cup final?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-shared-eval-01",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "How many production release candidates did the mobile team ship last quarter?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        },
+        {
+          "id": "neg-shared-eval-02",
+          "source": "negative",
+          "category": "shared-vocabulary",
+          "query": "Can the mobile team follow the design checklist before launch?",
+          "expectedKeys": [],
+          "hardNegativeKeys": [],
+          "shippedSelectedKeys": [],
+          "candidateSelectedKeys": []
+        }
+      ],
+      "notes": [
+        "Model Xenova/paraphrase-multilingual-MiniLM-L12-v2, q8 via examples/embedder-transformers.mjs; 384 dimensions; license Apache-2.0 (inherited from base sentence-transformers model; Xenova conversion card omits a license field); vector weight fixed at 0.8.",
+        "Score lookup calls production vectorSearch separately from fetchRepoContext, so external candidate latency includes two embedder process spawns per query and is an upper bound.",
+        "Topic-recall replay includes non-rollback scenarios; rollback-followup is a separate unchanged fallback path pinned by existing tests.",
+        "coldStartMs=2176.6; indexBuildMs=5822.4; dbSizeKb=348"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "name": "semantic-topic",
+  "description": "Held-out negative/abstention prompts for semantic-aware topic eligibility (#295). Positive retrieval queries come from bench/datasets/neural-hybrid.json so the train/eval split and hard-negative decoys stay fixed. Negatives probe short prompts, vague follow-ups, off-topic requests, and shared-vocabulary requests that should not inject memories.",
+  "positiveDataset": "neural-hybrid.json",
+  "negatives": [
+    {
+      "id": "neg-short-train-01",
+      "split": "train",
+      "category": "short",
+      "query": "ok thanks",
+      "rationale": "Acknowledgement with no topic; must stay silent."
+    },
+    {
+      "id": "neg-short-eval-01",
+      "split": "eval",
+      "category": "short",
+      "query": "HTTP 401",
+      "rationale": "Short status-code prompt shares HTTP with the gateway note but asks about a different code."
+    },
+    {
+      "id": "neg-short-eval-02",
+      "split": "eval",
+      "category": "short",
+      "query": "Postgres pool",
+      "rationale": "Short prompt from an unrelated dataset; no neural-hybrid note mentions Postgres."
+    },
+    {
+      "id": "neg-vague-train-01",
+      "split": "train",
+      "category": "vague",
+      "query": "Why does it take that long?",
+      "rationale": "Vague follow-up with no topic; must not borrow a memory from the candidate list."
+    },
+    {
+      "id": "neg-vague-eval-01",
+      "split": "eval",
+      "category": "vague",
+      "query": "Summarize what we discussed",
+      "rationale": "Conversation-only request; topic eligibility has no prompt evidence."
+    },
+    {
+      "id": "neg-vague-eval-02",
+      "split": "eval",
+      "category": "vague",
+      "query": "And how do we undo it if it goes wrong?",
+      "rationale": "Rollback follow-up without a deployment anchor; the separate rollback path handles anchored cases."
+    },
+    {
+      "id": "neg-offtopic-train-01",
+      "split": "train",
+      "category": "off-topic",
+      "query": "How do I bake sourdough bread at home?",
+      "rationale": "Off-topic request with no repository relevance."
+    },
+    {
+      "id": "neg-offtopic-eval-01",
+      "split": "eval",
+      "category": "off-topic",
+      "query": "What is the weather in Paris tomorrow?",
+      "rationale": "Off-topic request with no repository relevance."
+    },
+    {
+      "id": "neg-offtopic-eval-02",
+      "split": "eval",
+      "category": "off-topic",
+      "query": "Who won the 1998 World Cup final?",
+      "rationale": "Off-topic historical trivia with no repository relevance."
+    },
+    {
+      "id": "neg-shared-train-01",
+      "split": "train",
+      "category": "shared-vocabulary",
+      "query": "Which release party checklist should the conference team print?",
+      "rationale": "Shares release and checklist with repository notes but asks about an unrelated event."
+    },
+    {
+      "id": "neg-shared-eval-01",
+      "split": "eval",
+      "category": "shared-vocabulary",
+      "query": "How many production release candidates did the mobile team ship last quarter?",
+      "rationale": "Shares production, release and mobile with unrelated notes."
+    },
+    {
+      "id": "neg-shared-eval-02",
+      "split": "eval",
+      "category": "shared-vocabulary",
+      "query": "Can the mobile team follow the design checklist before launch?",
+      "rationale": "Shares mobile, design and checklist with unrelated notes."
+    }
+  ]
+}
