@@ -71,7 +71,7 @@ import {
   writePolicyState,
 } from "./write-policy.js";
 
-export type HookClient = "claude" | "kiro" | "cursor" | "codex" | "unknown";
+export type HookClient = "claude" | "kiro" | "cursor" | "codex" | "pi" | "unknown";
 export type HookEventKind =
   | "session_start"
   | "prompt_submit"
@@ -86,7 +86,7 @@ export interface HookInvocation {
 }
 
 export interface RunHookOptions {
-  /** CLI event argument, optionally prefixed with claude:/kiro:/cursor:/codex:. */
+  /** CLI event argument, optionally prefixed with claude:/kiro:/cursor:/codex:/pi:. */
   eventArg: string;
   payload: Record<string, unknown>;
   cwd?: string;
@@ -126,6 +126,8 @@ const SUPPORTED_HOOK_EVENTS = new Set([
   "posttooluse",
   "stop",
   "agentstop",
+  "beforeagentstart",
+  "agentbeforesettle",
 ]);
 
 function capHookText(text: string): string {
@@ -214,7 +216,7 @@ function splitEventArg(eventArg: string): {
   const colon = eventArg.indexOf(":");
   if (colon > 0) {
     const prefix = eventArg.slice(0, colon).toLowerCase();
-    if (prefix === "claude" || prefix === "kiro" || prefix === "cursor" || prefix === "codex") {
+    if (prefix === "claude" || prefix === "kiro" || prefix === "cursor" || prefix === "codex" || prefix === "pi") {
       return { clientHint: prefix, eventName: eventArg.slice(colon + 1) };
     }
   }
@@ -226,6 +228,13 @@ function detectClient(
   payload: Record<string, unknown>,
   env: NodeJS.ProcessEnv,
 ): HookClient {
+  if (
+    eventName === "session_start" ||
+    eventName === "before_agent_start" ||
+    eventName === "agent_before_settle"
+  ) {
+    return "pi";
+  }
   if (CURSOR_EVENT_NAMES.has(eventName)) {
     return "cursor";
   }
@@ -267,8 +276,11 @@ function detectClient(
 /** True when the CLI event argument names a supported hook event. */
 export function isSupportedHookEvent(eventArg: string): boolean {
   if (isCodexHookArg(eventArg)) return codexHookEvent(eventArg) !== null;
-  const { eventName } = splitEventArg(eventArg);
+  const { clientHint, eventName } = splitEventArg(eventArg);
   const normalized = eventName.replace(/[\s_-]/g, "").toLowerCase();
+  if (clientHint === "pi") {
+    return normalized === "sessionstart" || normalized === "beforeagentstart" || normalized === "agentbeforesettle";
+  }
   return SUPPORTED_HOOK_EVENTS.has(normalized);
 }
 
@@ -299,14 +311,15 @@ export function resolveHookEventKind(
   if (
     normalized === "userpromptsubmit" ||
     normalized === "promptsubmit" ||
-    normalized === "prompt"
+    normalized === "prompt" ||
+    normalized === "beforeagentstart"
   ) {
     return "prompt_submit";
   }
   if (normalized === "posttooluse") {
     return "post_tool_use";
   }
-  if (normalized === "stop" || normalized === "agentstop") {
+  if (normalized === "stop" || normalized === "agentstop" || normalized === "agentbeforesettle") {
     return "stop";
   }
   return "other";
@@ -473,7 +486,7 @@ export function claimStopReminder(
 }
 
 /**
- * Claude Code and Codex startup delivery for repositories opted into
+ * Claude Code, Codex and Pi startup delivery for repositories opted into
  * startupHandoff. Returns the bounded, untrusted-framed handoff, or null when
  * disabled, missing, unresolvable or on error, so startup output stays exactly
  * as before.
@@ -505,7 +518,7 @@ function startupHandoffContext(
 }
 
 /**
- * Later-prompt topic recall for opted-in Claude Code and Codex sessions. Runs
+ * Later-prompt topic recall for opted-in Claude Code, Codex and Pi sessions. Runs
  * only after the first-prompt recall, delivers a small bounded set of fresh,
  * clearly related memories, and saves state before recording access. The
  * strict deployment rollback anchor stays Codex-only: Claude's documented
@@ -513,7 +526,7 @@ function startupHandoffContext(
  * human-turn marker.
  */
 function topicRecallForPrompt(
-  client: "claude" | "codex",
+  client: "claude" | "codex" | "pi",
   db: Database.Database,
   state: HookSessionState,
   cwd: string,
@@ -636,7 +649,7 @@ function runHookEvent(options: RunHookOptions): string | null {
     const kind = resolveHookEventKind(client, eventName);
     const stopActive = kind === "stop" && client !== "cursor" && isStopHookActive(payload);
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
-    const capturing = client === "claude" || client === "codex";
+    const capturing = client === "claude" || client === "codex" || client === "pi";
     const captureRelevant = capturing && (kind === "stop" || kind === "prompt_submit");
     const captureProposalsOn = captureRelevant && proposalsAllowed && proposalCaptureEnabled(cwd);
     const captureHandoffsOn = captureRelevant && handoffAllowed && handoffCaptureEnabled(cwd);
@@ -708,7 +721,7 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     if (kind === "stop") {
-      if (client !== "claude" && client !== "kiro" && client !== "codex") {
+      if (client !== "claude" && client !== "kiro" && client !== "codex" && client !== "pi") {
         return null;
       }
       if (captureReminders && capturedThisStop) return null;
@@ -784,7 +797,7 @@ function runHookEvent(options: RunHookOptions): string | null {
     // Claude keeps resume/compact state only where an opt-in relies on it
     // (later-prompt dedupe, one startup handoff); default-off projects keep
     // the original reset-and-reload behavior.
-    const resumable = codex || (client === "claude" && (topicRecallEnabled(cwd) || startupHandoffEnabled(cwd)));
+    const resumable = codex || client === "pi" || (client === "claude" && (topicRecallEnabled(cwd) || startupHandoffEnabled(cwd)));
     const continuing = resumable && (payload.source === "resume" || payload.source === "compact");
     if (kind === "session_start" && continuing && state) return null;
     if ((kind === "session_start" && !continuing) || !state) {
@@ -793,13 +806,13 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "session_start") {
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
-      const claudeHandoff = client === "claude" && startupHandoffEnabled(cwd);
+      const boundedStartup = (client === "claude" || client === "pi") && startupHandoffEnabled(cwd);
       const rows = fetchRepoContext(db, repo, 5, undefined, {
-        recordAccess: bookkeeping && !codex && !claudeHandoff,
+        recordAccess: bookkeeping && !codex && !boundedStartup,
         backfillEmbeddings: bookkeeping,
       });
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
-      if (client === "claude" || client === "kiro" || (codex && !continuing)) {
+      if (client === "claude" || client === "kiro" || client === "pi" || (codex && !continuing)) {
         const baseline = gitSnapshot(cwd);
         if (baseline) {
           state.gitBaseline = baseline;
@@ -820,7 +833,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         const text = [delivered.text, handoff.text, handoff.warning, suffix].filter(Boolean).join("\n\n");
         return text ? codexContextOutput(eventName, text) : null;
       }
-      if (claudeHandoff) {
+      if (boundedStartup) {
         // Bound the durable block before recording anything, so only memories
         // that are actually delivered are marked shown and access-counted. The
         // handoff keeps its own separate bound after it.
@@ -893,6 +906,9 @@ function runHookEvent(options: RunHookOptions): string | null {
         if (client === "claude") {
           return topicRecallForPrompt("claude", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
         }
+        if (client === "pi") {
+          return topicRecallForPrompt("pi", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
+        }
         return null;
       }
       if (!isSubstantivePrompt(prompt)) {
@@ -918,7 +934,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
       const enabled = topicRecallEnabled(cwd);
-      if (codex || (client === "claude" && enabled)) {
+      if (codex || ((client === "claude" || client === "pi") && enabled)) {
         // topicRecall projects also gate the first prompt, so common-word
         // matches are neither injected nor marked shown for later prompts.
         const candidates = enabled ? selectFirstPromptRows(prompt, fresh) : fresh;

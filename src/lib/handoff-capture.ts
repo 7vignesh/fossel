@@ -1,5 +1,5 @@
 /**
- * Opt-in automatic handoff capture from Claude Code and Codex Stop hooks.
+ * Opt-in automatic handoff capture from Claude Code, Codex and Pi Stop hooks.
  *
  * An agent leaves working state for an unfinished task as one standalone
  * ```fossel-handoff block in its final message. The hook binds it to the
@@ -131,7 +131,7 @@ export function prepareStopHandoffCapture(options: {
   stateDir?: string;
 }): StopHandoffCaptureRequest | null {
   const { client, payload, cwd, stateDir } = options;
-  if (client !== "claude" && client !== "codex") return null;
+  if (client !== "claude" && client !== "codex" && client !== "pi") return null;
   const sessionId = payload.session_id;
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.includes("\0")) return null;
   const checkoutCwd = payload.cwd;

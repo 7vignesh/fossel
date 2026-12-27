@@ -27,7 +27,7 @@ export interface StopProposalCaptureRequest {
   sessionId: string;
   checkoutCwd: string;
   stateDir: string | undefined;
-  sourceClient: "claude-code" | "codex";
+  sourceClient: "claude-code" | "codex" | "pi";
   captureKey: string;
 }
 
@@ -206,7 +206,7 @@ export function proposalCaptureEnabled(checkoutCwd: string): boolean {
   return repositoryConfigFlag(checkoutCwd, "captureProposals");
 }
 
-/** Guidance appended to the one-shot Stop reminder when capture is opted in for Claude Code or Codex. */
+/** Guidance appended to a capture-enabled Stop reminder. */
 export function stopProposalGuidance(mode: "direct" | "reviewed" = "direct"): string {
   return [
     "Proposal capture is enabled for this repository. If this work established a durable repo fact (a convention, decision, correction, non-obvious root cause/fix or constraint likely to matter again), propose one for explicit user review in `fossel inspect`:",
@@ -321,7 +321,7 @@ export function prepareStopProposalCapture(options: {
   db?: Database.Database;
 }): StopProposalCaptureRequest | null {
   const { client, payload, cwd, stateDir, db } = options;
-  if (client !== "claude" && client !== "codex") return null;
+  if (client !== "claude" && client !== "codex" && client !== "pi") return null;
   const sessionId = payload.session_id;
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.includes("\0")) {
     return null;
@@ -355,7 +355,7 @@ export function prepareStopProposalCapture(options: {
     sessionId,
     checkoutCwd,
     stateDir,
-    sourceClient: client === "claude" ? "claude-code" : "codex",
+    sourceClient: client === "claude" ? "claude-code" : client === "pi" ? "pi" : "codex",
     captureKey,
   };
 }

@@ -16,6 +16,7 @@ import { compactMemories, dedupeExact, formatCompactReport } from "./lib/compact
 import { normalizeText } from "./lib/dedupe.js";
 import { explainQuery, formatExplainReport, formatTopicRecallPreview, previewTopicRecall } from "./lib/explain.js";
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
+import { PI_CAPABILITY_LINES } from "./lib/pi-extension.js";
 import {
   clearHandoff,
   formatHandoff,
@@ -168,7 +169,25 @@ function runInit(options: {
   captureProposals?: boolean;
   topicRecall?: boolean;
   agentic?: boolean;
+  uninstall?: boolean;
 }): void {
+  if (options.uninstall) {
+    const result = installHookConfigs({
+      cwd: process.cwd(),
+      global: options.global,
+      clients: options.clients,
+      uninstall: true,
+    });
+    if (result.removed.length > 0) {
+      console.log(`Removed the Fossel Pi extension: ${result.removed.join(", ")}.`);
+    } else if (result.warnings.length === 0) {
+      console.log("No Fossel-generated Pi extension found; nothing to remove.");
+    }
+    for (const warning of result.warnings) {
+      console.log(`Warning: ${warning}`);
+    }
+    return;
+  }
   const dbPath = resolveDbPath();
   initDb(dbPath);
   const db = getDb();
@@ -286,11 +305,14 @@ function runInit(options: {
       console.log("Codex configuration is not trust or execution: open Codex, use /hooks to review the Fossel handlers, trust them only if desired, and restart or reload as needed.");
       console.log("Check project, user and inline TOML hook scopes: duplicate registrations can execute twice. Other scopes and trust settings were not changed.");
     }
+    if (options.clients?.includes("pi")) {
+      console.log("Pi configuration is not trust or execution: project `.pi/extensions` load only after Pi project trust is granted (/trust or --approve); global extensions load from the Pi agent extensions directory. Review the generated extension, then remove it cleanly with `fossel init --hooks --pi --uninstall`. Normal init MCP registration is separate and may also write Pi mcp.json unless --no-mcp is supplied; this installer itself only writes the extension file.");
+    }
   }
 
   const hookInstallStatus = (): string => {
     if (!options.hooks) {
-      return "No hooks were installed or trusted by this command; run `fossel init --hooks --claude` or `fossel init --hooks --codex` from the repository root, then review and trust the handlers in the client.";
+      return "No hooks were installed or trusted by this command; run `fossel init --hooks --claude`, `fossel init --hooks --codex` or `fossel init --hooks --pi` from the repository root, then review and trust the handlers in the client.";
     }
     if (installedHookFiles.length > 0) {
       const trustNote = options.clients?.includes("codex")
@@ -318,28 +340,28 @@ function runInit(options: {
         ? `Enabled agentic onboarding in ${config.path}.`
         : `Agentic onboarding is already enabled in ${config.path}.`);
       console.log("Repository settings enabled (unrelated keys and existing freshness limits are preserved):");
-      console.log("- captureProposals: Claude Code and Codex Stop hooks can queue durable knowledge or explicit correction proposals for review in `fossel inspect`.");
-      console.log("- captureHandoffs: Claude Code and Codex Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff).");
-      console.log("- topicRecall: Claude Code and Codex later substantive prompts can recall relevant memories (UserPromptSubmit hook).");
-      console.log("- startupHandoff: a fresh Claude Code or Codex SessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
+      console.log("- captureProposals: Claude Code, Codex and Pi Stop hooks can queue durable knowledge or explicit correction proposals for review in `fossel inspect`.");
+      console.log("- captureHandoffs: Claude Code, Codex and Pi Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff).");
+      console.log("- topicRecall: Claude Code, Codex and Pi later substantive prompts can recall relevant memories (UserPromptSubmit/before_agent_start hooks).");
+      console.log("- startupHandoff: a fresh Claude Code/Codex SessionStart or Pi session_start can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
       if (writePolicy.status === "ok" && writePolicy.policy !== "direct") {
         console.log(`Repository write policy is "${writePolicy.policy}": direct MCP writes are refused${writePolicy.policy === "read-only" ? ", so proposals and hook capture are blocked" : ", while Stop proposal capture still queues pending proposals for review and hook handoff capture is blocked"}.`);
       }
       console.log("Configuration opt-ins do not install or trust hooks by themselves.");
-      console.log(`Hook status: ${hookInstallStatus()} Cursor and Kiro keep their existing behavior for these repository capabilities.`);
+      console.log(`Hook status: ${hookInstallStatus()} Cursor and Kiro keep their existing behavior for these repository capabilities. Pi uses its native opt-in extension (--hooks --pi).`);
       console.log("The `--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory changes. Normal init MCP configuration is separate: detected clients receive the normal Fossel server entry unless `--no-mcp` is given, and the five core tools remain the default. To let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
     } else {
       if (options.captureProposals) {
         console.log(config.status === "written"
           ? `Enabled proposal capture in ${config.path}.`
           : `Proposal capture is already enabled in ${config.path}.`);
-        console.log(`Capture works with Claude Code and Codex Stop hooks; review pending proposals with \`fossel inspect\`. ${hookInstallStatus()}`);
+        console.log(`Capture works with Claude Code, Codex and Pi Stop hooks; review pending proposals with \`fossel inspect\`. ${hookInstallStatus()}`);
       }
       if (options.topicRecall) {
         console.log(config.status === "written"
           ? `Enabled topic recall in ${config.path}.`
           : `Topic recall is already enabled in ${config.path}.`);
-        console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
+        console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks and the Pi before_agent_start extension event. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
       }
     }
   }
@@ -448,7 +470,7 @@ function gatherDoctorReport(): DoctorReport {
   lines.push(...renderClientConfigs(inspectMcpConfigs(configOptions), hookConfigs));
   const enabled = topicRecallEnabled(process.cwd());
   lines.push(enabled
-    ? "Topic recall: enabled (repository configuration only; Claude Code and Codex hook execution and delivery are not verified)."
+    ? "Topic recall: enabled (repository configuration only; Claude Code, Codex and Pi hook execution and delivery are not verified)."
     : "Topic recall: disabled (default off; enable with `fossel init --topic-recall` or `fossel init --agentic`).");
   const proposalCapture = repositoryConfigFlag(process.cwd(), "captureProposals");
   const proposalPolicyDenied = !policyAllowsProposals(writePolicy);
@@ -456,28 +478,31 @@ function gatherDoctorReport(): DoctorReport {
     ? ` Blocked by write policy (${writePolicyState(writePolicy)}): the Stop hook will not queue proposals.`
     : "";
   lines.push((proposalCapture
-    ? "Proposal capture: enabled (repository configuration only; Claude Code and Codex Stop hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`)."
+    ? "Proposal capture: enabled (repository configuration only; Claude Code, Codex and Pi Stop hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`)."
     : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).") + proposalPolicyNote);
   lines.push(describeWritePolicy(writePolicy));
   if (enabled) {
     const root = repositoryRoot(process.cwd());
     const repoHooks = root === process.cwd() ? hookConfigs : inspectHookConfigs({ cwd: root });
-    for (const [client, label, missingNote] of [
-      ["codex", "Codex", "Inline TOML, plugin and system hooks are not inventoried."],
-      ["claude", "Claude Code", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
+    for (const [client, label, event, missingNote] of [
+      ["codex", "Codex", "UserPromptSubmit", "Inline TOML, plugin and system hooks are not inventoried."],
+      ["claude", "Claude Code", "UserPromptSubmit", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
+      ["pi", "Pi", "before_agent_start", "Project `.pi/extensions` load only after Pi project trust (/trust or --approve)."],
     ] as const) {
       const promptHooks = repoHooks.filter((config) => {
-        const platform = config.eventPlatforms?.UserPromptSubmit ?? "all";
+        const platform = config.eventPlatforms?.[event] ?? "all";
         return config.client === client && config.status !== "disabled" &&
-          config.events?.includes("UserPromptSubmit") &&
+          config.events?.includes(event) &&
           (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
       });
+      const hookLabel = client === "pi" ? "Pi before_agent_start extension handler" : `${label} UserPromptSubmit hook`;
       lines.push(promptHooks.length
-        ? `${label} UserPromptSubmit hook configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
-        : `No usable ${label} UserPromptSubmit hook confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust /hooks. ${missingNote}`);
+        ? `${hookLabel} configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
+        : `No usable ${hookLabel} confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust ${client === "pi" ? "the generated extension and Pi project trust" : "/hooks"}. ${missingNote}`);
     }
   }
 
+  lines.push(...PI_CAPABILITY_LINES);
   lines.push(...gatherHandoffDiagnostics(db, process.cwd()));
 
   const totalRow = db
@@ -557,6 +582,7 @@ function parseHookClients(args: string[]): HookClient[] | undefined {
   if (args.includes("--cursor")) clients.push("cursor");
   if (args.includes("--kiro")) clients.push("kiro");
   if (args.includes("--codex")) clients.push("codex");
+  if (args.includes("--pi")) clients.push("pi");
   return clients.length > 0 ? clients : undefined;
 }
 
@@ -571,6 +597,8 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--cursor",
     "--kiro",
     "--codex",
+    "--pi",
+    "--uninstall",
     "--capture-proposals",
     "--topic-recall",
     "--agentic",
@@ -679,11 +707,23 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
     if (has("--codex") && !has("--hooks")) {
       return { ok: false, message: "--codex requires --hooks." };
     }
-    const clientFlags = ["--claude", "--cursor", "--kiro"];
+    if (has("--pi") && !has("--hooks")) {
+      return { ok: false, message: "--pi requires --hooks." };
+    }
+    if (has("--uninstall")) {
+      if (!has("--hooks") || !has("--pi")) {
+        return { ok: false, message: "--uninstall requires --hooks --pi." };
+      }
+      const otherClients = ["--claude", "--cursor", "--kiro", "--codex"].filter(has);
+      if (otherClients.length > 0) {
+        return { ok: false, message: "--uninstall currently supports --pi only." };
+      }
+    }
+    const clientFlags = ["--claude", "--cursor", "--kiro", "--pi"];
     if (clientFlags.some(has) && !has("--hooks")) {
       return {
         ok: false,
-        message: "--claude, --cursor and --kiro require --hooks.",
+        message: "--claude, --cursor, --kiro and --pi require --hooks.",
       };
     }
   }
@@ -933,7 +973,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--capture-proposals] [--topic-recall] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--pi] [--uninstall] [--capture-proposals] [--topic-recall] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -982,6 +1022,7 @@ async function main(): Promise<void> {
         captureProposals: parseFlag(args, "capture-proposals"),
         topicRecall: parseFlag(args, "topic-recall"),
         agentic: parseFlag(args, "agentic"),
+        uninstall: parseFlag(args, "uninstall"),
       });
     } else if (command === "doctor") {
       runDoctor({ fix: parseFlag(args, "fix") });
