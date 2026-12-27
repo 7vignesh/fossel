@@ -555,7 +555,7 @@ test("Claude default-off topic recall stays unchanged and both clients fail open
 test("real CLI fixtures: init and doctor describe both clients; Claude startup delivers handoff and resume stays silent", { timeout: 180_000 }, () => {
   const durable = insertMemory(db.db, "app", "CLI durable marker CLI_DURABLE.", { updatedAt: Math.floor(Date.now() / 1000) - 20 });
   const init = cli(repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"]);
-  assert.match(init, /Claude Code and Codex UserPromptSubmit hooks/);
+  assert.match(init, /Claude Code and Codex UserPromptSubmit hooks and the Pi before_agent_start extension event/);
   assert.match(init, /fossel init --hooks --claude/);
   assert.match(init, /fossel init --hooks --codex/);
   assert.match(init, /Configuration does not verify execution or delivery/);
@@ -567,10 +567,10 @@ test("real CLI fixtures: init and doctor describe both clients; Claude startup d
   const beforeAccess = access(durable);
 
   const doctor = cli(repo, ["doctor"]);
-  assert.match(doctor, /Topic recall: enabled \(repository configuration only; Claude Code and Codex hook execution and delivery are not verified\)/);
+  assert.match(doctor, /Topic recall: enabled \(repository configuration only; Claude Code, Codex and Pi hook execution and delivery are not verified\)/);
   assert.match(doctor, /No usable Codex UserPromptSubmit hook confirmed/);
   assert.match(doctor, /No usable Claude Code UserPromptSubmit hook confirmed/);
-  assert.match(doctor, /eligible for a fresh Codex SessionStart or Claude Code SessionStart/);
+  assert.match(doctor, /eligible for a fresh Codex SessionStart, Claude Code SessionStart or Pi session_start/);
   assert.match(doctor, /No usable Claude Code SessionStart hook confirmed/);
   assert.doesNotMatch(doctor, /CLI_HANDOFF_GOAL|CLI handoff state|CLI handoff next/);
   assert.deepEqual(handoffSnapshot(), beforeHandoff, "doctor leaves handoff untouched");
@@ -590,7 +590,7 @@ test("real CLI fixtures: init and doctor describe both clients; Claude startup d
   assert.deepEqual(readFileSync(configPath), configBytes);
 
   const explain = cli(repo, ["explain", "--topic-recall", "production deployment release checklist"]);
-  assert.match(explain, /Topic-recall preview for Claude Code and Codex \(fresh session state\)/);
+  assert.match(explain, /Topic-recall preview for Claude Code, Codex and Pi \(fresh session state\)/);
   assert.match(explain, /Strict deployment rollback-anchor fallback is Codex-only/);
   assert.match(explain, /does not prove hook delivery/);
 

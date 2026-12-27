@@ -85,7 +85,7 @@ export function gatherHandoffDiagnostics(
             ? "Startup handoff eligibility: missing (no handoff for this physical scope)."
             : limit.status === "valid" && isHandoffStale(handoff, limit.hours, now)
               ? "Startup handoff eligibility: stale (not delivered automatically; inspect with `fossel handoff show`, then save --replace if the task is still current)."
-              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart or Claude Code SessionStart (not proof of delivery). Resume/compact with saved session state do not inject again.");
+              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart, Claude Code SessionStart or Pi session_start (not proof of delivery). Resume/compact/reload with saved session state do not inject again.");
     } catch {
       lines.push("Handoff in current scope: unavailable (saved handoff could not be inspected). Check `fossel handoff show` and the DB path above.");
       lines.push("Startup handoff eligibility: unavailable (saved handoff lookup failed).");
@@ -105,29 +105,32 @@ export function gatherHandoffDiagnostics(
     lines.push(`Handoff capture: blocked by write policy (${policyProblem}; hook handoff writes require writePolicy "direct"). Local \`fossel handoff\` CLI commands remain available.`);
   } else {
     const stopHooks = hookConfigs.filter((config) => {
-      const platform = config.eventPlatforms?.Stop ?? "all";
-      return (config.client === "claude" || config.client === "codex") && config.status !== "disabled" &&
-        config.events?.includes("Stop") &&
+      const event = config.client === "pi" ? "agent_before_settle" : "Stop";
+      const platform = config.eventPlatforms?.[event] ?? "all";
+      return (config.client === "claude" || config.client === "codex" || config.client === "pi") &&
+        config.status !== "disabled" && config.events?.includes(event) &&
         (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
     });
     lines.push(stopHooks.length
-      ? `Handoff capture: enabled (repository configuration only; Claude Code and Codex Stop hooks configured in ${[...new Set(stopHooks.map((config) => config.scope))].join(" and ")} scope; trust, execution and capture remain unverified).`
-      : "Handoff capture: enabled (repository configuration only), but no usable Claude Code or Codex Stop hook was confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks` (and `--codex` for Codex) if needed. Inline TOML, plugin and system hooks are not inventoried.");
+      ? `Handoff capture: enabled (repository configuration only; Claude Code and Codex Stop hooks${stopHooks.some((config) => config.client === "pi") ? " and the Pi agent_before_settle extension handler" : ""} configured in ${[...new Set(stopHooks.map((config) => config.scope))].join(" and ")} scope; trust, execution and capture remain unverified).`
+      : "Handoff capture: enabled (repository configuration only), but no usable Claude Code or Codex Stop hook or Pi agent_before_settle extension handler was confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks` (and `--codex` for Codex or `--pi` for Pi) if needed. Inline TOML, plugin and system hooks are not inventoried.");
   }
 
-  for (const [client, label, missingNote] of [
-    ["codex", "Codex", "Inline TOML, plugin and system hooks are not inventoried."],
-    ["claude", "Claude Code", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
+  for (const [client, label, event, missingNote] of [
+    ["codex", "Codex", "SessionStart", "Inline TOML, plugin and system hooks are not inventoried."],
+    ["claude", "Claude Code", "SessionStart", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
+    ["pi", "Pi", "session_start", "Project `.pi/extensions` load only after Pi project trust (/trust or --approve)."],
   ] as const) {
     const hooks = hookConfigs.filter((config) => {
-      const platform = config.eventPlatforms?.SessionStart ?? "all";
+      const platform = config.eventPlatforms?.[event] ?? "all";
       return config.client === client && config.status !== "disabled" &&
-        config.events?.includes("SessionStart") &&
+        config.events?.includes(event) &&
         (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
     });
+    const handlerLabel = client === "pi" ? "Pi session_start extension handler" : `${label} SessionStart hook`;
     lines.push(hooks.length
-      ? `${label} SessionStart hook configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check /hooks and client event output; doctor does not run handlers.`
-      : `No usable ${label} SessionStart hook confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust /hooks. ${missingNote}`);
+      ? `${handlerLabel} configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check ${client === "pi" ? "the generated extension and Pi project trust" : "/hooks and client event output"}; doctor does not run handlers.`
+      : `No usable ${handlerLabel} confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust ${client === "pi" ? "the generated extension and Pi project trust" : "/hooks"}. ${missingNote}`);
   }
   return lines;
 }

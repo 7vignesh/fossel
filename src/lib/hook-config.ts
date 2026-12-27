@@ -6,16 +6,24 @@ import { dirname, join } from "node:path";
 import { codexHome } from "./mcp-config.js";
 import { codexHookEvent } from "./codex-hook.js";
 import { mergeHookAvailability, readConfigFile, type ClientConfigInspection, type HookAvailability } from "./config-inspection.js";
+import {
+  inspectPiExtension,
+  installPiExtension,
+  piExtensionPath,
+  uninstallPiExtension,
+} from "./pi-extension.js";
 
-export type HookClient = "claude" | "cursor" | "kiro" | "codex";
+export type HookClient = "claude" | "cursor" | "kiro" | "codex" | "pi";
 
 export interface HookInstallOptions {
   cwd: string;
   /** Home directory for --global installs. Defaults to os.homedir(). */
   homeDir?: string;
   global?: boolean;
-  /** Client filter. Empty/undefined keeps the original three clients; Codex is opt-in. */
+  /** Client filter. Empty/undefined keeps the original three clients; Codex and Pi are opt-in. */
   clients?: HookClient[];
+  /** Remove the generated Pi extension instead of installing (only `pi` is supported). */
+  uninstall?: boolean;
   /** Override the command prefix (used by tests). */
   command?: string;
   env?: NodeJS.ProcessEnv;
@@ -23,6 +31,7 @@ export interface HookInstallOptions {
 
 export interface HookInstallResult {
   written: string[];
+  removed: string[];
   warnings: string[];
   /** The command prefix actually installed. */
   command: string;
@@ -439,12 +448,13 @@ function mergeCodex(path: string, command: string, warnings: string[]): boolean 
   }
 }
 
-const HOOK_LABELS: Record<HookClient, string> = { claude: "Claude Code", cursor: "Cursor", kiro: "Kiro", codex: "Codex" };
+const HOOK_LABELS: Record<HookClient, string> = { claude: "Claude Code", cursor: "Cursor", kiro: "Kiro", codex: "Codex", pi: "Pi" };
 const EXPECTED_HOOK_EVENTS: Record<HookClient, readonly string[]> = {
   claude: CLAUDE_EVENTS.map(([event]) => event),
   cursor: CURSOR_EVENTS.map(([event]) => event),
   kiro: KIRO_EVENTS.map(([, event]) => event),
   codex: CODEX_EVENTS,
+  pi: ["session_start", "before_agent_start", "agent_before_settle"],
 };
 
 function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigInspection, "status" | "identity" | "reason" | "events" | "missingEvents" | "possibleEvents" | "eventPlatforms"> {
@@ -556,12 +566,15 @@ function inspectHookFile(path: string, client: HookClient): Pick<ClientConfigIns
 
 export function inspectHookConfigs(options: { cwd: string; homeDir?: string; env?: NodeJS.ProcessEnv }): ClientConfigInspection[] {
   const home = options.homeDir ?? homedir(); const env = options.env ?? process.env;
-  return (["claude", "codex", "cursor", "kiro"] as const).flatMap(client => (["project", "user"] as const).map(scope => {
+  return (["claude", "codex", "cursor", "kiro", "pi"] as const).flatMap(client => (["project", "user"] as const).map(scope => {
     const root = scope === "project" ? options.cwd : home;
-    const path = client === "codex" ? join(scope === "user" ? codexHome(home, env) : join(root, ".codex"), "hooks.json")
+    const path = client === "pi"
+      ? piExtensionPath({ cwd: options.cwd, homeDir: home, env, global: scope === "user" })
+      : client === "codex" ? join(scope === "user" ? codexHome(home, env) : join(root, ".codex"), "hooks.json")
       : client === "claude" ? join(root, ".claude", "settings.json")
       : client === "cursor" ? join(root, ".cursor", "hooks.json") : join(root, ".kiro", "hooks", "fossel.json");
-    return { client, label: HOOK_LABELS[client], scope, path, ...inspectHookFile(path, client) };
+    const inspected = client === "pi" ? inspectPiExtension(path) : inspectHookFile(path, client);
+    return { client, label: HOOK_LABELS[client], scope, path, ...inspected };
   }));
 }
 
@@ -587,6 +600,7 @@ export function installHookConfigs(
     : ALL_CLIENTS;
 
   const written: string[] = [];
+  const removed: string[] = [];
   const warnings: string[] = [];
 
   for (const client of clients) {
@@ -606,6 +620,26 @@ export function installHookConfigs(
           ? join(codexHome(root, env), "hooks.json")
           : join(root, ".codex", "hooks.json");
         if (mergeCodex(path, resolved.command, warnings)) written.push(path);
+      } else if (client === "pi") {
+        if (options.uninstall) {
+          const result = uninstallPiExtension({
+            cwd: options.cwd,
+            homeDir: options.homeDir,
+            global: options.global,
+            env,
+          });
+          if (result.status === "removed") removed.push(result.path);
+          else if (result.status === "skipped" && result.message) warnings.push(result.message);
+        } else {
+          const result = installPiExtension(resolved.command, {
+            cwd: options.cwd,
+            homeDir: options.homeDir,
+            global: options.global,
+            env,
+          });
+          if (result.status === "written") written.push(result.path);
+          else if (result.status === "skipped" && result.message) warnings.push(result.message);
+        }
       } else {
         const path = join(root, ".kiro", "hooks", "fossel.json");
         if (mergeKiro(path, resolved.command, warnings)) {
@@ -618,11 +652,18 @@ export function installHookConfigs(
     }
   }
 
+  if (options.uninstall) {
+    const unsupported = clients.filter((client) => client !== "pi");
+    if (unsupported.length > 0) {
+      warnings.push(`Uninstall currently supports the generated Pi extension only; left ${unsupported.join(", ")} configuration unchanged. Remove other client hook entries manually as documented.`);
+    }
+  }
   if (clients.includes("codex") && !options.command) {
     warnings.push("Codex hooks require a Fossel runtime supporting codex-prefixed events; generated configuration does not verify the runtime version. An older PATH or npx release may not support them; verify with the locally built CLI during development.");
   }
   return {
     written,
+    removed,
     warnings,
     command: resolved.command,
     usedNpx: resolved.usedNpx,

@@ -652,7 +652,7 @@ test("doctor reports capture configuration and refuses a non-boolean setting", a
       assert.equal(result.status, 0, String(result.stderr));
       return String(result.stdout);
     };
-    assert.match(doctor(), /Handoff capture: enabled \(repository configuration only\), but no usable Claude Code or Codex Stop hook was confirmed/);
+    assert.match(doctor(), /Handoff capture: enabled \(repository configuration only\), but no usable Claude Code or Codex Stop hook or Pi agent_before_settle extension handler was confirmed/);
     assert.match(doctor(), /Startup handoff: disabled/);
 
     // Installing hooks for this project makes the configured Stop hook visible; execution stays unverified.

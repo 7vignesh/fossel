@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { readConfigFile, type ClientConfigInspection, type ConfigStatus } from "./config-inspection.js";
+import { piAgentDir } from "./pi-extension.js";
 
 /**
  * Register Fossel's stdio MCP server with the coding harnesses installed on
@@ -64,7 +65,7 @@ export function detectMcpClients(
     found.push("claude");
   }
   if (any(codexHome(home, env), join(cwd, ".codex"))) found.push("codex");
-  if (any(join(home, ".pi", "agent"), join(cwd, ".pi"))) found.push("pi");
+  if (any(piAgentDir(home, env), join(cwd, ".pi"))) found.push("pi");
   if (any(join(home, ".cursor"), join(cwd, ".cursor"))) found.push("cursor");
   return found;
 }
@@ -82,7 +83,7 @@ export function mcpConfigPath(
         ? join(codexHome(home, options.env ?? process.env), "config.toml")
         : join(cwd, ".codex", "config.toml");
     case "pi":
-      return global ? join(home, ".pi", "agent", "mcp.json") : join(cwd, ".pi", "mcp.json");
+      return global ? join(piAgentDir(home, options.env ?? process.env), "mcp.json") : join(cwd, ".pi", "mcp.json");
     case "cursor":
       return global ? join(home, ".cursor", "mcp.json") : join(cwd, ".cursor", "mcp.json");
   }
