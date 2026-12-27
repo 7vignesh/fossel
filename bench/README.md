@@ -238,6 +238,72 @@ the remaining pool/pods miss and the backups-question noise remain visible.
 The fallback also passed targeted live Windows x64 Codex CLI 0.177.1 acceptance
 in PR #242; later setup/diagnostics work reuses that evidence.
 
+### `memory-outcomes` (committed, offline)
+
+A reproducible comparison of **memory retrieval conditions on held-out coding
+tasks** (#292), separate from retrieval-only rankings and workflow-correctness
+fixtures. The committed dataset is `bench/datasets/memory-outcomes.json`
+(`version: 1`): 10 synthetic `ledger-service` tasks across repository
+conventions, previously encountered bugs, stale/corrected memories, an
+unfinished-task handoff, a two-prompt topic switch, and negative controls
+(clean workspace plus an irrelevant decoy memory). Each task runs in its own
+temporary workspace and database with fixed timestamps.
+
+Three conditions run the same tasks and scripted solver:
+
+| Condition | What runs |
+|-----------|-----------|
+| `noFossel` | No memory or handoff retrieval |
+| `manualMcp` | Explicit `get_handoff` at session start and `fetchRepoContextWithRefs` (limit 8) + `formatContext` per prompt |
+| `agenticFossel` | Real Codex `SessionStart`/`UserPromptSubmit` hook path with `topicRecall: true` and `startupHandoff: true` |
+
+The scripted solver writes either the task's baseline artifact or its grounded
+artifact depending only on whether the required `OUTCOME_` marker(s) were
+present in the injected context. Each artifact is checked by importing the
+written `.mjs` module and running objective fixture cases; source patterns
+count convention violations and repeated mistakes. Retrieval precision/recall
+are computed per prompt step against tracked task memories (startup deliveries
+are attributed to the first step). Context size is reported as total injected
+character count and tracked memory deliveries. The report also counts handoff
+deliveries, forbidden stale-memory deliveries and negative-control unexpected
+injections.
+
+```bash
+npm run eval:outcomes         # run and refresh bench/results/memory-outcomes.json
+npm run eval:outcomes:check   # fail if results drift from the snapshot
+```
+
+The committed baseline reports:
+
+| Condition | Task success | Convention violations | Repeated mistakes | Retrieval TP/FP/FN | Precision / recall | Context chars / tracked memories | Handoff | Negative-control unexpected | Forbidden |
+|-----------|-------------:|----------------------:|------------------:|-------------------:|-------------------:|----------------------------------:|--------:|----------------------------:|----------:|
+| `noFossel` | 2/10 (20.0%) | 2 | 5 | 0/0/8 | n/a / 0.0% | 0 / 0 | 0/1 | 0 | 0 |
+| `manualMcp` | 10/10 (100.0%) | 0 | 0 | 8/3/0 | 72.7% / 100.0% | 12915 / 11 | 1/1 | 1 | 0 |
+| `agenticFossel` | 10/10 (100.0%) | 0 | 0 | 8/0/0 | 100.0% / 100.0% | 13054 / 8 | 1/1 | 0 | 0 |
+
+`noFossel` passes only the two negative-control tasks, whose baseline artifacts
+already satisfy their objective checks; it fails every task that needs a
+convention, bug fix, corrected memory, handoff or second-prompt recall. On
+this fixture, agentic hooks match manual retrieval's task success while
+removing retrieval false positives and negative-control injections; injected
+character volume is similar and is not a token or cost savings claim.
+
+**Limits.** The tasks are synthetic and the solver is scripted, so these are
+fixture outcomes for retrieval-to-action plumbing, not live model performance.
+No model is called and no token or cost savings are estimated. The dataset is
+small and intentionally held out from `repo-memory`; a behavior change can
+move either snapshot and both should be reviewed. Optional live-model
+evaluation must remain separate from this offline runner and CI: fix the
+dataset version and commit, use the same model/version/settings across all
+three conditions, run repeated trials within a declared budget, report
+outcomes and measured context/token usage separately, and never present the
+synthetic baseline above as a live-model result. No live-model evaluation was
+run for this baseline.
+
+`tests/memory-outcomes-eval.test.ts` pins the committed snapshot so CI fails on
+drift, and the JSON explicitly records `liveModelEvaluated: false` and
+`tokenSavingsEstimated: false`.
+
 ## Neural comparison (`npm run bench:neural`)
 
 Compares Fossel's real `searchFts()`, its built-in hybrid path, and an external

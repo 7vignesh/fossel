@@ -80,6 +80,8 @@ Useful scripts:
 | `npm run build` | Production build (`tsup`) |
 | `npm run bench` | Score fts/vector/hybrid retrieval on the committed eval set |
 | `npm run bench:check` | Fail on retrieval-quality drift |
+| `npm run eval:outcomes` | Run the offline held-out memory outcome benchmark (synthetic) |
+| `npm run eval:outcomes:check` | Fail on memory-outcome snapshot drift |
 | `npm run ci` | Everything above that CI runs |
 
 The database lives at `~/.fossel/memory.db`. Override it with `FOSSEL_DB_PATH`

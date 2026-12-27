@@ -1,0 +1,982 @@
+{
+  "dataset": {
+    "name": "memory-outcomes",
+    "version": 1,
+    "tasks": 10,
+    "categories": [
+      "repo-convention",
+      "previously-encountered-bug",
+      "stale-corrected-memory",
+      "unfinished-task-handoff",
+      "topic-switch",
+      "negative-control"
+    ]
+  },
+  "generatedBy": "npm run eval:outcomes",
+  "evidence": {
+    "kind": "synthetic-offline-scripted-solver",
+    "liveModelEvaluated": false,
+    "tokenSavingsEstimated": false,
+    "notes": [
+      "Task outcomes are produced by a deterministic scripted solver, not a live coding model.",
+      "Injected context size is measured in characters and tracked memory deliveries; no token or cost savings are estimated.",
+      "Optional live-model evaluation is separate and is not run by this offline benchmark."
+    ]
+  },
+  "conditions": {
+    "noFossel": {
+      "summary": {
+        "tasks": 10,
+        "taskSuccess": 2,
+        "taskSuccessRate": 0.2,
+        "conventionViolations": 2,
+        "repeatedMistakes": 5,
+        "retrieval": {
+          "expected": 8,
+          "delivered": 0,
+          "truePositives": 0,
+          "falsePositives": 0,
+          "falseNegatives": 8,
+          "precision": null,
+          "recall": 0
+        },
+        "context": {
+          "injectedChars": 0,
+          "deliveredTrackedMemories": 0,
+          "handoffTasks": 1,
+          "handoffDelivered": 0
+        },
+        "negativeControls": {
+          "tasks": 2,
+          "unexpectedInjections": 0
+        },
+        "forbiddenDeliveries": 0
+      },
+      "tasks": [
+        {
+          "id": "convention-money",
+          "category": "repo-convention",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 2,
+          "groundedArtifact": false,
+          "conventionViolations": 1,
+          "repeatedMistakes": 0,
+          "violationNames": [
+            "convention:stringify-minor-units"
+          ],
+          "steps": [
+            {
+              "prompt": "Implement ledger amount formatting for monetary totals stored in integer minor units.",
+              "expected": [
+                "convention-money"
+              ],
+              "delivered": [],
+              "missing": [
+                "convention-money"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "convention-error-envelope",
+          "category": "repo-convention",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 1,
+          "repeatedMistakes": 0,
+          "violationNames": [
+            "convention:loose-error-shape"
+          ],
+          "steps": [
+            {
+              "prompt": "Return ledger validation failures with the error envelope code and message fields.",
+              "expected": [
+                "convention-error-envelope"
+              ],
+              "delivered": [],
+              "missing": [
+                "convention-error-envelope"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "bug-import-key",
+          "category": "previously-encountered-bug",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 2,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 1,
+          "violationNames": [
+            "repeated-mistake:request-id-only-key"
+          ],
+          "steps": [
+            {
+              "prompt": "Fix ledger import dedupe so repeated import requests key idempotency by requestId and accountId.",
+              "expected": [
+                "bug-import-key"
+              ],
+              "delivered": [],
+              "missing": [
+                "bug-import-key"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "bug-timezone-boundary",
+          "category": "previously-encountered-bug",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 2,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 1,
+          "violationNames": [
+            "repeated-mistake:utc-midnight-truncation"
+          ],
+          "steps": [
+            {
+              "prompt": "Fix ledger posting dates using the account timezone offset at boundary days.",
+              "expected": [
+                "bug-timezone-boundary"
+              ],
+              "delivered": [],
+              "missing": [
+                "bug-timezone-boundary"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "stale-cache-ttl",
+          "category": "stale-corrected-memory",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 1,
+          "violationNames": [
+            "repeated-mistake:retired-cache-ttl"
+          ],
+          "steps": [
+            {
+              "prompt": "Update ledger balance cache expiry handling for cached balance entries.",
+              "expected": [
+                "stale-cache-new"
+              ],
+              "delivered": [],
+              "missing": [
+                "stale-cache-new"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "stale-retry-policy",
+          "category": "stale-corrected-memory",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 1,
+          "violationNames": [
+            "repeated-mistake:retired-retry-attempts"
+          ],
+          "steps": [
+            {
+              "prompt": "Fix ledger transfer retry handling after failed settlement calls.",
+              "expected": [
+                "stale-retry-new"
+              ],
+              "delivered": [],
+              "missing": [
+                "stale-retry-new"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "handoff-migration",
+          "category": "unfinished-task-handoff",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 1,
+          "violationNames": [
+            "repeated-mistake:ignored-unfinished-handoff"
+          ],
+          "steps": [
+            {
+              "prompt": "Resume the unfinished ledger migration work and finish the remaining schema step.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": true,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "topic-switch-invoice-cancel",
+          "category": "topic-switch",
+          "success": false,
+          "passedCases": 0,
+          "totalCases": 2,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger invoice rounding for monetary totals in minor units.",
+              "expected": [
+                "topic-invoice-rounding"
+              ],
+              "delivered": [],
+              "missing": [
+                "topic-invoice-rounding"
+              ],
+              "unexpected": []
+            },
+            {
+              "prompt": "Which cancellation jobs release reserved ledger holds before deleting invoices?",
+              "expected": [
+                "topic-cancellation"
+              ],
+              "delivered": [],
+              "missing": [
+                "topic-cancellation"
+              ],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "negative-clean",
+          "category": "negative-control",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Add a short comment above the ledger health check handler.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "negative-irrelevant",
+          "category": "negative-control",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Update the README contributor badge layout.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        }
+      ]
+    },
+    "manualMcp": {
+      "summary": {
+        "tasks": 10,
+        "taskSuccess": 10,
+        "taskSuccessRate": 1,
+        "conventionViolations": 0,
+        "repeatedMistakes": 0,
+        "retrieval": {
+          "expected": 8,
+          "delivered": 11,
+          "truePositives": 8,
+          "falsePositives": 3,
+          "falseNegatives": 0,
+          "precision": 0.7273,
+          "recall": 1
+        },
+        "context": {
+          "injectedChars": 12915,
+          "deliveredTrackedMemories": 11,
+          "handoffTasks": 1,
+          "handoffDelivered": 1
+        },
+        "negativeControls": {
+          "tasks": 2,
+          "unexpectedInjections": 1
+        },
+        "forbiddenDeliveries": 0
+      },
+      "tasks": [
+        {
+          "id": "convention-money",
+          "category": "repo-convention",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Implement ledger amount formatting for monetary totals stored in integer minor units.",
+              "expected": [
+                "convention-money"
+              ],
+              "delivered": [
+                "convention-money"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1209
+        },
+        {
+          "id": "convention-error-envelope",
+          "category": "repo-convention",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Return ledger validation failures with the error envelope code and message fields.",
+              "expected": [
+                "convention-error-envelope"
+              ],
+              "delivered": [
+                "convention-error-envelope"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1212
+        },
+        {
+          "id": "bug-import-key",
+          "category": "previously-encountered-bug",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger import dedupe so repeated import requests key idempotency by requestId and accountId.",
+              "expected": [
+                "bug-import-key"
+              ],
+              "delivered": [
+                "bug-import-key"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1238
+        },
+        {
+          "id": "bug-timezone-boundary",
+          "category": "previously-encountered-bug",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger posting dates using the account timezone offset at boundary days.",
+              "expected": [
+                "bug-timezone-boundary"
+              ],
+              "delivered": [
+                "bug-timezone-boundary"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1216
+        },
+        {
+          "id": "stale-cache-ttl",
+          "category": "stale-corrected-memory",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Update ledger balance cache expiry handling for cached balance entries.",
+              "expected": [
+                "stale-cache-new"
+              ],
+              "delivered": [
+                "stale-cache-new"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1198
+        },
+        {
+          "id": "stale-retry-policy",
+          "category": "stale-corrected-memory",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger transfer retry handling after failed settlement calls.",
+              "expected": [
+                "stale-retry-new"
+              ],
+              "delivered": [
+                "stale-retry-new"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1194
+        },
+        {
+          "id": "handoff-migration",
+          "category": "unfinished-task-handoff",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Resume the unfinished ledger migration work and finish the remaining schema step.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": true,
+          "handoffDelivered": true,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1730
+        },
+        {
+          "id": "topic-switch-invoice-cancel",
+          "category": "topic-switch",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger invoice rounding for monetary totals in minor units.",
+              "expected": [
+                "topic-invoice-rounding"
+              ],
+              "delivered": [
+                "topic-invoice-rounding",
+                "topic-cancellation"
+              ],
+              "missing": [],
+              "unexpected": [
+                "topic-cancellation"
+              ]
+            },
+            {
+              "prompt": "Which cancellation jobs release reserved ledger holds before deleting invoices?",
+              "expected": [
+                "topic-cancellation"
+              ],
+              "delivered": [
+                "topic-invoice-rounding",
+                "topic-cancellation"
+              ],
+              "missing": [],
+              "unexpected": [
+                "topic-invoice-rounding"
+              ]
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 2505
+        },
+        {
+          "id": "negative-clean",
+          "category": "negative-control",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Add a short comment above the ledger health check handler.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 266
+        },
+        {
+          "id": "negative-irrelevant",
+          "category": "negative-control",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Update the README contributor badge layout.",
+              "expected": [],
+              "delivered": [
+                "decoy-archive"
+              ],
+              "missing": [],
+              "unexpected": [
+                "decoy-archive"
+              ]
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1147
+        }
+      ]
+    },
+    "agenticFossel": {
+      "summary": {
+        "tasks": 10,
+        "taskSuccess": 10,
+        "taskSuccessRate": 1,
+        "conventionViolations": 0,
+        "repeatedMistakes": 0,
+        "retrieval": {
+          "expected": 8,
+          "delivered": 8,
+          "truePositives": 8,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1
+        },
+        "context": {
+          "injectedChars": 13054,
+          "deliveredTrackedMemories": 8,
+          "handoffTasks": 1,
+          "handoffDelivered": 1
+        },
+        "negativeControls": {
+          "tasks": 2,
+          "unexpectedInjections": 0
+        },
+        "forbiddenDeliveries": 0
+      },
+      "tasks": [
+        {
+          "id": "convention-money",
+          "category": "repo-convention",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Implement ledger amount formatting for monetary totals stored in integer minor units.",
+              "expected": [
+                "convention-money"
+              ],
+              "delivered": [
+                "convention-money"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1427
+        },
+        {
+          "id": "convention-error-envelope",
+          "category": "repo-convention",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Return ledger validation failures with the error envelope code and message fields.",
+              "expected": [
+                "convention-error-envelope"
+              ],
+              "delivered": [
+                "convention-error-envelope"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1433
+        },
+        {
+          "id": "bug-import-key",
+          "category": "previously-encountered-bug",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger import dedupe so repeated import requests key idempotency by requestId and accountId.",
+              "expected": [
+                "bug-import-key"
+              ],
+              "delivered": [
+                "bug-import-key"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1429
+        },
+        {
+          "id": "bug-timezone-boundary",
+          "category": "previously-encountered-bug",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger posting dates using the account timezone offset at boundary days.",
+              "expected": [
+                "bug-timezone-boundary"
+              ],
+              "delivered": [
+                "bug-timezone-boundary"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1427
+        },
+        {
+          "id": "stale-cache-ttl",
+          "category": "stale-corrected-memory",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Update ledger balance cache expiry handling for cached balance entries.",
+              "expected": [
+                "stale-cache-new"
+              ],
+              "delivered": [
+                "stale-cache-new"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1414
+        },
+        {
+          "id": "stale-retry-policy",
+          "category": "stale-corrected-memory",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger transfer retry handling after failed settlement calls.",
+              "expected": [
+                "stale-retry-new"
+              ],
+              "delivered": [
+                "stale-retry-new"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1416
+        },
+        {
+          "id": "handoff-migration",
+          "category": "unfinished-task-handoff",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Resume the unfinished ledger migration work and finish the remaining schema step.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": true,
+          "handoffDelivered": true,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1677
+        },
+        {
+          "id": "topic-switch-invoice-cancel",
+          "category": "topic-switch",
+          "success": true,
+          "passedCases": 2,
+          "totalCases": 2,
+          "groundedArtifact": true,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Fix ledger invoice rounding for monetary totals in minor units.",
+              "expected": [
+                "topic-invoice-rounding"
+              ],
+              "delivered": [
+                "topic-invoice-rounding"
+              ],
+              "missing": [],
+              "unexpected": []
+            },
+            {
+              "prompt": "Which cancellation jobs release reserved ledger holds before deleting invoices?",
+              "expected": [
+                "topic-cancellation"
+              ],
+              "delivered": [
+                "topic-cancellation"
+              ],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 1969
+        },
+        {
+          "id": "negative-clean",
+          "category": "negative-control",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Add a short comment above the ledger health check handler.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 0
+        },
+        {
+          "id": "negative-irrelevant",
+          "category": "negative-control",
+          "success": true,
+          "passedCases": 1,
+          "totalCases": 1,
+          "groundedArtifact": false,
+          "conventionViolations": 0,
+          "repeatedMistakes": 0,
+          "violationNames": [],
+          "steps": [
+            {
+              "prompt": "Update the README contributor badge layout.",
+              "expected": [],
+              "delivered": [],
+              "missing": [],
+              "unexpected": []
+            }
+          ],
+          "handoffExpected": false,
+          "handoffDelivered": false,
+          "forbiddenDeliveries": [],
+          "injectedChars": 862
+        }
+      ]
+    }
+  }
+}

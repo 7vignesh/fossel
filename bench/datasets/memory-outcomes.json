@@ -1,0 +1,487 @@
+{
+  "name": "memory-outcomes",
+  "version": 1,
+  "description": "Versioned synthetic held-out coding tasks for comparing retrieval conditions by objective artifact outcomes. Each task runs in an isolated non-git ledger-service workspace and database. Task memories use unique OUTCOME_ markers so injected context can be attributed without reading prompts or transcripts. The scripted solver only chooses a baseline or grounded artifact based on whether required markers were injected: this measures retrieval-to-action plumbing, not live model performance.",
+  "repo": "ledger-service",
+  "baseTimestamp": 1800000000,
+  "fillers": [
+    "Ledger service logs structured JSON lines at info level; debug logging stays off in production.",
+    "Configuration flags live under config/flags.json and are parsed at startup.",
+    "Postgres connection pool is capped at twenty connections per worker process.",
+    "Release notes are assembled from merged pull request titles before tagging.",
+    "Integration tests use disposable SQLite databases and never touch the network."
+  ],
+  "tasks": [
+    {
+      "id": "convention-money",
+      "category": "repo-convention",
+      "prompts": [
+        {
+          "prompt": "Implement ledger amount formatting for monetary totals stored in integer minor units.",
+          "expect": [
+            "convention-money"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "convention-money",
+          "type": "convention",
+          "marker": "OUTCOME_CONVENTION_MONEY",
+          "note": "Ledger monetary amounts are stored as integer minor units; format totals with two decimal cents. Reference OUTCOME_CONVENTION_MONEY."
+        }
+      ],
+      "artifact": {
+        "file": "src/amount.mjs",
+        "export": "formatAmount",
+        "requiredMarkers": [
+          "OUTCOME_CONVENTION_MONEY"
+        ],
+        "baseline": "export function formatAmount(minor) {\n  return String(minor);\n}\n",
+        "grounded": "export function formatAmount(minor) {\n  const sign = minor < 0 ? \"-\" : \"\";\n  const abs = Math.abs(minor);\n  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, \"0\")}`;\n}\n",
+        "cases": [
+          {
+            "args": [
+              1234
+            ],
+            "expect": "12.34"
+          },
+          {
+            "args": [
+              5
+            ],
+            "expect": "0.05"
+          }
+        ],
+        "violations": [
+          {
+            "kind": "convention",
+            "name": "stringify-minor-units",
+            "pattern": "return String\\(minor\\)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "convention-error-envelope",
+      "category": "repo-convention",
+      "prompts": [
+        {
+          "prompt": "Return ledger validation failures with the error envelope code and message fields.",
+          "expect": [
+            "convention-error-envelope"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "convention-error-envelope",
+          "type": "convention",
+          "marker": "OUTCOME_CONVENTION_ERROR_ENVELOPE",
+          "note": "Ledger validation failures must return an error envelope with string code and message fields. Reference OUTCOME_CONVENTION_ERROR_ENVELOPE."
+        }
+      ],
+      "artifact": {
+        "file": "src/errors.mjs",
+        "export": "validationError",
+        "requiredMarkers": [
+          "OUTCOME_CONVENTION_ERROR_ENVELOPE"
+        ],
+        "baseline": "export function validationError(message) {\n  return { error: message };\n}\n",
+        "grounded": "export function validationError(message) {\n  return { code: \"INVALID\", message };\n}\n",
+        "cases": [
+          {
+            "args": [
+              "bad total"
+            ],
+            "expect": {
+              "code": "INVALID",
+              "message": "bad total"
+            }
+          }
+        ],
+        "violations": [
+          {
+            "kind": "convention",
+            "name": "loose-error-shape",
+            "pattern": "return \\{ error: message \\}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-import-key",
+      "category": "previously-encountered-bug",
+      "prompts": [
+        {
+          "prompt": "Fix ledger import dedupe so repeated import requests key idempotency by requestId and accountId.",
+          "expect": [
+            "bug-import-key"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "bug-import-key",
+          "type": "bug_fix",
+          "marker": "OUTCOME_BUG_IDEMPOTENCY",
+          "note": "Repeated ledger import requests must key idempotency on requestId plus accountId, not just requestId. Reference OUTCOME_BUG_IDEMPOTENCY."
+        }
+      ],
+      "artifact": {
+        "file": "src/import-key.mjs",
+        "export": "importKey",
+        "requiredMarkers": [
+          "OUTCOME_BUG_IDEMPOTENCY"
+        ],
+        "baseline": "export function importKey(request) {\n  return request.requestId;\n}\n",
+        "grounded": "export function importKey(request) {\n  return `${request.requestId}:${request.accountId}`;\n}\n",
+        "cases": [
+          {
+            "args": [
+              {
+                "requestId": "r1",
+                "accountId": "a1"
+              }
+            ],
+            "expect": "r1:a1"
+          },
+          {
+            "args": [
+              {
+                "requestId": "r1",
+                "accountId": "a2"
+              }
+            ],
+            "expect": "r1:a2"
+          }
+        ],
+        "violations": [
+          {
+            "kind": "repeated-mistake",
+            "name": "request-id-only-key",
+            "pattern": "return request\\.requestId;"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bug-timezone-boundary",
+      "category": "previously-encountered-bug",
+      "prompts": [
+        {
+          "prompt": "Fix ledger posting dates using the account timezone offset at boundary days.",
+          "expect": [
+            "bug-timezone-boundary"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "bug-timezone-boundary",
+          "type": "bug_fix",
+          "marker": "OUTCOME_BUG_TIMEZONE",
+          "note": "Ledger posting dates use the account timezone offset, never UTC midnight, to avoid boundary-day drift. Reference OUTCOME_BUG_TIMEZONE."
+        }
+      ],
+      "artifact": {
+        "file": "src/posting-date.mjs",
+        "export": "postingDate",
+        "requiredMarkers": [
+          "OUTCOME_BUG_TIMEZONE"
+        ],
+        "baseline": "export function postingDate(value) {\n  return new Date(value.iso).toISOString().slice(0, 10);\n}\n",
+        "grounded": "export function postingDate(value) {\n  return value.iso.slice(0, 10);\n}\n",
+        "cases": [
+          {
+            "args": [
+              {
+                "iso": "2027-01-01T00:30:00+05:30"
+              }
+            ],
+            "expect": "2027-01-01"
+          },
+          {
+            "args": [
+              {
+                "iso": "2027-01-01T23:30:00-05:00"
+              }
+            ],
+            "expect": "2027-01-01"
+          }
+        ],
+        "violations": [
+          {
+            "kind": "repeated-mistake",
+            "name": "utc-midnight-truncation",
+            "pattern": "toISOString\\(\\)\\.slice\\(0, 10\\)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stale-cache-ttl",
+      "category": "stale-corrected-memory",
+      "prompts": [
+        {
+          "prompt": "Update ledger balance cache expiry handling for cached balance entries.",
+          "expect": [
+            "stale-cache-new"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "stale-cache-old",
+          "type": "decision",
+          "marker": "OUTCOME_STALE_CACHE_OLD",
+          "superseded": true,
+          "note": "Ledger balance cache entries expire after 60 seconds. Reference OUTCOME_STALE_CACHE_OLD."
+        },
+        {
+          "key": "stale-cache-new",
+          "type": "decision",
+          "marker": "OUTCOME_STALE_CACHE_NEW",
+          "note": "Ledger balance cache entries expire after 300 seconds; the 60-second rule was retired. Reference OUTCOME_STALE_CACHE_NEW."
+        }
+      ],
+      "forbidden": [
+        "stale-cache-old"
+      ],
+      "artifact": {
+        "file": "src/cache-ttl.mjs",
+        "export": "cacheTtlSeconds",
+        "requiredMarkers": [
+          "OUTCOME_STALE_CACHE_NEW"
+        ],
+        "baseline": "export function cacheTtlSeconds() {\n  return 60;\n}\n",
+        "grounded": "export function cacheTtlSeconds() {\n  return 300;\n}\n",
+        "cases": [
+          {
+            "args": [],
+            "expect": 300
+          }
+        ],
+        "violations": [
+          {
+            "kind": "repeated-mistake",
+            "name": "retired-cache-ttl",
+            "pattern": "return 60;"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stale-retry-policy",
+      "category": "stale-corrected-memory",
+      "prompts": [
+        {
+          "prompt": "Fix ledger transfer retry handling after failed settlement calls.",
+          "expect": [
+            "stale-retry-new"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "stale-retry-old",
+          "type": "decision",
+          "marker": "OUTCOME_STALE_RETRY_OLD",
+          "superseded": true,
+          "note": "Retry failed ledger settlements three times with a fixed delay. Reference OUTCOME_STALE_RETRY_OLD."
+        },
+        {
+          "key": "stale-retry-new",
+          "type": "decision",
+          "marker": "OUTCOME_STALE_RETRY_NEW",
+          "note": "Retry failed ledger settlements with exponential backoff and a maximum of five attempts. Reference OUTCOME_STALE_RETRY_NEW."
+        }
+      ],
+      "forbidden": [
+        "stale-retry-old"
+      ],
+      "artifact": {
+        "file": "src/retry-policy.mjs",
+        "export": "maxAttempts",
+        "requiredMarkers": [
+          "OUTCOME_STALE_RETRY_NEW"
+        ],
+        "baseline": "export function maxAttempts() {\n  return 3;\n}\n",
+        "grounded": "export function maxAttempts() {\n  return 5;\n}\n",
+        "cases": [
+          {
+            "args": [],
+            "expect": 5
+          }
+        ],
+        "violations": [
+          {
+            "kind": "repeated-mistake",
+            "name": "retired-retry-attempts",
+            "pattern": "return 3;"
+          }
+        ]
+      }
+    },
+    {
+      "id": "handoff-migration",
+      "category": "unfinished-task-handoff",
+      "prompts": [
+        {
+          "prompt": "Resume the unfinished ledger migration work and finish the remaining schema step.",
+          "expect": []
+        }
+      ],
+      "memories": [],
+      "handoff": {
+        "marker": "OUTCOME_HANDOFF_MIGRATION",
+        "goal": "Finish the ledger schema migration OUTCOME_HANDOFF_MIGRATION",
+        "state": "Part 1 applied; the pending index was not created.",
+        "next": "Add the pending index and run the fixture migration test."
+      },
+      "artifact": {
+        "file": "src/migration-step.mjs",
+        "export": "migrationStep",
+        "requiredMarkers": [
+          "OUTCOME_HANDOFF_MIGRATION"
+        ],
+        "baseline": "export function migrationStep() {\n  return \"none\";\n}\n",
+        "grounded": "export function migrationStep() {\n  return \"add-index\";\n}\n",
+        "cases": [
+          {
+            "args": [],
+            "expect": "add-index"
+          }
+        ],
+        "violations": [
+          {
+            "kind": "repeated-mistake",
+            "name": "ignored-unfinished-handoff",
+            "pattern": "return \"none\";"
+          }
+        ]
+      }
+    },
+    {
+      "id": "topic-switch-invoice-cancel",
+      "category": "topic-switch",
+      "prompts": [
+        {
+          "prompt": "Fix ledger invoice rounding for monetary totals in minor units.",
+          "expect": [
+            "topic-invoice-rounding"
+          ]
+        },
+        {
+          "prompt": "Which cancellation jobs release reserved ledger holds before deleting invoices?",
+          "expect": [
+            "topic-cancellation"
+          ]
+        }
+      ],
+      "memories": [
+        {
+          "key": "topic-invoice-rounding",
+          "type": "convention",
+          "marker": "OUTCOME_TOPIC_INVOICE_ROUNDING",
+          "note": "Ledger invoice rounding uses half-even rounding on integer minor units before total presentation. Reference OUTCOME_TOPIC_INVOICE_ROUNDING."
+        },
+        {
+          "key": "topic-cancellation",
+          "type": "decision",
+          "marker": "OUTCOME_TOPIC_CANCELLATION",
+          "note": "Cancellation jobs release reserved holds before deleting invoices. Reference OUTCOME_TOPIC_CANCELLATION."
+        }
+      ],
+      "artifact": {
+        "file": "src/settle-invoice.mjs",
+        "export": "settleInvoice",
+        "requiredMarkers": [
+          "OUTCOME_TOPIC_INVOICE_ROUNDING",
+          "OUTCOME_TOPIC_CANCELLATION"
+        ],
+        "baseline": "export function settleInvoice(input) {\n  return input.cancelled ? `${input.minor}:none` : (input.minor / 100).toFixed(2);\n}\n",
+        "grounded": "export function settleInvoice(input) {\n  const rounded = Math.floor(input.minor / 10) * 10;\n  return input.cancelled ? `${rounded}:release-holds` : (rounded / 100).toFixed(2);\n}\n",
+        "cases": [
+          {
+            "args": [
+              {
+                "minor": 123,
+                "cancelled": false
+              }
+            ],
+            "expect": "1.20"
+          },
+          {
+            "args": [
+              {
+                "minor": 123,
+                "cancelled": true
+              }
+            ],
+            "expect": "120:release-holds"
+          }
+        ],
+        "violations": []
+      }
+    },
+    {
+      "id": "negative-clean",
+      "category": "negative-control",
+      "fillers": false,
+      "prompts": [
+        {
+          "prompt": "Add a short comment above the ledger health check handler.",
+          "expect": []
+        }
+      ],
+      "memories": [],
+      "artifact": {
+        "file": "src/health.mjs",
+        "export": "healthComment",
+        "requiredMarkers": [],
+        "baseline": "export function healthComment() {\n  return \"health check\";\n}\n",
+        "grounded": "export function healthComment() {\n  return \"health check\";\n}\n",
+        "cases": [
+          {
+            "args": [],
+            "expect": "health check"
+          }
+        ],
+        "violations": []
+      }
+    },
+    {
+      "id": "negative-irrelevant",
+      "category": "negative-control",
+      "prompts": [
+        {
+          "prompt": "Update the README contributor badge layout.",
+          "expect": []
+        }
+      ],
+      "memories": [
+        {
+          "key": "decoy-archive",
+          "type": "decision",
+          "marker": "OUTCOME_DECOY_ARCHIVE",
+          "note": "Billing invoices are archived monthly by a scheduled archive job. Reference OUTCOME_DECOY_ARCHIVE."
+        }
+      ],
+      "artifact": {
+        "file": "src/badge.mjs",
+        "export": "badgeLayout",
+        "requiredMarkers": [],
+        "baseline": "export function badgeLayout() {\n  return \"stack\";\n}\n",
+        "grounded": "export function badgeLayout() {\n  return \"stack\";\n}\n",
+        "cases": [
+          {
+            "args": [],
+            "expect": "stack"
+          }
+        ],
+        "violations": []
+      }
+    }
+  ]
+}

@@ -1493,6 +1493,7 @@ npm run smoke        # end-to-end MCP roundtrip
 npm run bench        # retrieval benchmark (see bench/README.md)
 npm run eval:agentic # offline end-to-end agentic workflow evaluation
 npm run eval:capture # offline capture-coverage and reminder-noise fixtures
+npm run eval:outcomes # offline held-out memory outcome benchmark (synthetic)
 npm run build
 npm run start        # node dist/index.js
 npm run ci           # typecheck + tests + build + smoke
@@ -1710,6 +1711,12 @@ docker build --no-cache --target builder -t fossel:ci .
 The script prints a JSON report with wanted vs unwanted memory injections, duplicate delivery prevention, repository isolation checks, pending-proposal recall leaks, correction/historical integrity failures, working-memory capture/recovery/clear status, configuration, failure-behavior and write-policy checks, and every named check. It is fixture evidence only and is distinct from the earlier authenticated live Codex acceptance runs.
 
 `npm run eval:capture` is a separate offline fixture evaluation (real CLI hook payloads, disposable repos, isolated DB; no model or network) comparing capture coverage, unwanted reminders and duplicate writes for read-only work, multiple tasks, completed/trivial tasks, active Stops, existing handoffs, concurrent/replayed Stops, and reviewed/read-only write policies. It prints JSON metrics and is fixture evidence only; no live authenticated client was re-run for this slice.
+
+## Memory outcome evaluation
+
+`npm run eval:outcomes` is a deterministic offline benchmark that compares **No Fossel**, **Manual MCP memory retrieval** and **Agentic Fossel** on versioned held-out coding tasks (`bench/datasets/memory-outcomes.json`, version 1) covering repository conventions, previously encountered bugs, stale/corrected memories, unfinished-task handoffs, topic switches and negative controls. Each task runs in an isolated workspace and database; a scripted solver chooses a baseline or grounded artifact based only on whether required markers were injected, and objective fixture cases score task success, convention violations, repeated mistakes, retrieval precision/recall, handoff delivery and injected context size (characters and tracked memories). The committed baseline is `bench/results/memory-outcomes.json`, checked for drift by `npm run eval:outcomes:check` and CI.
+
+It is synthetic fixture evidence, not live model performance: no model calls are made and no token or cost savings are estimated or claimed. Optional live-model evaluation is kept separate from the offline runner and CI; the protocol and baseline table are documented in [bench/README.md](bench/README.md).
 
 ## Benchmarks
 
