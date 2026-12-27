@@ -8,7 +8,7 @@ import {
   type DecisionTraceRecorder,
 } from "../lib/decision-traces.js";
 import { findUnverifiedFileRefs } from "../lib/file-refs.js";
-import { resolveRepoArg } from "../lib/repo.js";
+import { resolveRepo, resolveRepoArg } from "../lib/repo.js";
 import { fetchSourceAgents } from "../lib/source-agent.js";
 import { takeUpdateNotice } from "../lib/update-notice.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -46,12 +46,22 @@ export function registerGetContextTool(server: McpServer): void {
       try {
         const db = getDb();
         const workspace = getWorkspaceRoot();
-        trace = createDecisionTraceRecorder({ cwd: workspace });
         const policy = resolveWritePolicy(workspace);
         const bookkeeping = policyAllowsBookkeeping(policy);
         const resolved = resolveRepoArg(repo, workspace, db, {
           persistAliases: bookkeeping,
         });
+        // Explicit cross-repository reads stay untraced: the workspace opt-in
+        // must never misattribute the target repository's trace or persist its
+        // stable memory ids under the workspace repository id.
+        const workspaceCanonical =
+          repo === undefined
+            ? resolved.canonical
+            : resolveRepo(workspace, db, { persistAliases: false }).canonical;
+        trace =
+          resolved.canonical === workspaceCanonical
+            ? createDecisionTraceRecorder({ cwd: workspace })
+            : undefined;
         const ctxTrace = trace ? createContextTraceStats() : undefined;
         const { rows, staleRefs } = fetchRepoContextWithRefs(db, resolved.canonical, limit, query, {
           tags,

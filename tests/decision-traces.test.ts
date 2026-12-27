@@ -103,6 +103,16 @@ function hexId(index: number): string {
   return index.toString(16).padStart(12, "0");
 }
 
+function safeId(seed: string | number): string {
+  const body = String(seed).replace(/[^A-Za-z0-9_-]/g, "");
+  return `M${body}`.padEnd(21, "0").slice(0, 21);
+}
+
+function assignStableId(rowId: number, id: string): string {
+  db.db.prepare("UPDATE memories SET id = ? WHERE rowid = ?").run(id, rowId);
+  return id;
+}
+
 function mkEvent(overrides: Partial<DecisionTraceEvent> = {}): DecisionTraceEvent {
   return {
     version: 1,
@@ -111,7 +121,7 @@ function mkEvent(overrides: Partial<DecisionTraceEvent> = {}): DecisionTraceEven
     correlationId: CORR,
     repo: REPO_A,
     kind: "recall",
-    stage: "test",
+    stage: "startup_context",
     outcome: "emitted",
     delivery: { status: "emitted_unverified", clientDeliveryObserved: false },
     ...overrides,
@@ -187,19 +197,25 @@ test("trace events are rebuilt from the whitelist and never keep raw prompts, no
         "bad-key": 2,
         negative: -1,
         fractional: 1.5,
-        ok: 1,
+        selected: 1,
+        user_controlled_key: 1,
       },
       selectedIds: [
         "stable-one",
-        "stable-one",
+        safeId("one"),
+        safeId("one"),
         "bad/path",
         "contains space",
         `secret ${marker}`,
         "x".repeat(80),
-        "stable-two",
+        safeId("two"),
       ],
-      rejectedIds: Array.from({ length: 25 }, (_, i) => `rejected-${i}`),
-      rejectionReasons: { duplicate_note: 1, "bad key": 3 },
+      rejectedIds: Array.from({ length: 25 }, (_, i) => safeId(`r${i}`)),
+      rejectionReasons: {
+        duplicate_note: 1,
+        "bad key": 3,
+        user_supplied_rejection_reason: 2,
+      },
       delivery: { status: "emitted_unverified", clientDeliveryObserved: true as false },
     },
     { dir: traceDir, repoId: REPO_A, correlationId: CORR, now: START },
@@ -212,8 +228,8 @@ test("trace events are rebuilt from the whitelist and never keep raw prompts, no
   assert.equal(event.client, undefined);
   assert.equal(event.reason, undefined);
   assert.equal(event.latencyMs, 13);
-  assert.deepEqual(event.counts, { candidates: 2, ok: 1 });
-  assert.deepEqual(event.selectedIds, ["stable-one", "stable-two"]);
+  assert.deepEqual(event.counts, { candidates: 2, selected: 1 });
+  assert.deepEqual(event.selectedIds, [safeId("one"), safeId("two")]);
   assert.equal(event.rejectedIds?.length, 20);
   assert.deepEqual(event.rejectionReasons, { duplicate_note: 1 });
   assert.deepEqual(event.delivery, { status: "emitted_unverified", clientDeliveryObserved: false });
@@ -223,20 +239,27 @@ test("trace events are rebuilt from the whitelist and never keep raw prompts, no
   // A tampered file line carrying extra private fields is still read through the whitelist.
   const path = traceFilePath(traceDir);
   const tampered = {
-    ...mkEvent({ id: "bbbbbbbbbbbb", stage: "tampered" }),
+    ...mkEvent({ id: "bbbbbbbbbbbb" }),
+    reason: `raw prompt ${marker}`,
+    event: "UserControlledEvent",
     rawPrompt: marker,
     note: marker,
     path: "/etc/passwd",
     credential: marker,
     counts: { candidates: 1, "raw prompt": 4 },
+    selectedIds: [safeId("one"), "user-controlled-id", marker],
     delivery: { status: "emitted_unverified", clientDeliveryObserved: true },
   };
   writeFileSync(path, `${readFileSync(path, "utf8")}${JSON.stringify(tampered)}\n`);
   const events = readDecisionTraces({ dir: traceDir, now: START });
   assert.equal(events.length, 2);
-  const rebuilt = events.find((entry) => entry.stage === "tampered");
+  const rebuilt = events.find((entry) => entry.id === "bbbbbbbbbbbb");
   assert.ok(rebuilt);
+  assert.equal(rebuilt.stage, "startup_context");
+  assert.equal(rebuilt.reason, undefined);
+  assert.equal(rebuilt.event, undefined);
   assert.deepEqual(rebuilt.counts, { candidates: 1 });
+  assert.deepEqual(rebuilt.selectedIds, [safeId("one")]);
   assert.equal(rebuilt.delivery?.clientDeliveryObserved, false);
   assert.equal(JSON.stringify(rebuilt).includes("TRACE_PRIVATE_MARKER"), false);
   for (const key of Object.keys(rebuilt)) assert.ok(ALLOWED_KEYS.has(key));
@@ -245,62 +268,124 @@ test("trace events are rebuilt from the whitelist and never keep raw prompts, no
   assert.equal(JSON.stringify(readDecisionTraces({ dir: traceDir, now: START })).includes("TRACE_PRIVATE_MARKER"), false);
 });
 
+test("sanitizer accepts only known diagnostic codes and nanoid-shaped memory ids", () => {
+  const traceDir = join(dir, "allowlist");
+  const base = { dir: traceDir, repoId: REPO_A, correlationId: CORR, now: START };
+
+  assert.equal(
+    recordDecisionTrace({ kind: "recall", stage: "user_supplied_stage", outcome: "emitted" }, base),
+    false,
+  );
+  assert.equal(
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "user_supplied_outcome" }, base),
+    false,
+  );
+  assert.equal(
+    recordDecisionTrace({ kind: "recall", stage: "proposal_capture", outcome: "emitted" }, base),
+    false,
+  );
+  assert.equal(existsSync(traceFilePath(traceDir)), false, "rejected events create no trace file");
+
+  assert.equal(
+    recordDecisionTrace(
+      {
+        kind: "recall",
+        stage: "get_context",
+        outcome: "emitted",
+        reason: "user_supplied_reason",
+        event: "UserSuppliedEvent",
+        counts: { candidates: 1, user_supplied_key: 2 },
+        selectedIds: [
+          safeId("k"),
+          "user-supplied-identifier",
+          "path/with/slash",
+          "user@example.com",
+          "A".repeat(64),
+        ],
+        rejectionReasons: { tag_filter: 2, user_supplied_rejection: 1 },
+      },
+      base,
+    ),
+    true,
+  );
+  const [event] = readDecisionTraces({ dir: traceDir, now: START });
+  assert.ok(event);
+  assert.equal(event.reason, undefined);
+  assert.equal(event.event, undefined);
+  assert.deepEqual(event.counts, { candidates: 1 });
+  assert.deepEqual(event.selectedIds, [safeId("k")]);
+  assert.deepEqual(event.rejectionReasons, { tag_filter: 2 });
+
+  const path = traceFilePath(traceDir);
+  writeFileSync(
+    path,
+    [
+      readFileSync(path, "utf8").trim(),
+      JSON.stringify(mkEvent({ id: "cccccccccccc", stage: "user_supplied_stage" })),
+      JSON.stringify(mkEvent({ id: "dddddddddddd", outcome: "user_supplied_outcome" })),
+    ].join("\n") + "\n",
+  );
+  const events = readDecisionTraces({ dir: traceDir, now: START });
+  assert.equal(events.length, 1, "tampered unknown codes are dropped on read");
+  assert.equal(events[0].id, event.id);
+});
+
 test("retention, event count and file size stay bounded", () => {
   const traceDir = join(dir, "retention");
   mkdirSync(traceDir, { recursive: true });
-  const old = mkEvent({ id: "000000000001", at: START - DECISION_TRACE_RETENTION_SECONDS - 1, stage: "old" });
-  const fresh = mkEvent({ id: "000000000002", at: START - 10, stage: "fresh" });
-  const future = mkEvent({ id: "000000000003", at: START + 1000, stage: "future" });
+  const old = mkEvent({ id: "000000000001", at: START - DECISION_TRACE_RETENTION_SECONDS - 1, stage: "startup_context" });
+  const fresh = mkEvent({ id: "000000000002", at: START - 10, stage: "first_prompt_recall" });
+  const future = mkEvent({ id: "000000000003", at: START + 1000, stage: "later_prompt_recall" });
   writeFileSync(
     traceFilePath(traceDir),
     [JSON.stringify(old), "{not json", JSON.stringify(fresh), JSON.stringify(future)].join("\n") + "\n",
   );
   const retained = readDecisionTraces({ dir: traceDir, now: START });
-  assert.deepEqual(retained.map((event) => event.stage), ["fresh"]);
+  assert.deepEqual(retained.map((event) => event.id), ["000000000002"]);
 
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "new", outcome: "emitted" }, { dir: traceDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: traceDir, repoId: REPO_A, correlationId: CORR, now: START }),
     true,
   );
-  assert.deepEqual(traceLines(traceDir).map((event) => event.stage), ["fresh", "new"]);
+  assert.deepEqual(traceLines(traceDir).map((event) => event.stage), ["first_prompt_recall", "get_context"]);
 
   const manyDir = join(dir, "many");
   mkdirSync(manyDir, { recursive: true });
   const many = Array.from({ length: DECISION_TRACE_MAX_EVENTS }, (_, i) =>
-    JSON.stringify(mkEvent({ id: hexId(i), at: START, stage: "old_event" })),
+    JSON.stringify(mkEvent({ id: hexId(i), at: START, stage: "startup_context" })),
   );
   writeFileSync(traceFilePath(manyDir), `${many.join("\n")}\n`);
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "new", outcome: "emitted" }, { dir: manyDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: manyDir, repoId: REPO_A, correlationId: CORR, now: START }),
     true,
   );
   const boundedEvents = traceLines(manyDir);
   assert.equal(boundedEvents.length, DECISION_TRACE_MAX_EVENTS);
   assert.notEqual(boundedEvents[0].id, hexId(0));
-  assert.equal(boundedEvents.at(-1)?.stage, "new");
-  assert.deepEqual(readDecisionTraces({ dir: manyDir, now: START, limit: 500 }).map((event) => event.stage).at(-1), "new");
+  assert.equal(boundedEvents.at(-1)?.stage, "get_context");
+  assert.deepEqual(readDecisionTraces({ dir: manyDir, now: START, limit: 500 }).map((event) => event.id).at(-1), boundedEvents.at(-1)?.id);
 
   const bytesDir = join(dir, "bytes");
   mkdirSync(bytesDir, { recursive: true });
-  const bigIds = Array.from({ length: 20 }, (_, j) => `rejected_${j}_${"x".repeat(50)}`);
+  const bigIds = Array.from({ length: 20 }, (_, j) => safeId(`b${j}`));
   const big = Array.from({ length: 400 }, (_, i) =>
-    JSON.stringify(mkEvent({ id: hexId(i), at: START, stage: "big", rejectedIds: bigIds })),
+    JSON.stringify(mkEvent({ id: hexId(i), at: START, stage: "startup_context", rejectedIds: bigIds })),
   );
   writeFileSync(traceFilePath(bytesDir), `${big.join("\n")}\n`);
   assert.ok(lstatSync(traceFilePath(bytesDir)).size > DECISION_TRACE_MAX_FILE_BYTES);
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "after", outcome: "emitted" }, { dir: bytesDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: bytesDir, repoId: REPO_A, correlationId: CORR, now: START }),
     true,
   );
   assert.ok(lstatSync(traceFilePath(bytesDir)).size <= DECISION_TRACE_MAX_FILE_BYTES);
-  assert.equal(traceLines(bytesDir).at(-1)?.stage, "after");
+  assert.equal(traceLines(bytesDir).at(-1)?.stage, "get_context");
 });
 
 test("unsafe trace targets fail open, symlinks are refused and stale locks are broken", () => {
   const notDir = join(dir, "not-a-dir");
   writeFileSync(notDir, "regular file");
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "test", outcome: "emitted" }, { dir: notDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: notDir, repoId: REPO_A, correlationId: CORR, now: START }),
     false,
   );
   assert.deepEqual(readDecisionTraces({ dir: notDir, now: START }), []);
@@ -311,7 +396,7 @@ test("unsafe trace targets fail open, symlinks are refused and stale locks are b
   writeFileSync(victim, "keep me");
   symlinkSync(victim, traceFilePath(traceDir));
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "test", outcome: "emitted" }, { dir: traceDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: traceDir, repoId: REPO_A, correlationId: CORR, now: START }),
     false,
   );
   assert.equal(readFileSync(victim, "utf8"), "keep me");
@@ -323,7 +408,7 @@ test("unsafe trace targets fail open, symlinks are refused and stale locks are b
   mkdirSync(realDir);
   symlinkSync(realDir, linkDir);
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "test", outcome: "emitted" }, { dir: linkDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: linkDir, repoId: REPO_A, correlationId: CORR, now: START }),
     false,
   );
   assert.equal(existsSync(join(realDir, "events.jsonl")), false);
@@ -332,7 +417,7 @@ test("unsafe trace targets fail open, symlinks are refused and stale locks are b
   mkdirSync(fileTarget, { recursive: true });
   mkdirSync(traceFilePath(fileTarget));
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "test", outcome: "emitted" }, { dir: fileTarget, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted" }, { dir: fileTarget, repoId: REPO_A, correlationId: CORR, now: START }),
     false,
   );
 
@@ -343,7 +428,7 @@ test("unsafe trace targets fail open, symlinks are refused and stale locks are b
   const old = (Date.now() - 10_000) / 1000;
   utimesSync(lock, old, old);
   assert.equal(
-    recordDecisionTrace({ kind: "recall", stage: "stale_ok", outcome: "emitted" }, { dir: staleDir, repoId: REPO_A, correlationId: CORR, now: START }),
+    recordDecisionTrace({ kind: "recall", stage: "startup_context", outcome: "emitted" }, { dir: staleDir, repoId: REPO_A, correlationId: CORR, now: START }),
     true,
   );
   assert.equal(existsSync(lock), false);
@@ -375,7 +460,7 @@ test("concurrent processes serialize trace writes without loss or corruption", {
       "(async () => {",
       '  const mod = await import(pathToFileURL(modulePath).href);',
       "  for (let i = 0; i < 5; i += 1) {",
-      '    if (!mod.recordDecisionTrace({ kind: "recall", stage: "worker", outcome: "emitted", counts: { index: i } }, { dir: targetDir, repoId, correlationId, now: Math.floor(Date.now() / 1000) })) process.exit(1);',
+      '    if (!mod.recordDecisionTrace({ kind: "recall", stage: "get_context", outcome: "emitted", counts: { selected: i } }, { dir: targetDir, repoId, correlationId, now: Math.floor(Date.now() / 1000) })) process.exit(1);',
       "  }",
       "})().catch((error) => { console.error(error); process.exit(1); });",
     ].join("\n"),
@@ -399,7 +484,7 @@ test("concurrent processes serialize trace writes without loss or corruption", {
   const events = readDecisionTraces({ dir: traceDir, limit: 500 });
   assert.equal(events.length, 20);
   assert.equal(new Set(events.map((event) => event.id)).size, 20);
-  assert.equal(events.every((event) => event.stage === "worker" && event.correlationId === CORR), true);
+  assert.equal(events.every((event) => event.stage === "get_context" && event.correlationId === CORR), true);
   assert.equal(existsSync(`${traceFilePath(traceDir)}.lock`), false);
 });
 
@@ -448,13 +533,14 @@ test("context selection traces counts and rejection reasons without changing ran
 });
 
 test("first-prompt and later-prompt gates trace selection, rejection, dedupe and limit reasons", () => {
+  const gateRowId = (index: number) => safeId(`g${index}`);
   const rows = [
-    contextRow(1, "eligible-1", "quokka zephyr lattice runbook alpha"),
-    contextRow(2, "eligible-2", "quokka zephyr lattice runbook beta"),
-    contextRow(3, "eligible-3", "quokka zephyr lattice runbook gamma"),
-    contextRow(4, "eligible-4", "quokka zephyr lattice runbook delta"),
-    contextRow(5, "shown", "quokka zephyr lattice runbook shown"),
-    contextRow(6, "weak", "quokka alone note"),
+    contextRow(1, gateRowId(1), "quokka zephyr lattice runbook alpha"),
+    contextRow(2, gateRowId(2), "quokka zephyr lattice runbook beta"),
+    contextRow(3, gateRowId(3), "quokka zephyr lattice runbook gamma"),
+    contextRow(4, gateRowId(4), "quokka zephyr lattice runbook delta"),
+    contextRow(5, gateRowId(5), "quokka zephyr lattice runbook shown"),
+    contextRow(6, gateRowId(6), "quokka alone note"),
   ];
   const prompt = "How do quokka workers use the zephyr lattice runbook?";
   const plain = selectTopicRecallRows(prompt, rows, [5]);
@@ -470,7 +556,7 @@ test("first-prompt and later-prompt gates trace selection, rejection, dedupe and
   assert.ok((gate.rejectionReasons.already_shown ?? 0) >= 1);
   assert.ok((gate.rejectionReasons.below_relevance_gate ?? 0) >= 1);
   assert.ok((gate.rejectionReasons.selection_limit ?? 0) >= 1);
-  assert.ok(gate.rejectedIds.includes("shown") && gate.rejectedIds.includes("weak"));
+  assert.ok(gate.rejectedIds.includes(gateRowId(5)) && gate.rejectedIds.includes(gateRowId(6)));
 
   const insufficient = createRecallGateTrace();
   assert.deepEqual(selectTopicRecallRows("quokka", rows, [], insufficient), []);
@@ -483,7 +569,13 @@ test("first-prompt and later-prompt gates trace selection, rejection, dedupe and
 
   const first = createRecallGateTrace();
   const selected = selectFirstPromptRows(prompt, rows, first);
-  assert.deepEqual(selected.map((row) => row.id), ["eligible-1", "eligible-2", "eligible-3", "eligible-4", "shown"]);
+  assert.deepEqual(selected.map((row) => row.id), [
+    gateRowId(1),
+    gateRowId(2),
+    gateRowId(3),
+    gateRowId(4),
+    gateRowId(5),
+  ]);
   assert.equal(first.reason, "eligible");
   assert.deepEqual(first.rejectionReasons, { below_relevance_gate: 1 });
 
@@ -499,7 +591,7 @@ test("enabled hooks trace recall emission, dedupe and delivery without storing r
   writeConfig(repo, { decisionTraces: true });
   const note = "Quokka workers use the zephyr lattice runbook TRACE_NOTE_SECRET.";
   const inserted = insertMemory(db.db, "app", note, { type: "convention" });
-  const stableId = (db.db.prepare("SELECT id FROM memories WHERE rowid = ?").get(inserted) as { id: string }).id;
+  const stableId = assignStableId(inserted, safeId("hook"));
   const traceDir = join(dir, "traces");
   const stateDir = join(dir, "state");
 
@@ -711,7 +803,7 @@ test("Cursor queue to delivery shares one correlation id and clears pending corr
   writeConfig(repo, { decisionTraces: true });
   const note = "Cursor quokka zephyr lattice runbook CURSOR_TRACE_NOTE.";
   const inserted = insertMemory(db.db, "app", note);
-  const stableId = (db.db.prepare("SELECT id FROM memories WHERE rowid = ?").get(inserted) as { id: string }).id;
+  const stableId = assignStableId(inserted, safeId("cursor"));
   const traceDir = join(dir, "cursor-traces");
   const stateDir = join(dir, "cursor-state");
   const versionState = { statePath: join(dir, "version.json") };
@@ -792,7 +884,10 @@ test("get_context traces selection with mcp delivery status and unchanged output
   writeConfig(repo, { decisionTraces: true });
   const note = "Quokka workers use the zephyr lattice runbook GET_CONTEXT_TRACE_NOTE.";
   const inserted = insertMemory(db.db, "app", note);
-  const stableId = (db.db.prepare("SELECT id FROM memories WHERE rowid = ?").get(inserted) as { id: string }).id;
+  const stableId = assignStableId(inserted, safeId("ctx"));
+  const crossNote = "Platypus workers use the other runbook CROSS_REPO_TRACE_NOTE.";
+  const crossInserted = insertMemory(db.db, "other/repo", crossNote);
+  const crossStableId = assignStableId(crossInserted, safeId("cross"));
   const traceDir = join(dir, "mcp-traces");
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -816,12 +911,22 @@ test("get_context traces selection with mcp delivery status and unchanged output
     const text = ((result.content ?? []) as Array<{ text?: string }>).map((part) => part.text ?? "").join("\n");
     assert.match(text, /GET_CONTEXT_TRACE_NOTE/);
     assert.equal(result.isError, undefined);
+
+    const crossResult = await client.callTool({
+      name: "get_context",
+      arguments: { repo: "other/repo", query: "platypus", limit: 5 },
+    });
+    const crossText = ((crossResult.content ?? []) as Array<{ text?: string }>).map((part) => part.text ?? "").join("\n");
+    assert.match(crossText, /CROSS_REPO_TRACE_NOTE/);
+    assert.equal(crossResult.isError, undefined);
   } finally {
     await client.close();
   }
   const repoId = traceRepoId(repo);
   const events = readDecisionTraces({ dir: traceDir, repoId, now: Math.floor(Date.now() / 1000) + 5 });
-  const recall = events.find((event) => event.stage === "get_context");
+  const recalls = events.filter((event) => event.stage === "get_context");
+  assert.equal(recalls.length, 1, "explicit cross-repository reads are not traced under the workspace repo");
+  const recall = recalls[0];
   assert.ok(recall);
   assert.equal(recall.kind, "recall");
   assert.equal(recall.outcome, "emitted");
@@ -839,6 +944,9 @@ test("get_context traces selection with mcp delivery status and unchanged output
   const raw = readFileSync(traceFilePath(traceDir), "utf8");
   assert.equal(raw.includes("GET_CONTEXT_TRACE_NOTE"), false);
   assert.equal(raw.includes(repo), false);
+  assert.equal(raw.includes(crossStableId), false);
+  assert.equal(raw.includes("CROSS_REPO_TRACE_NOTE"), false);
+  assert.equal(raw.includes("other/repo"), false);
 });
 
 // --- CLI --------------------------------------------------------------------
@@ -918,15 +1026,15 @@ test("traces show and clear are repository-scoped, filterable, read-only and nev
   const otherRepo = traceRepoId(other);
   const now = Math.floor(Date.now() / 1000);
   recordDecisionTrace(
-    { kind: "recall", stage: "project_one", outcome: "emitted", reason: "ok", delivery: { status: "emitted_unverified" } },
+    { kind: "recall", stage: "get_context", outcome: "emitted", delivery: { status: "emitted_unverified" } },
     { dir: traceDir, repoId: projectRepo, correlationId: "111111111111", now },
   );
   recordDecisionTrace(
-    { kind: "capture", stage: "project_two", outcome: "stored", reason: "queued_for_review" },
+    { kind: "capture", stage: "proposal_capture", outcome: "stored", reason: "queued_for_review" },
     { dir: traceDir, repoId: projectRepo, correlationId: CORR, now: now + 1 },
   );
   recordDecisionTrace(
-    { kind: "policy", stage: "other_stage", outcome: "reviewed" },
+    { kind: "policy", stage: "write_policy", outcome: "reviewed", reason: "direct_writes_refused" },
     { dir: traceDir, repoId: otherRepo, correlationId: "222222222222", now: now + 2 },
   );
   const neverDb = join(dir, "never-created.db");
@@ -934,30 +1042,30 @@ test("traces show and clear are repository-scoped, filterable, read-only and nev
 
   const scoped = cli(project, ["traces", "show"], env);
   assert.equal(scoped.status, 0, scoped.stderr);
-  assert.match(scoped.stdout, /project_one/);
-  assert.match(scoped.stdout, /project_two/);
-  assert.doesNotMatch(scoped.stdout, /other_stage/);
+  assert.match(scoped.stdout, /get_context/);
+  assert.match(scoped.stdout, /proposal_capture/);
+  assert.doesNotMatch(scoped.stdout, /write_policy/);
   assert.match(scoped.stdout, /delivery=emitted_unverified\(client_delivery_observed=false\)/);
   assert.match(scoped.stdout, /client delivery is not observed/);
   assert.equal(existsSync(neverDb), false, "traces show does not open the database");
 
   const all = cli(project, ["traces", "show", "--all", "--limit", "2"], env);
   assert.equal(all.status, 0, all.stderr);
-  assert.match(all.stdout, /other_stage/);
-  assert.match(all.stdout, /project_two/);
-  assert.doesNotMatch(all.stdout, /project_one/);
+  assert.match(all.stdout, /write_policy/);
+  assert.match(all.stdout, /proposal_capture/);
+  assert.doesNotMatch(all.stdout, /get_context/);
 
   const correlated = cli(project, ["traces", "show", "--correlation", CORR], env);
   assert.equal(correlated.status, 0, correlated.stderr);
-  assert.match(correlated.stdout, /project_two/);
-  assert.doesNotMatch(correlated.stdout, /project_one/);
+  assert.match(correlated.stdout, /proposal_capture/);
+  assert.doesNotMatch(correlated.stdout, /get_context/);
 
   const cleared = cli(project, ["traces", "clear"], env);
   assert.equal(cleared.status, 0, cleared.stderr);
   assert.match(cleared.stdout, /Cleared 2 decision trace events for this repository \(1 remaining for other repositories\)\./);
   assert.equal(existsSync(neverDb), false, "traces clear does not open the database");
   assert.equal(readDecisionTraces({ dir: traceDir, now: now + 5 }).length, 1);
-  assert.equal(readDecisionTraces({ dir: traceDir, now: now + 5 })[0].stage, "other_stage");
+  assert.equal(readDecisionTraces({ dir: traceDir, now: now + 5 })[0].stage, "write_policy");
 
   const clearedAll = cli(project, ["traces", "clear", "--all"], env);
   assert.equal(clearedAll.status, 0, clearedAll.stderr);

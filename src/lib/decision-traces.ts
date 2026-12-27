@@ -38,12 +38,153 @@ const MAX_READ_BYTES = DECISION_TRACE_MAX_FILE_BYTES * 2;
 const LOCK_STALE_MS = 2000;
 const LOCK_WAIT_MS = 5000;
 const TRACE_ID_RE = /^[0-9a-f]{12}$/;
-const CODE_RE = /^[a-z][a-z0-9_]{0,47}$/;
-const EVENT_RE = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
-const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+/** Fossel memory ids are nanoids; arbitrary strings are never stored in traces. */
+const MEMORY_ID_RE = /^[A-Za-z0-9_-]{21}$/;
 const CLIENTS = new Set(["claude", "codex", "cursor", "kiro", "pi", "unknown", "mcp"]);
 
 export type DecisionTraceKind = "recall" | "capture" | "policy";
+
+const STAGES_BY_KIND: Record<DecisionTraceKind, ReadonlySet<string>> = {
+  recall: new Set([
+    "startup_context",
+    "first_prompt_recall",
+    "later_prompt_recall",
+    "cursor_prompt_recall",
+    "cursor_prompt_queue",
+    "get_context",
+  ]),
+  capture: new Set(["proposal_capture", "handoff_capture"]),
+  policy: new Set(["write_policy"]),
+};
+
+const OUTCOMES_BY_KIND: Record<DecisionTraceKind, ReadonlySet<string>> = {
+  recall: new Set([
+    "emitted",
+    "not_emitted",
+    "skipped",
+    "no_candidates",
+    "tool_error",
+    "queued",
+    "failed",
+  ]),
+  capture: new Set(["stored", "existing", "skipped", "rejected", "failed", "saved"]),
+  policy: new Set(["direct", "reviewed", "read_only", "invalid"]),
+};
+
+const REASONS_BY_KIND: Record<DecisionTraceKind, ReadonlySet<string>> = {
+  recall: new Set([
+    "non_substantive_prompt",
+    "topic_recall_disabled",
+    "rollback_anchor_unavailable",
+    "state_save_failed",
+    "bounded_empty",
+    "no_candidates",
+    "already_shown",
+    "all_rejected",
+    "tool_error",
+    "rollback_anchor",
+    "first_prompt",
+    "later_prompt",
+    "followup_pending",
+    "insufficient_prompt_terms",
+    "below_relevance_gate",
+    "selection_limit",
+  ]),
+  capture: new Set([
+    "write_policy_denied",
+    "no_prepared_candidate",
+    "queued_for_review",
+    "already_queued",
+    "duplicate_or_policy",
+    "candidate_rejected",
+    "storage_failure",
+    "created",
+    "handoff_exists",
+    "skipped",
+  ]),
+  policy: new Set([
+    "direct_writes_allowed",
+    "direct_writes_refused",
+    "all_writes_refused",
+    "invalid_write_policy",
+  ]),
+};
+
+const COUNT_KEYS = new Set([
+  "pinned",
+  "recent",
+  "fts",
+  "vector",
+  "entity",
+  "edge",
+  "fused",
+  "candidates",
+  "retrieval_latency_ms",
+  "query",
+  "search_only",
+  "tag_filter",
+  "tags",
+  "tag_match_and",
+  "result_count",
+  "limit",
+  "eligible",
+  "prompt_terms",
+  "required_terms",
+  "selected",
+  "emitted",
+  "filtered_shown",
+  "truncated",
+  "topic_recall",
+  "fallback",
+  "proposals_allowed",
+  "handoff_allowed",
+  "bookkeeping",
+  "prompt_recall_done",
+  "capture_reminders",
+]);
+
+const REJECTION_REASON_KEYS = new Set([
+  "duplicate_row_id",
+  "tag_filter",
+  "duplicate_note",
+  "selection_limit",
+  "already_shown",
+  "below_relevance_gate",
+  "insufficient_prompt_terms",
+]);
+
+const EVENT_NAMES = new Set([
+  "SessionStart",
+  "UserPromptSubmit",
+  "Stop",
+  "sessionStart",
+  "sessionEnd",
+  "beforeSubmitPrompt",
+  "afterAgentResponse",
+  "afterAgentThought",
+  "preToolUse",
+  "postToolUse",
+  "postToolUseFailure",
+  "subagentStart",
+  "subagentStop",
+  "preCompact",
+  "stop",
+  "session_start",
+  "before_agent_start",
+  "agent_before_settle",
+  "agent_settled",
+  "agent_start",
+  "agent_end",
+  "agentSpawn",
+  "userPromptSubmit",
+  "agentStop",
+  "prompt_submit",
+  "prompt_capture",
+  "post_tool_use",
+  "assistant_response",
+  "other",
+  "get_context",
+]);
 export type DecisionTraceDeliveryStatus =
   | "not_applicable"
   | "not_emitted"
@@ -174,16 +315,16 @@ function traceId(): string {
   return randomBytes(6).toString("hex");
 }
 
-function safeCode(value: unknown): string | undefined {
-  return typeof value === "string" && CODE_RE.test(value) ? value : undefined;
+function safeCode(value: unknown, allowed: ReadonlySet<string>): string | undefined {
+  return typeof value === "string" && allowed.has(value) ? value : undefined;
 }
 
 function safeEvent(value: unknown): string | undefined {
-  return typeof value === "string" && EVENT_RE.test(value) ? value : undefined;
+  return typeof value === "string" && EVENT_NAMES.has(value) ? value : undefined;
 }
 
 function safeId(value: unknown): string | undefined {
-  return typeof value === "string" && ID_RE.test(value) ? value : undefined;
+  return typeof value === "string" && MEMORY_ID_RE.test(value) ? value : undefined;
 }
 
 function sanitizeIds(value: unknown): string[] | undefined {
@@ -198,12 +339,15 @@ function sanitizeIds(value: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-function sanitizeCounts(value: unknown): Record<string, number> | undefined {
+function sanitizeCounts(
+  value: unknown,
+  allowedKeys: ReadonlySet<string>,
+): Record<string, number> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const out: Record<string, number> = {};
   let count = 0;
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
-    if (!CODE_RE.test(key)) continue;
+    if (!allowedKeys.has(key)) continue;
     if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 0) continue;
     out[key] = raw;
     count += 1;
@@ -248,8 +392,9 @@ function sanitizeEvent(raw: unknown): DecisionTraceEvent | null {
   if (input.kind !== "recall" && input.kind !== "capture" && input.kind !== "policy") {
     return null;
   }
-  const stage = safeCode(input.stage);
-  const outcome = safeCode(input.outcome);
+  const kind = input.kind;
+  const stage = safeCode(input.stage, STAGES_BY_KIND[kind]);
+  const outcome = safeCode(input.outcome, OUTCOMES_BY_KIND[kind]);
   if (!stage || !outcome) return null;
 
   const event: DecisionTraceEvent = {
@@ -258,11 +403,11 @@ function sanitizeEvent(raw: unknown): DecisionTraceEvent | null {
     at: input.at,
     correlationId: input.correlationId,
     repo: input.repo,
-    kind: input.kind,
+    kind,
     stage,
     outcome,
   };
-  const reason = safeCode(input.reason);
+  const reason = safeCode(input.reason, REASONS_BY_KIND[kind]);
   if (reason) event.reason = reason;
   if (typeof input.client === "string" && CLIENTS.has(input.client)) {
     event.client = input.client;
@@ -272,7 +417,7 @@ function sanitizeEvent(raw: unknown): DecisionTraceEvent | null {
   if (typeof input.latencyMs === "number" && Number.isFinite(input.latencyMs) && input.latencyMs >= 0) {
     event.latencyMs = Math.min(Math.round(input.latencyMs), 86_400_000);
   }
-  const counts = sanitizeCounts(input.counts);
+  const counts = sanitizeCounts(input.counts, COUNT_KEYS);
   if (counts) event.counts = counts;
   const selectedIds = sanitizeIds(input.selectedIds);
   if (selectedIds) event.selectedIds = selectedIds;
@@ -280,7 +425,7 @@ function sanitizeEvent(raw: unknown): DecisionTraceEvent | null {
   if (emittedIds) event.emittedIds = emittedIds;
   const rejectedIds = sanitizeIds(input.rejectedIds);
   if (rejectedIds) event.rejectedIds = rejectedIds;
-  const rejectionReasons = sanitizeCounts(input.rejectionReasons);
+  const rejectionReasons = sanitizeCounts(input.rejectionReasons, REJECTION_REASON_KEYS);
   if (rejectionReasons) event.rejectionReasons = rejectionReasons;
   const delivery = input.delivery;
   if (delivery && typeof delivery === "object" && !Array.isArray(delivery)) {
