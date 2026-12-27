@@ -154,7 +154,7 @@ function resetEnv(): void {
 }
 
 function shellQuote(value: string): string {
-  return `"${value.replace(/"/g, '\\"')}"`;
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 function configureEnv(spec: SystemSpec): void {
