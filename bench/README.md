@@ -317,6 +317,69 @@ Unlike `npm run bench`, the output is wall-clock timing, so it varies between
 runs and is not a snapshot for `--check`. It is also outside `npm run ci`: the
 first run downloads the ~90 MB model into `bench/.cache/` (gitignored).
 
+## Held-out neural hybrid evaluation (`npm run bench:neural-hybrid`, #294)
+
+`bench/datasets/neural-hybrid.json` is a versioned synthetic held-out set with
+72 memories and 32 queries (8 train / 24 eval; 6 eval queries each across
+paraphrase, identifier, multilingual and hard-negative categories). Every query
+has one target and a labelled hard-negative decoy. The train split is used only
+to calibrate fusion weights over 0.8, 1.5 and 2; the eval split is never read
+during calibration.
+
+The runner compares four paths on the held-out split:
+
+- **lexical** — `fetchRepoContext` with embeddings off (FTS5 + entity/edge, no
+  vectors).
+- **hashed-hybrid** — built-in feature-hashed vectors (256-dim) at the shipped
+  `DEFAULT_VECTOR_WEIGHT` of 0.8; no model, network or extra dependency.
+- **neural-hybrid-minilm** — optional external embedder through
+  `examples/embedder-transformers.mjs` using `Xenova/all-MiniLM-L6-v2`
+  (q8, 384-dim, Apache-2.0).
+- **neural-hybrid-multilingual** — the same external path using
+  `Xenova/paraphrase-multilingual-MiniLM-L12-v2` (q8, 384-dim; Apache-2.0
+  inherited from its base `sentence-transformers` model; the Xenova conversion
+  card omits a license field).
+
+Models are local files cached under the gitignored `bench/.cache/` (~23 MB for
+MiniLM, ~129 MB for the multilingual model) and are never downloaded by CI or by
+the default retrieval path. Query latency measures the production
+`FOSSEL_EMBEDDER_CMD` shape: one embedder process spawn per query (Node start +
+model load + inference), not a persistent server. Results are written to
+`bench/results/neural-hybrid.json` and cover MRR, hit@1/3, precision@3,
+recall@3, hard-negative top-1/top-3 rates, cold start, index build, p50/p95
+latency, SQLite size and model-cache size.
+
+Committed run (warm model cache, CPU-only):
+
+| System | Weight | Cold start (ms) | Index build (ms) | DB (KB) | Model cache (MB) | p50 (ms) | MRR | Precision@3 | Recall@3 | Decoy top-1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| lexical | n/a | 36.0 | 7.3 | 248.0 | 0.0 | 1.91 | 0.358 | 13.9% | 41.7% | 8.3% |
+| hashed-hybrid | 0.8 | 14.4 | 14.5 | 344.0 | 0.0 | 2.78 | 0.376 | 12.5% | 37.5% | 4.2% |
+| neural-hybrid-minilm | 0.8 | 542.3 | 1431.6 | 412.0 | 22.6 | 540.50 | 0.410 | 16.7% | 50.0% | 16.7% |
+| neural-hybrid-multilingual | 1.5 | 2156.8 | 3297.7 | 400.0 | 129.1 | 2136.31 | 0.527 | 18.1% | 54.2% | 16.7% |
+
+**Decision: no-go for a production default or new adapter change.** The best
+neural result (multilingual MiniLM) improves held-out MRR by 0.1508 over the
+best baseline and raises multilingual recall, but it also increases hard-negative
+top-1 decoy mistakes from 4.2% to 16.7% and costs ~770x the hashed hybrid p50
+latency plus a 129 MB model cache. Default retrieval stays dependency-free and
+unchanged; the existing opt-in `FOSSEL_EMBEDDINGS=1` + `FOSSEL_EMBEDDER_CMD`
+path remains the documented escape hatch (for example pointing the command at
+`examples/embedder-transformers.mjs` with an optional `FOSSEL_EMBED_MODEL` and
+`FOSSEL_EMBED_CACHE`). No baseline snapshot is relabeled or rewritten.
+
+**Limits.** The dataset is synthetic and small: 24 held-out queries (one query
+is 16.7 points within a category), one target per query, and only 8 train
+queries for weight calibration. Models are q8 quantized and run through a
+process-per-query external embedder, so latency includes process/model startup
+and is not comparable to a persistent embedding server. Results contain no
+token or cost savings claims, and wall-clock fields vary between runs, so this
+benchmark is not snapshot-gated. External-provider failures, invalid JSON,
+ragged batch dimensions and stale incompatible stored vector dimensions degrade
+safely and fall back to hashed vectors; `tests/external-embedder.test.ts`,
+`tests/embedder-batch.test.ts` and `tests/neural-hybrid-eval.test.ts` pin those
+behaviors.
+
 ## Adding a benchmark case
 
 A retrieval change only counts if the numbers support it, and the numbers come from the
