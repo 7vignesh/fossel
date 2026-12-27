@@ -213,6 +213,17 @@ export function taskOriginOf(state: HookSessionState): TaskOrigin {
   };
 }
 
+/** Full task identity: same session generation, start time and task sequence. */
+export function taskOriginMatches(state: HookSessionState, origin: TaskOrigin): boolean {
+  if (state.startedAt !== origin.startedAt) return false;
+  if (readTaskSeq(state) !== origin.taskSeq) return false;
+  const currentGeneration = stateGeneration(state);
+  if (origin.generation !== undefined || currentGeneration !== undefined) {
+    return origin.generation === currentGeneration;
+  }
+  return true;
+}
+
 /**
  * Mark the originating task captured only if the session still has the same
  * generation and task sequence. Delayed capture completion must not mark a
@@ -225,16 +236,7 @@ export function markCapturedTask(
   origin: TaskOrigin,
 ): boolean {
   const result = updateHookState(sessionId, cwd, dir, (current) => {
-    if (current.startedAt !== origin.startedAt) return { state: null, result: false };
-    const currentGeneration = stateGeneration(current);
-    if (
-      origin.generation !== undefined &&
-      currentGeneration !== undefined &&
-      origin.generation !== currentGeneration
-    ) {
-      return { state: null, result: false };
-    }
-    if (readTaskSeq(current) !== origin.taskSeq) return { state: null, result: false };
+    if (!taskOriginMatches(current, origin)) return { state: null, result: false };
     if (readCapturedTaskSeq(current) === origin.taskSeq) return { state: null, result: true };
     return { state: { ...current, capturedTaskSeq: origin.taskSeq }, result: true };
   });

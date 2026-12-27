@@ -37,8 +37,10 @@ import {
   recordSubstantiveTask,
   saveHookState,
   taskOriginOf,
+  taskOriginMatches,
   updateHookState,
   type HookSessionState,
+  type TaskOrigin,
 } from "./hook-state.js";
 import {
   commitStopProposalCapture,
@@ -440,18 +442,18 @@ function hasMemoryActivitySince(
  * substantive task, capped per session, and never duplicate under concurrent
  * or replayed Stops.
  */
-function claimStopReminder(
+export function claimStopReminder(
   sessionId: string,
   cwd: string,
   stateDir: string | undefined,
-  expectedTaskSeq: number,
+  origin: TaskOrigin,
   captureMode: boolean,
 ): boolean {
   const claimed = updateHookState(sessionId, cwd, stateDir, (current) => {
-    if (readTaskSeq(current) !== expectedTaskSeq) return { state: null, result: false };
+    if (!taskOriginMatches(current, origin)) return { state: null, result: false };
     if (captureMode) {
-      if (readCapturedTaskSeq(current) === expectedTaskSeq) return { state: null, result: false };
-      if (readLastReminderTaskSeq(current) === expectedTaskSeq) return { state: null, result: false };
+      if (readCapturedTaskSeq(current) === origin.taskSeq) return { state: null, result: false };
+      if (readLastReminderTaskSeq(current) === origin.taskSeq) return { state: null, result: false };
       const count = readReminderCount(current);
       if (count >= MAX_CAPTURE_STOP_REMINDERS) return { state: null, result: false };
       return {
@@ -459,7 +461,7 @@ function claimStopReminder(
           ...current,
           stopNudgeFired: true,
           reminderCount: count + 1,
-          lastReminderTaskSeq: expectedTaskSeq,
+          lastReminderTaskSeq: origin.taskSeq,
         },
         result: true,
       };
@@ -639,8 +641,10 @@ function runHookEvent(options: RunHookOptions): string | null {
     const captureProposalsOn = captureRelevant && proposalsAllowed && proposalCaptureEnabled(cwd);
     const captureHandoffsOn = captureRelevant && handoffAllowed && handoffCaptureEnabled(cwd);
     const captureReminders = captureProposalsOn || captureHandoffsOn;
-    // Bind capture bookkeeping to the task/generation that produced this Stop.
+    // Bind capture bookkeeping and reminder evaluation to the task/generation
+    // that produced this Stop.
     const originState = kind === "stop" ? loadHookState(sessionId, cwd, options.stateDir) : null;
+    const origin = originState ? taskOriginOf(originState) : null;
 
     // Prepare capture before opening storage: no-candidate/off Stops keep
     // their original early-exit behavior, including active Stops.
@@ -696,8 +700,8 @@ function runHookEvent(options: RunHookOptions): string | null {
       const outcome = commitStopHandoffCapture(db, handoffRequest, env);
       if (outcome.status === "saved") capturedThisStop = true;
     }
-    if (capturedThisStop && originState) {
-      markCapturedTask(sessionId, cwd, options.stateDir, taskOriginOf(originState));
+    if (capturedThisStop && origin) {
+      markCapturedTask(sessionId, cwd, options.stateDir, origin);
     }
     if (stopActive) {
       return null;
@@ -708,8 +712,9 @@ function runHookEvent(options: RunHookOptions): string | null {
         return null;
       }
       if (captureReminders && capturedThisStop) return null;
+      if (!origin) return null;
       const state = loadHookState(sessionId, cwd, options.stateDir);
-      if (!state) return null;
+      if (!state || !taskOriginMatches(state, origin)) return null;
 
       if (!captureReminders) {
         // Default-off repositories keep the original one-shot Git-change
@@ -725,7 +730,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         if (hasMemoryActivitySince(db, repo, state.startedAt)) {
           return null;
         }
-        if (!claimStopReminder(sessionId, cwd, options.stateDir, readTaskSeq(state), false)) {
+        if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, false)) {
           return null;
         }
         const reviewedNote =
@@ -758,7 +763,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const since = taskSeq > 0 ? (readTaskStartedAt(state) ?? state.startedAt) : state.startedAt;
       if (hasMemoryActivitySince(db, repo, since)) return null;
-      if (!claimStopReminder(sessionId, cwd, options.stateDir, taskSeq, true)) {
+      if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, true)) {
         return null;
       }
       const guidance = [

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { claimStopReminder } from "../src/lib/hook.js";
 import {
   advanceTaskOnPrompt,
   createHookState,
@@ -278,4 +279,76 @@ test("task and reminder counters remain bounded across saturated writes", () => 
   assert.equal(readReminderCount(bounded), 3);
   assert.equal(bounded.reminderCount, 3);
   assert.equal(readCapturedTaskSeq(bounded), 9999);
+});
+
+test("a delayed reminder claim cannot enter a same-timestamp reset session", () => {
+  const { stateDir, repo } = makeStateDir();
+  const session = "delayed-reminder-reset";
+  saveFresh(session, repo, stateDir, 100);
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 110), 1);
+  const oldOrigin = taskOriginOf(loadHookState(session, repo, stateDir)!);
+
+  // Reset at the same timestamp and reproduce the same task sequence.
+  const reset = createHookState(session, repo, 100);
+  assert.ok(saveHookState(reset, stateDir));
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 110), 1);
+
+  assert.equal(claimStopReminder(session, repo, stateDir, oldOrigin, true), false);
+  const afterOld = loadHookState(session, repo, stateDir)!;
+  assert.equal(afterOld.reminderCount, undefined, "old-generation claim must not increment reset count");
+  assert.equal(afterOld.lastReminderTaskSeq, undefined);
+  assert.equal(afterOld.stopNudgeFired, false);
+
+  const newOrigin = taskOriginOf(afterOld);
+  assert.equal(claimStopReminder(session, repo, stateDir, newOrigin, true), true);
+  const afterNew = loadHookState(session, repo, stateDir)!;
+  assert.equal(afterNew.reminderCount, 1);
+  assert.equal(afterNew.lastReminderTaskSeq, 1);
+  assert.equal(afterNew.stopNudgeFired, true);
+
+  // Default-off one-shot claims are also bound to full identity.
+  const defaultSession = "delayed-reminder-reset-default";
+  saveFresh(defaultSession, repo, stateDir, 100);
+  const oldDefaultOrigin = taskOriginOf(loadHookState(defaultSession, repo, stateDir)!);
+  const defaultReset = createHookState(defaultSession, repo, 100);
+  assert.ok(saveHookState(defaultReset, stateDir));
+  assert.equal(claimStopReminder(defaultSession, repo, stateDir, oldDefaultOrigin, false), false);
+  assert.equal(loadHookState(defaultSession, repo, stateDir)!.stopNudgeFired, false);
+  const defaultOrigin = taskOriginOf(loadHookState(defaultSession, repo, stateDir)!);
+  assert.equal(claimStopReminder(defaultSession, repo, stateDir, defaultOrigin, false), true);
+  assert.equal(claimStopReminder(defaultSession, repo, stateDir, defaultOrigin, false), false, "default session stays one-shot");
+});
+
+test("reminder claims bind to full task identity and preserve per-task and session caps", () => {
+  const { stateDir, repo } = makeStateDir();
+  const session = "delayed-reminder-task";
+  saveFresh(session, repo, stateDir, 100);
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 110), 1);
+  const taskOne = taskOriginOf(loadHookState(session, repo, stateDir)!);
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 120), 2);
+
+  // The delayed Stop for task 1 cannot claim task 2's reminder.
+  assert.equal(claimStopReminder(session, repo, stateDir, taskOne, true), false);
+  const unchanged = loadHookState(session, repo, stateDir)!;
+  assert.equal(unchanged.reminderCount, undefined);
+  assert.equal(unchanged.lastReminderTaskSeq, undefined);
+
+  const taskTwo = taskOriginOf(unchanged);
+  assert.equal(claimStopReminder(session, repo, stateDir, { ...taskTwo, startedAt: 999 }, true), false, "start time is part of identity");
+  assert.equal(claimStopReminder(session, repo, stateDir, taskTwo, true), true);
+  assert.equal(claimStopReminder(session, repo, stateDir, taskTwo, true), false, "at most one reminder per task");
+
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 130), 3);
+  assert.equal(claimStopReminder(session, repo, stateDir, taskOriginOf(loadHookState(session, repo, stateDir)!), true), true);
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 140), 4);
+  assert.equal(claimStopReminder(session, repo, stateDir, taskOriginOf(loadHookState(session, repo, stateDir)!), true), true);
+  const capped = loadHookState(session, repo, stateDir)!;
+  assert.equal(readReminderCount(capped), 3);
+  assert.equal(readLastReminderTaskSeq(capped), 4);
+
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 150), 5);
+  assert.equal(claimStopReminder(session, repo, stateDir, taskOriginOf(loadHookState(session, repo, stateDir)!), true), false);
+  const afterCap = loadHookState(session, repo, stateDir)!;
+  assert.equal(readReminderCount(afterCap), 3);
+  assert.equal(readLastReminderTaskSeq(afterCap), 4);
 });
