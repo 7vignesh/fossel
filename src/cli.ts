@@ -306,7 +306,7 @@ function runInit(options: {
       console.log("Check project, user and inline TOML hook scopes: duplicate registrations can execute twice. Other scopes and trust settings were not changed.");
     }
     if (options.clients?.includes("pi")) {
-      console.log("Pi configuration is not trust or execution: project `.pi/extensions` load only after Pi project trust is granted (/trust or --approve); global extensions load from the Pi agent extensions directory. Review the generated extension, then remove it cleanly with `fossel init --hooks --pi --uninstall`.");
+      console.log("Pi configuration is not trust or execution: project `.pi/extensions` load only after Pi project trust is granted (/trust or --approve); global extensions load from the Pi agent extensions directory. Review the generated extension, then remove it cleanly with `fossel init --hooks --pi --uninstall`. Normal init MCP registration is separate and may also write Pi mcp.json unless --no-mcp is supplied; this installer itself only writes the extension file.");
     }
   }
 

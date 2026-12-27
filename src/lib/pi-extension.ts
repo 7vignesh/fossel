@@ -16,7 +16,10 @@ export const PI_EXTENSION_FILE = "fossel.js";
 export const PI_EXTENSION_EVENTS = [
   "session_start",
   "before_agent_start",
+  "agent_start",
+  "agent_end",
   "agent_before_settle",
+  "agent_settled",
 ] as const;
 
 export interface PiExtensionOptions {
@@ -109,8 +112,7 @@ function assistantText(message) {
     .join("\\n");
 }
 
-function lastAssistantText(context) {
-  const messages = context && context.contextMessages;
+function lastAssistantText(messages) {
   if (!Array.isArray(messages)) return "";
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (messages[index] && messages[index].role === "assistant") {
@@ -121,13 +123,22 @@ function lastAssistantText(context) {
 }
 
 export default function fosselPiExtension(pi) {
-  const continued = new Set();
+  const runs = new Map();
   const sessionKey = (ctx) => ctx.sessionManager.getSessionId() + "\\u0000" + ctx.cwd;
+  const getRun = (ctx) => {
+    const key = sessionKey(ctx);
+    let run = runs.get(key);
+    if (!run) {
+      run = { eligible: false, continued: false, lastAssistantMessage: "" };
+      runs.set(key, run);
+    }
+    return run;
+  };
 
   pi.on("session_start", async (event, ctx) => {
     try {
+      runs.delete(sessionKey(ctx));
       const sessionId = ctx.sessionManager.getSessionId();
-      continued.delete(sessionKey(ctx));
       const source = event.reason === "resume" || event.reason === "reload" ? "resume" : "startup";
       const output = await runFossel(
         "pi:session_start",
@@ -151,9 +162,12 @@ export default function fosselPiExtension(pi) {
 
   pi.on("before_agent_start", async (event, ctx) => {
     try {
+      const run = getRun(ctx);
+      run.eligible = event.messageType === "user";
+      run.continued = false;
+      run.lastAssistantMessage = "";
       if (event.messageType !== "user") return;
       const sessionId = ctx.sessionManager.getSessionId();
-      continued.delete(sessionKey(ctx));
       const output = await runFossel(
         "pi:before_agent_start",
         {
@@ -173,18 +187,31 @@ export default function fosselPiExtension(pi) {
     }
   });
 
+  pi.on("agent_start", async (_event, ctx) => {
+    try {
+      getRun(ctx).lastAssistantMessage = "";
+    } catch {}
+  });
+
+  pi.on("agent_end", async (event, ctx) => {
+    try {
+      getRun(ctx).lastAssistantMessage = lastAssistantText(event.messages);
+    } catch {}
+  });
+
   pi.on("agent_before_settle", async (event, ctx) => {
     try {
+      const run = runs.get(sessionKey(ctx));
+      if (!run || !run.eligible) return;
       const sessionId = ctx.sessionManager.getSessionId();
-      const key = sessionKey(ctx);
       const output = await runFossel(
         "pi:agent_before_settle",
         {
           hook_event_name: "agent_before_settle",
           session_id: sessionId,
           cwd: ctx.cwd,
-          last_assistant_message: lastAssistantText(event.context),
-          stop_hook_active: continued.has(key),
+          last_assistant_message: run.lastAssistantMessage,
+          stop_hook_active: run.continued,
         },
         ctx.cwd,
       );
@@ -198,7 +225,7 @@ export default function fosselPiExtension(pi) {
       if (!result || result.decision !== "block" || typeof result.reason !== "string" || result.reason.length === 0) {
         return;
       }
-      continued.add(key);
+      run.continued = true;
       const entries = Array.isArray(event.entries) ? event.entries : [];
       return {
         entries: [
@@ -215,6 +242,12 @@ export default function fosselPiExtension(pi) {
     } catch {
       return;
     }
+  });
+
+  pi.on("agent_settled", async (_event, ctx) => {
+    try {
+      runs.delete(sessionKey(ctx));
+    } catch {}
   });
 }
 `;
@@ -399,5 +432,5 @@ export function inspectPiExtension(
  * explicit fallbacks where Pi has no suitable hook contract.
  */
 export const PI_CAPABILITY_LINES = [
-  "Pi native extension capabilities: session_start (startup recall and opt-in startup handoff via a next-turn custom message), before_agent_start (first-prompt/topic recall and task boundaries), agent_before_settle (opt-in proposal/handoff capture and one bounded reminder continuation); Pi exposes no separate read-only/tool-use signal before settlement, aborted runs skip agent_before_settle capture, and project extensions load only after Pi project trust (/trust or --approve). MCP tools remain the fallback for direct remember/propose_memory/save_handoff and explicit read tools (get_context, search_memory).",
+  "Pi native extension capabilities: session_start (startup recall and opt-in startup handoff via a next-turn custom message), before_agent_start (first-prompt/topic recall and task boundaries; user-started runs only), agent_start/agent_end/agent_settled (current-run assistant response tracking), agent_before_settle (opt-in proposal/handoff capture and one bounded reminder continuation for eligible user-started runs, including Fossel reminder continuations); custom-message-triggered runs are excluded, Pi exposes no separate read-only/tool-use signal before settlement, aborted runs skip agent_before_settle capture, and project extensions load only after Pi project trust (/trust or --approve). MCP tools remain the fallback for direct remember/propose_memory/save_handoff and explicit read tools (get_context, search_memory).",
 ] as const;

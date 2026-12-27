@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import Database from "better-sqlite3";
+import { runMigrations } from "../src/db/migrate.js";
 import { checkCommandArgs } from "../src/cli.js";
 import {
   installHookConfigs,
@@ -140,9 +141,12 @@ afterEach(() => {
 });
 
 test("Pi events are recognized explicitly and never share another client's prefix", () => {
-  for (const event of PI_EXTENSION_EVENTS) {
+  for (const event of ["session_start", "before_agent_start", "agent_before_settle"]) {
     assert.equal(isSupportedHookEvent(`pi:${event}`), true);
     assert.equal(isSupportedHookEvent(`pi:${event.replace(/_/g, "")}`), true);
+  }
+  for (const event of ["agent_start", "agent_end", "agent_settled"]) {
+    assert.equal(isSupportedHookEvent(`pi:${event}`), false, `${event} is extension-local, not a hook event`);
   }
   assert.equal(isSupportedHookEvent("pi:post_tool_use"), false);
   assert.equal(isSupportedHookEvent("pi:input"), false);
@@ -174,7 +178,10 @@ test("Pi install is explicit opt-in, idempotent, inspectable and cleanly removab
   assert.ok(first.startsWith(PI_EXTENSION_MARKER));
   assert.match(first, /pi\.on\("session_start"/);
   assert.match(first, /pi\.on\("before_agent_start"/);
+  assert.match(first, /pi\.on\("agent_start"/);
+  assert.match(first, /pi\.on\("agent_end"/);
   assert.match(first, /pi\.on\("agent_before_settle"/);
+  assert.match(first, /pi\.on\("agent_settled"/);
   assert.equal(renderPiExtension("fossel"), first);
 
   const again = installHookConfigs({ cwd: project, homeDir: home, clients: ["pi"], command: "fossel" });
@@ -392,21 +399,34 @@ test("Pi capture respects reviewed and read-only write policies", () => {
   assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'reviewed'").get() as { n: number }).n, 0);
 });
 
-test("generated Pi extension wires lifecycle events through the real CLI and fails open", async () => {
-  const extDir = join(dir, "extension");
-  mkdirSync(extDir);
-  const project = makeRepo(join(dir, "project"));
-  writeConfig(project, { topicRecall: true, captureProposals: true, captureHandoffs: true });
-  const dbPath = join(dir, "ext.db");
-  const hookStateDir = join(dir, "ext-state");
-  const command = `node "${tsxCli}" "${CLI}"`;
+const EXT_ENV_KEYS = ["HOME", "USERPROFILE", "FOSSEL_DB_PATH", "FOSSEL_HOOK_STATE_DIR", "FOSSEL_NO_UPDATE_NOTICE", "PI_CODING_AGENT", "PI_CODING_AGENT_DIR"] as const;
+
+function assistantMessage(text: string) {
+  return { role: "assistant", content: [{ type: "text", text }] };
+}
+
+async function loadExtensionHarness(options: {
+  name: string;
+  config?: Record<string, unknown>;
+  seed?: (database: Database.Database, repoKey: string) => void;
+  command?: string;
+}) {
+  const project = makeRepo(join(dir, options.name, "app"));
+  writeConfig(project, options.config ?? { captureProposals: true, captureHandoffs: true });
+  const dbPath = join(dir, `${options.name}.db`);
+  const hookStateDir = join(dir, `${options.name}-state`);
+  const command = options.command ?? `node "${tsxCli}" "${CLI}"`;
   const install = installPiExtension(command, { cwd: project, homeDir: home, env: {} });
   assert.equal(install.status, "written");
-  const modulePath = join(extDir, "fossel-extension.mjs");
+  const modulePath = join(dir, `${options.name}.mjs`);
   writeFileSync(modulePath, readFileSync(install.path, "utf8"));
-
-  const envKeys = ["HOME", "USERPROFILE", "FOSSEL_DB_PATH", "FOSSEL_HOOK_STATE_DIR", "FOSSEL_NO_UPDATE_NOTICE", "PI_CODING_AGENT", "PI_CODING_AGENT_DIR"] as const;
-  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const previous = Object.fromEntries(EXT_ENV_KEYS.map((key) => [key, process.env[key]]));
+  const restore = () => {
+    for (const key of EXT_ENV_KEYS) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  };
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.FOSSEL_DB_PATH = dbPath;
@@ -414,57 +434,119 @@ test("generated Pi extension wires lifecycle events through the real CLI and fai
   process.env.FOSSEL_NO_UPDATE_NOTICE = "1";
   process.env.PI_CODING_AGENT = "true";
   delete process.env.PI_CODING_AGENT_DIR;
-
   try {
-    const realNow = Math.floor(Date.now() / 1000);
     const seedDb = new Database(dbPath);
-    const { runMigrations } = await import("../src/db/migrate.js");
     runMigrations(seedDb);
-    insertMemory(seedDb, "project", "Quokka workers use the zephyr lattice runbook PI_EXT_NOTE.", { pinned: true, updatedAt: realNow - 120 });
+    options.seed?.(seedDb, "app");
     seedDb.close();
-
-    const mod = await import(`${pathToFileURL(modulePath).href}?v=${Date.now()}`);
+    const mod = await import(`${pathToFileURL(modulePath).href}?v=${Date.now()}-${options.name}`);
     const handlers: Record<string, (event: any, ctx: any) => Promise<any>> = {};
     const sent: Array<{ message: any; options: any }> = [];
     mod.default({
       on(event: string, handler: (event: any, ctx: any) => Promise<any>) { handlers[event] = handler; },
-      sendMessage(message: any, options: any) { sent.push({ message, options }); },
+      sendMessage(message: any, sendOptions: any) { sent.push({ message, options: sendOptions }); },
     });
     assert.deepEqual(Object.keys(handlers).sort(), [...PI_EXTENSION_EVENTS].sort());
-
-    const sessionId = "pi-ext-session";
+    const sessionId = `pi-${options.name}-session`;
     const ctx = { cwd: project, sessionManager: { getSessionId: () => sessionId } };
+    const startUser = (prompt: string) =>
+      handlers.before_agent_start({ type: "before_agent_start", messageType: "user", prompt }, ctx);
+    const startCustom = () =>
+      handlers.before_agent_start({
+        type: "before_agent_start",
+        messageType: "custom",
+        message: { role: "custom", customType: "other-extension", content: "custom trigger" },
+      }, ctx);
+    const startAgent = () => handlers.agent_start({ type: "agent_start" }, ctx);
+    const endAgent = (messages: unknown[]) => handlers.agent_end({ type: "agent_end", messages }, ctx);
+    const settle = (contextMessages: unknown[] = []) =>
+      handlers.agent_before_settle({
+        type: "agent_before_settle",
+        outcome: "completed",
+        entries: [],
+        context: { contextMessages },
+      }, ctx);
+    const settled = () => handlers.agent_settled({ type: "agent_settled", aborted: false }, ctx);
+    return {
+      project,
+      dbPath,
+      hookStateDir,
+      handlers,
+      sent,
+      ctx,
+      startUser,
+      startCustom,
+      startAgent,
+      endAgent,
+      settle,
+      settled,
+      restore,
+    };
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
 
+function readProposals(dbPath: string) {
+  const database = new Database(dbPath, { readonly: true });
+  try {
+    return database.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = 'app'").all() as Array<{ note: string; status: string; source_client: string }>;
+  } finally {
+    database.close();
+  }
+}
+
+function readHandoffs(dbPath: string) {
+  const database = new Database(dbPath, { readonly: true });
+  try {
+    return database.prepare("SELECT goal, state, next_step FROM repo_handoffs").all() as Array<{ goal: string; state: string; next_step: string }>;
+  } finally {
+    database.close();
+  }
+}
+
+test("generated Pi extension wires lifecycle events through the real CLI and fails open", async () => {
+  const h = await loadExtensionHarness({
+    name: "ext",
+    config: { topicRecall: true, captureProposals: true, captureHandoffs: true },
+    seed(database, repoKey) {
+      const realNow = Math.floor(Date.now() / 1000);
+      insertMemory(database, repoKey, "Quokka workers use the zephyr lattice runbook PI_EXT_NOTE.", { pinned: true, updatedAt: realNow - 120 });
+    },
+  });
+  try {
     // session_start queues a hidden next-turn custom message with repository recall.
-    await handlers.session_start({ type: "session_start", reason: "startup" }, ctx);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].message.customType, "fossel-context");
-    assert.equal(sent[0].message.display, false);
-    assert.match(sent[0].message.content, /PI_EXT_NOTE/);
-    assert.deepEqual(sent[0].options, { deliverAs: "nextTurn", triggerTurn: false });
+    await h.handlers.session_start({ type: "session_start", reason: "startup" }, h.ctx);
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.sent[0].message.customType, "fossel-context");
+    assert.equal(h.sent[0].message.display, false);
+    assert.match(h.sent[0].message.content, /PI_EXT_NOTE/);
+    assert.deepEqual(h.sent[0].options, { deliverAs: "nextTurn", triggerTurn: false });
 
     // Resume/reload sends no duplicate startup context.
-    await handlers.session_start({ type: "session_start", reason: "resume" }, ctx);
-    assert.equal(sent.length, 1);
+    await h.handlers.session_start({ type: "session_start", reason: "resume" }, h.ctx);
+    assert.equal(h.sent.length, 1);
 
     // Acknowledgements are silent; the first substantive prompt is not repeated after delivery.
-    const liveDb = new Database(dbPath);
-    insertMemory(liveDb, "project", "Redis caches product listings REDIS_EXT_NOTE.", { updatedAt: realNow - 60 });
+    const liveDb = new Database(h.dbPath);
+    insertMemory(liveDb, "app", "Redis caches product listings REDIS_EXT_NOTE.", { updatedAt: Math.floor(Date.now() / 1000) - 60 });
     liveDb.close();
-    assert.equal(await handlers.before_agent_start({ type: "before_agent_start", messageType: "user", prompt: "ok" }, ctx), undefined);
-    const firstPrompt = await handlers.before_agent_start({ type: "before_agent_start", messageType: "user", prompt: "How does Redis cache product listings?" }, ctx);
+    assert.equal(await h.startUser("ok"), undefined);
+    await h.startAgent();
+    await h.endAgent([assistantMessage("ok")]);
+    assert.equal(await h.settle(), undefined);
+    await h.settled();
+
+    const firstPrompt = await h.startUser("How does Redis cache product listings?");
     assert.equal(firstPrompt.message.customType, "fossel-context");
     assert.equal(firstPrompt.message.display, false);
     assert.match(firstPrompt.message.content, /REDIS_EXT_NOTE/);
-    assert.equal(await handlers.before_agent_start({ type: "before_agent_start", messageType: "user", prompt: "How does Redis cache product listings?" }, ctx), undefined);
-    assert.equal(await handlers.before_agent_start({ type: "before_agent_start", messageType: "custom", prompt: "ignored" }, ctx), undefined);
 
     // agent_before_settle translates a Stop reminder into one hidden continuation entry.
-    const reminder = await handlers.agent_before_settle({
-      type: "agent_before_settle",
-      entries: [],
-      context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "One-off answer." }] }] },
-    }, ctx);
+    await h.startAgent();
+    await h.endAgent([assistantMessage("One-off answer.")]);
+    const reminder = await h.settle();
     assert.equal(reminder.continue, true);
     assert.equal(reminder.entries.length, 1);
     assert.equal(reminder.entries[0].type, "custom_message");
@@ -472,7 +554,8 @@ test("generated Pi extension wires lifecycle events through the real CLI and fai
     assert.equal(reminder.entries[0].display, false);
     assert.match(reminder.entries[0].content, /fossel-memory/);
 
-    // The next settle (stop_hook_active internally) captures strict blocks silently and returns no continuation.
+    // The next low-level run is a Fossel reminder continuation (no new before_agent_start).
+    // It captures strict blocks silently and returns no continuation.
     const block = [
       "I left a proposal and handoff.",
       "```fossel-memory",
@@ -482,77 +565,165 @@ test("generated Pi extension wires lifecycle events through the real CLI and fai
       JSON.stringify({ goal: "Finish Pi extension GOAL_EXT", state: "Events wired", next: "Verify capture" }),
       "```",
     ].join("\n");
-    const captured = await handlers.agent_before_settle({
-      type: "agent_before_settle",
-      entries: [],
-      context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: block }] }] },
-    }, ctx);
-    assert.equal(captured, undefined);
+    await h.startAgent();
+    await h.endAgent([assistantMessage(block)]);
+    assert.equal(await h.settle(), undefined);
 
-    const verifyDb = new Database(dbPath, { readonly: true });
-    try {
-      const proposals = verifyDb.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = 'project'").all() as Array<{ note: string; status: string; source_client: string }>;
-      assert.equal(proposals.length, 1);
-      assert.equal(proposals[0].status, "pending");
-      assert.equal(proposals[0].source_client, "pi");
-      const handoffs = verifyDb.prepare("SELECT goal, next_step FROM repo_handoffs").all() as Array<{ goal: string; next_step: string }>;
-      assert.equal(handoffs.length, 1);
-      assert.equal(handoffs[0].goal, "Finish Pi extension GOAL_EXT");
-      assert.equal(handoffs[0].next_step, "Verify capture");
-    } finally {
-      verifyDb.close();
-    }
+    const proposals = readProposals(h.dbPath);
+    assert.equal(proposals.length, 1);
+    assert.equal(proposals[0].status, "pending");
+    assert.equal(proposals[0].source_client, "pi");
+    assert.match(proposals[0].note, /PI_EXT_PROPOSAL/);
+    const handoffs = readHandoffs(h.dbPath);
+    assert.equal(handoffs.length, 1);
+    assert.equal(handoffs[0].goal, "Finish Pi extension GOAL_EXT");
+    assert.equal(handoffs[0].next_step, "Verify capture");
 
     // Replaying the same settle does not duplicate writes or emit another continuation.
-    const replay = await handlers.agent_before_settle({
-      type: "agent_before_settle",
-      entries: [],
-      context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: block }] }] },
-    }, ctx);
-    assert.equal(replay, undefined);
-    const replayDb = new Database(dbPath, { readonly: true });
-    try {
-      assert.equal((replayDb.prepare("SELECT COUNT(*) AS n FROM memory_proposals").get() as { n: number }).n, 1);
-      assert.equal((replayDb.prepare("SELECT COUNT(*) AS n FROM repo_handoffs").get() as { n: number }).n, 1);
-    } finally {
-      replayDb.close();
-    }
+    assert.equal(await h.settle(), undefined);
+    assert.equal(readProposals(h.dbPath).length, 1);
+    assert.equal(readHandoffs(h.dbPath).length, 1);
+    await h.settled();
 
     // A new substantive task gets one reminder; an active continuation without markers never gets a second one.
-    const secondPrompt = await handlers.before_agent_start({ type: "agent_before_settle", messageType: "user", prompt: "Second substantive task" }, ctx);
-    assert.equal(secondPrompt?.message?.customType ?? "fossel-context", "fossel-context");
-    const nextReminder = await handlers.agent_before_settle({
-      type: "agent_before_settle",
-      entries: [],
-      context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "Plain second answer." }] }] },
-    }, ctx);
+    await h.startUser("Second substantive task");
+    await h.startAgent();
+    await h.endAgent([assistantMessage("Plain second answer.")]);
+    const nextReminder = await h.settle();
     assert.equal(nextReminder?.continue, true);
-    assert.equal(await handlers.agent_before_settle({
-      type: "agent_before_settle",
-      entries: [],
-      context: { contextMessages: [{ role: "assistant", content: [{ type: "text", text: "Active continuation answer." }] }] },
-    }, ctx), undefined, "active continuation never emits a second reminder");
+    await h.startAgent();
+    await h.endAgent([assistantMessage("Active continuation answer.")]);
+    assert.equal(await h.settle(), undefined, "active continuation never emits a second reminder");
+    await h.settled();
 
     // A failing hook command fails open: every handler resolves with no action.
-    const failingPath = join(dir, "failing", "fossel.js");
-    mkdirSync(join(dir, "failing"), { recursive: true });
-    writeFileSync(failingPath, renderPiExtension('node -e "process.exit(1)"'));
-    const failingMod = await import(`${pathToFileURL(failingPath).href}?v=${Date.now()}`);
-    const failingHandlers: Record<string, (event: any, ctx: any) => Promise<any>> = {};
-    const failingSent: unknown[] = [];
-    failingMod.default({
-      on(event: string, handler: (event: any, ctx: any) => Promise<any>) { failingHandlers[event] = handler; },
-      sendMessage(message: any) { failingSent.push(message); },
-    });
-    await failingHandlers.session_start({ type: "session_start", reason: "startup" }, ctx);
-    assert.equal(failingSent.length, 0);
-    assert.equal(await failingHandlers.before_agent_start({ type: "before_agent_start", messageType: "user", prompt: "Fix something" }, ctx), undefined);
-    assert.equal(await failingHandlers.agent_before_settle({ type: "agent_before_settle", entries: [], context: { contextMessages: [] } }, ctx), undefined);
-  } finally {
-    for (const key of envKeys) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
+    const failing = await loadExtensionHarness({ name: "failing", command: 'node -e "process.exit(1)"' });
+    try {
+      await failing.handlers.session_start({ type: "session_start", reason: "startup" }, failing.ctx);
+      assert.equal(failing.sent.length, 0);
+      assert.equal(await failing.startUser("Fix something"), undefined);
+      await failing.startAgent();
+      await failing.endAgent([assistantMessage("No marker.")]);
+      assert.equal(await failing.settle(), undefined);
+      await failing.settled();
+    } finally {
+      failing.restore();
     }
+  } finally {
+    h.restore();
+  }
+});
+
+test("Pi extension ignores custom-message-triggered runs and skips their capture markers", async () => {
+  const h = await loadExtensionHarness({
+    name: "custom-run",
+    seed(database, repoKey) {
+      insertMemory(database, repoKey, "Pinned startup CUSTOM_START.", { pinned: true, updatedAt: Math.floor(Date.now() / 1000) - 120 });
+    },
+  });
+  try {
+    await h.handlers.session_start({ type: "session_start", reason: "startup" }, h.ctx);
+    await h.startCustom();
+    await h.startAgent();
+    const customAssistant = assistantMessage([
+      "```fossel-memory",
+      JSON.stringify({ note: "Custom-run marker MUST_NOT_CAPTURE." }),
+      "```",
+      "```fossel-handoff",
+      JSON.stringify({ goal: "Custom goal MUST_NOT_CAPTURE", state: "s", next: "n" }),
+      "```",
+    ].join("\n"));
+    await h.endAgent([customAssistant]);
+    assert.equal(await h.settle([customAssistant]), undefined, "custom-message-triggered runs are ineligible for capture and reminders");
+    await h.settled();
+    assert.deepEqual(readProposals(h.dbPath), []);
+    assert.deepEqual(readHandoffs(h.dbPath), []);
+
+    // A subsequent normal user-started run is eligible again.
+    await h.startUser("Implement the custom-run follow-up");
+    await h.startAgent();
+    await h.endAgent([assistantMessage([
+      "```fossel-memory",
+      JSON.stringify({ note: "Normal user marker CUSTOM_RECOVERY." }),
+      "```",
+    ].join("\n"))]);
+    assert.equal(await h.settle(), undefined);
+    await h.settled();
+    const proposals = readProposals(h.dbPath);
+    assert.equal(proposals.length, 1);
+    assert.match(proposals[0].note, /CUSTOM_RECOVERY/);
+    assert.deepEqual(readHandoffs(h.dbPath), []);
+  } finally {
+    h.restore();
+  }
+});
+
+test("Pi extension scopes assistant responses to the current user-started run", async () => {
+  const h = await loadExtensionHarness({
+    name: "run-scope",
+    seed(database, repoKey) {
+      insertMemory(database, repoKey, "Pinned startup RUN_SCOPE_START.", { pinned: true, updatedAt: Math.floor(Date.now() / 1000) - 120 });
+    },
+  });
+  try {
+    await h.handlers.session_start({ type: "session_start", reason: "startup" }, h.ctx);
+    const priorFence = [
+      "```fossel-memory",
+      JSON.stringify({ note: "Prior custom marker MUST_NOT_CAPTURE." }),
+      "```",
+    ].join("\n");
+
+    // A prior custom-message-triggered run leaves a marker in historical context but is never eligible.
+    await h.startCustom();
+    await h.startAgent();
+    await h.endAgent([assistantMessage(priorFence)]);
+    assert.equal(await h.settle([assistantMessage(priorFence)]), undefined);
+    await h.settled();
+
+    // A user-started run with no current-run assistant response must not reuse the prior-turn marker.
+    await h.startUser("Fix the worker queue");
+    await h.startAgent();
+    await h.endAgent([]);
+    const noAssistantReminder = await h.settle([assistantMessage(priorFence)]);
+    assert.equal(noAssistantReminder?.continue, true, "eligible user-started run still evaluates its reminder");
+    assert.deepEqual(readProposals(h.dbPath), [], "prior-turn marker is not captured without a current-run assistant response");
+    assert.deepEqual(readHandoffs(h.dbPath), []);
+
+    // The reminder continuation has no current-run assistant response either; it stays active and silent.
+    await h.startAgent();
+    await h.endAgent([]);
+    assert.equal(await h.settle([assistantMessage(priorFence)]), undefined);
+    await h.settled();
+
+    // Normal user run with a current-run marker captures once.
+    await h.startUser("Implement the queue fix");
+    await h.startAgent();
+    await h.endAgent([assistantMessage([
+      "```fossel-memory",
+      JSON.stringify({ note: "Current user marker CURRENT_CAPTURE." }),
+      "```",
+    ].join("\n"))]);
+    assert.equal(await h.settle(), undefined);
+    await h.settled();
+    const captured = readProposals(h.dbPath);
+    assert.equal(captured.length, 1);
+    assert.match(captured[0].note, /CURRENT_CAPTURE/);
+
+    // The next user run has no assistant response; the prior captured marker is not replayed.
+    await h.startUser("Next user task");
+    await h.startAgent();
+    await h.endAgent([]);
+    const nextSettle = await h.settle([assistantMessage([
+      "```fossel-memory",
+      JSON.stringify({ note: "Current user marker CURRENT_CAPTURE." }),
+      "```",
+    ].join("\n"))]);
+    assert.equal(nextSettle?.continue, true);
+    assert.equal(readProposals(h.dbPath).length, 1);
+    assert.deepEqual(readHandoffs(h.dbPath), []);
+    await h.settled();
+  } finally {
+    h.restore();
   }
 });
 
@@ -565,10 +736,10 @@ test("Pi doctor reports extension status, capabilities and duplicate project/use
   const run = () => spawnSync(process.execPath, [tsxCli, CLI, "doctor"], { cwd: project, encoding: "utf8", env: { ...env, FOSSEL_DB_PATH: join(dir, "doctor.db") } });
   const single = run();
   assert.equal(single.status, 0, single.stderr);
-  assert.match(single.stdout, /\[project\] Pi: .*fossel\.js \(complete 3\/3\)/);
+  assert.match(single.stdout, /\[project\] Pi: .*fossel\.js \(complete 6\/6\)/);
   assert.match(single.stdout, /Topic recall: enabled .*Claude Code, Codex and Pi/);
   assert.match(single.stdout, /Pi before_agent_start extension handler configured in project standalone scope; trust, execution and delivery remain unverified/);
-  assert.match(single.stdout, /Pi native extension capabilities: session_start .*agent_before_settle/);
+  assert.match(single.stdout, /Pi native extension capabilities: session_start .*custom-message-triggered runs are excluded/);
   assert.match(single.stdout, /MCP tools remain the fallback/);
   assert.doesNotMatch(single.stdout, /Potential duplicate Pi hook events/);
 
@@ -576,15 +747,15 @@ test("Pi doctor reports extension status, capabilities and duplicate project/use
   assert.equal(userExt.status, "written");
   const duplicate = run();
   assert.equal(duplicate.status, 0, duplicate.stderr);
-  assert.match(duplicate.stdout, /\[user\] Pi: .*fossel\.js \(complete 3\/3\)/);
-  assert.match(duplicate.stdout, /Potential duplicate Pi hook events: session_start, before_agent_start, agent_before_settle/);
+  assert.match(duplicate.stdout, /\[user\] Pi: .*fossel\.js \(complete 6\/6\)/);
+  assert.match(duplicate.stdout, /Potential duplicate Pi hook events: session_start, before_agent_start, agent_start, agent_end, agent_before_settle, agent_settled/);
   assert.match(duplicate.stdout, /Pi before_agent_start extension handler configured in project and user standalone scope/);
 
   // A non-Fossel file at the path is reported as an entry, never overwritten or executed.
   writeFileSync(projectExt.path, "export default function custom() {}\n");
   const custom = run();
   assert.equal(custom.status, 0, custom.stderr);
-  assert.match(custom.stdout, /\[project\] Pi: .*missing-entry 0\/3; missing session_start, before_agent_start, agent_before_settle; not a Fossel-generated Pi extension/);
+  assert.match(custom.stdout, /\[project\] Pi: .*missing-entry 0\/6; missing session_start, before_agent_start, agent_start, agent_end, agent_before_settle, agent_settled; not a Fossel-generated Pi extension/);
 });
 
 test("Pi init install and uninstall CLI leave no database or rules writes", () => {
