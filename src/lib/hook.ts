@@ -4,6 +4,15 @@ import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPaylo
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
 import { fetchRepoContext, formatBoundedContext, formatContext, type BoundedContext, type ContextRow } from "./context.js";
+import {
+  createContextTraceStats,
+  createDecisionTraceRecorder,
+  createRecallGateTrace,
+  type ContextTraceStats,
+  type DecisionTraceEventInput,
+  type DecisionTraceRecorder,
+  type RecallGateTrace,
+} from "./decision-traces.js";
 import { findStaleFileRefs, findUnverifiedFileRefs } from "./file-refs.js";
 import { gitChangeSince, gitSnapshot, isGitSnapshot } from "./git.js";
 import {
@@ -96,6 +105,8 @@ export interface RunHookOptions {
   env?: NodeJS.ProcessEnv;
   db?: Database.Database;
   stateDir?: string;
+  /** Decision-trace storage directory, injectable for tests. */
+  traceDir?: string;
   /** Unix seconds, injectable for deterministic tests. */
   now?: number;
   /** Upgrade-notice state, injectable for tests. */
@@ -518,6 +529,89 @@ function contextOutput(client: HookClient, text: string, eventName: string): str
     : capped;
 }
 
+function emittedStableIds(rows: ContextRow[], deliveredIds: readonly number[]): string[] {
+  const byRowId = new Map(rows.map((row) => [row.row_id, row.id]));
+  const ids: string[] = [];
+  for (const rowId of deliveredIds) {
+    const id = byRowId.get(rowId);
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+function traceCounts(
+  ctx?: ContextTraceStats,
+  gate?: RecallGateTrace,
+  extra: Record<string, number> = {},
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  if (ctx) {
+    Object.assign(counts, ctx.sourceCounts);
+    counts.candidates = ctx.candidateCount;
+    counts.retrieval_latency_ms = ctx.latencyMs;
+    counts.query = ctx.query ? 1 : 0;
+    counts.search_only = ctx.searchOnly ? 1 : 0;
+    counts.tag_filter = ctx.tagFilter ? 1 : 0;
+  }
+  if (gate) {
+    counts.eligible = gate.eligibleCount;
+    counts.prompt_terms = gate.promptTermCount;
+    if (gate.requiredTerms !== undefined) counts.required_terms = gate.requiredTerms;
+  }
+  for (const [key, value] of Object.entries(extra)) counts[key] = value;
+  return counts;
+}
+
+function recallTraceEvent(
+  stage: string,
+  outcome: string,
+  options: {
+    client: string;
+    eventName: string;
+    latencyMs: number;
+    reason?: string;
+    ctx?: ContextTraceStats;
+    gate?: RecallGateTrace;
+    extraCounts?: Record<string, number>;
+    selectedIds?: string[];
+    emittedIds?: string[];
+    deliveryStatus: "not_emitted" | "emitted_unverified" | "not_applicable";
+  },
+): DecisionTraceEventInput {
+  const event: DecisionTraceEventInput = {
+    kind: "recall",
+    stage,
+    outcome,
+    client: options.client,
+    event: options.eventName,
+    latencyMs: options.latencyMs,
+    counts: traceCounts(options.ctx, options.gate, options.extraCounts),
+    delivery: { status: options.deliveryStatus, clientDeliveryObserved: false },
+  };
+  if (options.reason) event.reason = options.reason;
+  const selectedIds = options.selectedIds ?? options.gate?.selectedIds;
+  if (selectedIds && selectedIds.length > 0) event.selectedIds = selectedIds;
+  if (options.emittedIds && options.emittedIds.length > 0) event.emittedIds = options.emittedIds;
+  const rejectedIds = [
+    ...new Set([
+      ...(options.gate?.rejectedIds ?? []),
+      ...(options.ctx?.rejectedIds ?? []),
+    ]),
+  ];
+  if (rejectedIds.length > 0) event.rejectedIds = rejectedIds;
+  const rejectionReasons: Record<string, number> = {};
+  for (const source of [options.ctx?.rejectionReasons, options.gate?.rejectionReasons]) {
+    if (!source) continue;
+    for (const [key, value] of Object.entries(source)) {
+      rejectionReasons[key] = (rejectionReasons[key] ?? 0) + value;
+    }
+  }
+  if (Object.keys(rejectionReasons).length > 0) {
+    event.rejectionReasons = rejectionReasons;
+  }
+  return event;
+}
+
 function hasMemoryActivitySince(
   db: Database.Database,
   repo: string,
@@ -716,23 +810,47 @@ function topicRecallForPrompt(
   stateDir: string | undefined,
   now: number,
   bookkeeping: boolean,
+  trace?: DecisionTraceRecorder,
 ): string | null {
-  if (!isSubstantivePrompt(prompt)) return null;
+  const started = Date.now();
+  const stage = client === "cursor" ? "cursor_prompt_recall" : "later_prompt_recall";
+  if (!isSubstantivePrompt(prompt)) {
+    trace?.record(recallTraceEvent(stage, "skipped", {
+      client,
+      eventName,
+      latencyMs: Date.now() - started,
+      reason: "non_substantive_prompt",
+      deliveryStatus: "not_applicable",
+    }));
+    return null;
+  }
   const anchorClient = client === "codex";
   const previousAnchor = state.deploymentAnchor;
   if (anchorClient) {
     delete state.deploymentAnchor;
     if (previousAnchor !== undefined && !saveHookState(state, stateDir)) return null;
   }
-  if (!topicRecallEnabled(cwd)) return null;
+  if (!topicRecallEnabled(cwd)) {
+    trace?.record(recallTraceEvent(stage, "skipped", {
+      client,
+      eventName,
+      latencyMs: Date.now() - started,
+      reason: "topic_recall_disabled",
+      deliveryStatus: "not_applicable",
+    }));
+    return null;
+  }
   const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
+  const ctxTrace = trace ? createContextTraceStats() : undefined;
   const rows = fetchRepoContext(db, repo, TOPIC_RECALL_CANDIDATES, prompt, {
     cwd,
     searchOnly: true,
     recordAccess: false,
     backfillEmbeddings: bookkeeping,
+    trace: ctxTrace,
   });
-  let selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds);
+  const gateTrace = trace ? createRecallGateTrace() : undefined;
+  let selected = selectTopicRecallRows(prompt, rows, state.shownMemoryIds, gateTrace);
   let fallback = false;
   if (anchorClient && selected.length === 0) {
     fallback = true;
@@ -743,10 +861,44 @@ function topicRecallForPrompt(
     const anchor = createDeploymentAnchor(repo, selected, delivered.deliveredIds, delivered.truncated, now);
     if (anchor) state.deploymentAnchor = anchor;
   }
-  if (!delivered.text || delivered.deliveredIds.length === 0) return null;
+  const selectedIds = selected.map((row) => row.id);
+  const emitted = emittedStableIds(selected, delivered.deliveredIds);
+  const sent = Boolean(delivered.text) && delivered.deliveredIds.length > 0;
+  const notEmittedReason = selected.length === 0
+    ? fallback
+      ? "rollback_anchor_unavailable"
+      : gateTrace?.reason || "no_candidates"
+    : "bounded_empty";
+  const recordRecall = (outcome: string, reason: string | undefined, deliveryIds: string[]) => {
+    trace?.record(recallTraceEvent(stage, outcome, {
+      client,
+      eventName,
+      latencyMs: Date.now() - started,
+      reason,
+      ctx: ctxTrace,
+      gate: gateTrace,
+      selectedIds,
+      emittedIds: deliveryIds,
+      deliveryStatus: outcome === "emitted" ? "emitted_unverified" : "not_emitted",
+      extraCounts: {
+        selected: selected.length,
+        emitted: deliveryIds.length,
+        truncated: delivered.truncated ? 1 : 0,
+        fallback: fallback ? 1 : 0,
+      },
+    }));
+  };
+  if (!sent) {
+    recordRecall("not_emitted", notEmittedReason, []);
+    return null;
+  }
   state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
-  if (!saveHookState(state, stateDir)) return null;
+  if (!saveHookState(state, stateDir)) {
+    recordRecall("not_emitted", "state_save_failed", []);
+    return null;
+  }
   if (bookkeeping) recordAccess(db, delivered.deliveredIds);
+  recordRecall("emitted", fallback ? "rollback_anchor" : undefined, emitted);
   return contextOutput(client, delivered.text, eventName);
 }
 
@@ -762,8 +914,18 @@ function claimCursorPendingPrompt(
   cwd: string,
   stateDir: string | undefined,
   now: number,
-): { kind: "first" | "later"; prompt: string; state: HookSessionState } | null {
-  let claimed: { kind: "first" | "later"; prompt: string; state: HookSessionState } | null = null;
+): {
+  kind: "first" | "later";
+  prompt: string;
+  state: HookSessionState;
+  traceCorrelationId?: string;
+} | null {
+  let claimed: {
+    kind: "first" | "later";
+    prompt: string;
+    state: HookSessionState;
+    traceCorrelationId?: string;
+  } | null = null;
   const written = updateHookState(sessionId, cwd, stateDir, (current) => {
     const prompt = freshPendingPrompt(current, now);
     if (!prompt || !isSubstantivePrompt(prompt)) {
@@ -771,12 +933,18 @@ function claimCursorPendingPrompt(
       const cleared: HookSessionState = { ...current };
       return { state: cleared, result: true };
     }
+    const traceCorrelationId =
+      typeof current.pendingTraceCorrelationId === "string" &&
+      /^[0-9a-f]{12}$/.test(current.pendingTraceCorrelationId)
+        ? current.pendingTraceCorrelationId
+        : undefined;
     const next: HookSessionState = { ...current, promptRecallDone: true };
     clearPendingPrompt(next);
     claimed = {
       kind: current.promptRecallDone ? "later" : "first",
       prompt,
       state: next,
+      ...(traceCorrelationId ? { traceCorrelationId } : {}),
     };
     return { state: next, result: true };
   });
@@ -959,17 +1127,45 @@ function runHookEvent(options: RunHookOptions): string | null {
     } else {
       cwd = payloadCwd(payload, env) ?? getWorkspaceRoot();
     }
+    const trace = createDecisionTraceRecorder({ cwd, dir: options.traceDir, now });
     const policy = resolveWritePolicy(cwd);
     const policyState = writePolicyState(policy);
     const proposalsAllowed = policyAllowsProposals(policy);
     const handoffAllowed = policyAllowsHandoffWrites(policy);
     const bookkeeping = policyAllowsBookkeeping(policy);
+    if (trace && (policyState !== "direct" || kind === "stop")) {
+      const outcome =
+        policyState === "read-only" ? "read_only" : policyState;
+      const reason =
+        policyState === "direct"
+          ? "direct_writes_allowed"
+          : policyState === "reviewed"
+            ? "direct_writes_refused"
+            : policyState === "read-only"
+              ? "all_writes_refused"
+              : "invalid_write_policy";
+      trace.record({
+        kind: "policy",
+        stage: "write_policy",
+        outcome,
+        reason,
+        client,
+        event: kind,
+        counts: {
+          proposals_allowed: proposalsAllowed ? 1 : 0,
+          handoff_allowed: handoffAllowed ? 1 : 0,
+          bookkeeping: bookkeeping ? 1 : 0,
+        },
+      });
+    }
     const stopActive = kind === "stop" && isStopHookActive(payload);
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
     const capturing = client === "claude" || client === "codex" || client === "pi";
     const reminderClient = capturing || client === "kiro" || cursor;
-    const repositoryProposalCapture = proposalsAllowed && proposalCaptureEnabled(cwd);
-    const repositoryHandoffCapture = handoffAllowed && handoffCaptureEnabled(cwd);
+    const proposalConfigured = proposalCaptureEnabled(cwd);
+    const handoffConfigured = handoffCaptureEnabled(cwd);
+    const repositoryProposalCapture = proposalsAllowed && proposalConfigured;
+    const repositoryHandoffCapture = handoffAllowed && handoffConfigured;
     const captureRelevant = cursor
       ? kind === "stop" || kind === "prompt_capture"
       : reminderClient && (kind === "stop" || kind === "prompt_submit");
@@ -1002,6 +1198,46 @@ function runHookEvent(options: RunHookOptions): string | null {
       handoffRequest = handoffAllowed
         ? prepareStopHandoffCapture({ client, payload, cwd, stateDir: options.stateDir })
         : null;
+      if (trace) {
+        if (proposalConfigured && !proposalsAllowed) {
+          trace.record({
+            kind: "capture",
+            stage: "proposal_capture",
+            outcome: "skipped",
+            reason: "write_policy_denied",
+            client,
+            event: kind,
+          });
+        } else if (proposalConfigured && !captureRequest) {
+          trace.record({
+            kind: "capture",
+            stage: "proposal_capture",
+            outcome: "skipped",
+            reason: "no_prepared_candidate",
+            client,
+            event: kind,
+          });
+        }
+        if (handoffConfigured && !handoffAllowed) {
+          trace.record({
+            kind: "capture",
+            stage: "handoff_capture",
+            outcome: "skipped",
+            reason: "write_policy_denied",
+            client,
+            event: kind,
+          });
+        } else if (handoffConfigured && !handoffRequest) {
+          trace.record({
+            kind: "capture",
+            stage: "handoff_capture",
+            outcome: "skipped",
+            reason: "no_prepared_candidate",
+            client,
+            event: kind,
+          });
+        }
+      }
     }
     if (kind === "assistant_response") {
       if (!cursor) return null;
@@ -1032,6 +1268,28 @@ function runHookEvent(options: RunHookOptions): string | null {
       const parsed = parseCursorStopPayload(payload);
       if (!parsed) return null;
       cursorStop = parsed;
+      if (trace) {
+        if (proposalConfigured && !proposalsAllowed) {
+          trace.record({
+            kind: "capture",
+            stage: "proposal_capture",
+            outcome: "skipped",
+            reason: "write_policy_denied",
+            client,
+            event: kind,
+          });
+        }
+        if (handoffConfigured && !handoffAllowed) {
+          trace.record({
+            kind: "capture",
+            stage: "handoff_capture",
+            outcome: "skipped",
+            reason: "write_policy_denied",
+            client,
+            event: kind,
+          });
+        }
+      }
       if (!captureReminders && originState?.cursorFollowupPending !== true) {
         return null;
       }
@@ -1072,11 +1330,56 @@ function runHookEvent(options: RunHookOptions): string | null {
       });
       if (captureRequest) {
         const outcome = commitStopProposalCapture(db, captureRequest);
+        if (trace) {
+          trace.record({
+            kind: "capture",
+            stage: "proposal_capture",
+            outcome: outcome.status,
+            reason:
+              outcome.status === "stored"
+                ? "queued_for_review"
+                : outcome.status === "existing"
+                  ? "already_queued"
+                  : outcome.status === "skipped"
+                    ? "duplicate_or_policy"
+                    : outcome.status === "rejected"
+                      ? "candidate_rejected"
+                      : "storage_failure",
+            client,
+            event: kind,
+          });
+        }
         if (outcome.status === "stored" || outcome.status === "existing") capturedThisStop = true;
+      } else if (trace) {
+        trace.record({
+          kind: "capture",
+          stage: "proposal_capture",
+          outcome: "skipped",
+          reason: "no_prepared_candidate",
+          client,
+          event: kind,
+        });
       }
     }
     if (handoffRequest) {
       const outcome = commitStopHandoffCapture(db, handoffRequest, env);
+      if (trace) {
+        trace.record({
+          kind: "capture",
+          stage: "handoff_capture",
+          outcome: outcome.status,
+          reason:
+            outcome.status === "saved"
+              ? "created"
+              : outcome.status === "existing"
+                ? "handoff_exists"
+                : outcome.status === "failed"
+                  ? "storage_failure"
+                  : "skipped",
+          client,
+          event: kind,
+        });
+      }
       if (outcome.status === "saved") capturedThisStop = true;
     }
     if (capturedThisStop && origin) {
@@ -1262,14 +1565,44 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     if (kind === "session_start") {
+      const recallStarted = Date.now();
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const boundedStartup =
         (client === "claude" || client === "pi" || client === "kiro" || cursor) &&
         startupHandoffEnabled(cwd);
+      const ctxTrace = trace ? createContextTraceStats() : undefined;
       const rows = fetchRepoContext(db, repo, 5, undefined, {
         recordAccess: bookkeeping && !codex && !boundedStartup,
         backfillEmbeddings: bookkeeping,
+        trace: ctxTrace,
       });
+      const recordStartup = (
+        delivered: BoundedContext | null,
+        options: { reason?: string; forceNotEmitted?: boolean } = {},
+      ) => {
+        if (!trace) return;
+        const sent =
+          !options.forceNotEmitted &&
+          Boolean(delivered?.text) &&
+          (delivered?.deliveredIds.length ?? 0) > 0;
+        trace.record(recallTraceEvent("startup_context", sent ? "emitted" : "not_emitted", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          reason: sent
+            ? undefined
+            : options.reason ?? (rows.length === 0 ? "no_candidates" : "bounded_empty"),
+          ctx: ctxTrace,
+          selectedIds: rows.map((row) => row.id),
+          emittedIds: sent && delivered ? emittedStableIds(rows, delivered.deliveredIds) : [],
+          deliveryStatus: sent ? "emitted_unverified" : "not_emitted",
+          extraCounts: {
+            selected: rows.length,
+            emitted: sent && delivered ? delivered.deliveredIds.length : 0,
+            truncated: delivered?.truncated ? 1 : 0,
+          },
+        }));
+      };
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
       if (
         client === "claude" ||
@@ -1289,13 +1622,17 @@ function runHookEvent(options: RunHookOptions): string | null {
         const reserve = preview ? Math.min(preview.length + 2, HOOK_TEXT_LIMIT) : 0;
         const delivered = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
         state.shownMemoryIds = delivered.deliveredIds;
-        if (!saveHookState(state, options.stateDir)) return null;
+        if (!saveHookState(state, options.stateDir)) {
+          recordStartup(delivered, { reason: "state_save_failed", forceNotEmitted: true });
+          return null;
+        }
         if (bookkeeping) recordAccess(db, delivered.deliveredIds);
         const notice = takeUpdateNotice(noticeOptions);
         const handoff = startupHandoffContext(db, cwd, env, now);
         const suffixRoom = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
         const suffix = notice ? notice.slice(0, Math.max(0, suffixRoom)) : "";
         const text = [delivered.text, handoff.text, handoff.warning, suffix].filter(Boolean).join("\n\n");
+        recordStartup(delivered);
         return text ? codexContextOutput(eventName, text) : null;
       }
       if (boundedStartup) {
@@ -1307,7 +1644,10 @@ function runHookEvent(options: RunHookOptions): string | null {
         const reserve = preview ? Math.min(preview.length + 2, HOOK_TEXT_LIMIT) : 0;
         const delivered = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
         state.shownMemoryIds = delivered.deliveredIds;
-        if (!saveHookState(state, options.stateDir)) return null;
+        if (!saveHookState(state, options.stateDir)) {
+          recordStartup(delivered, { reason: "state_save_failed", forceNotEmitted: true });
+          return null;
+        }
         if (bookkeeping) recordAccess(db, delivered.deliveredIds);
         const notice = takeUpdateNotice(noticeOptions);
         const room = HOOK_TEXT_LIMIT - delivered.text.length - (delivered.text ? 2 : 0);
@@ -1316,16 +1656,19 @@ function runHookEvent(options: RunHookOptions): string | null {
         const handoff = startupHandoffContext(db, cwd, env, now);
         const handoffText = [handoff.text, handoff.warning].filter(Boolean).join("\n\n");
         const text = [durable, handoffText].filter(Boolean).join("\n\n");
+        recordStartup(delivered);
         if (!text) return null;
         return client === "cursor" ? JSON.stringify({ additional_context: text }) : text;
       }
       saveHookState(state, options.stateDir);
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
       if (rows.length === 0) {
+        recordStartup(null);
         return notice ? contextOutput(client, notice, eventName) : null;
       }
-      const text = formatRows(db, repo, cwd, rows).text;
-      return contextOutput(client, notice ? `${text}\n\n${notice}` : text, eventName);
+      const formatted = formatRows(db, repo, cwd, rows);
+      recordStartup(formatted);
+      return contextOutput(client, notice ? `${formatted.text}\n\n${notice}` : formatted.text, eventName);
     }
 
     if (kind === "prompt_capture") {
@@ -1340,11 +1683,45 @@ function runHookEvent(options: RunHookOptions): string | null {
         // Cursor's beforeSubmitPrompt payload has no source marker, so the
         // automatic turn triggered by Fossel's stop followup_message is not a
         // new substantive user task. The next valid Stop clears the marker.
+        trace?.record({
+          kind: "recall",
+          stage: "cursor_prompt_queue",
+          outcome: "skipped",
+          reason: "followup_pending",
+          client,
+          event: kind,
+          counts: { prompt_recall_done: state.promptRecallDone ? 1 : 0 },
+          delivery: { status: "not_applicable", clientDeliveryObserved: false },
+        });
         return null;
       }
       const prompt = payloadPrompt(payload, env);
       const substantive = isSubstantivePrompt(prompt);
       const topicEnabled = topicRecallEnabled(cwd);
+      const recordQueue = (outcome: string, reason: string) => {
+        trace?.record({
+          kind: "recall",
+          stage: "cursor_prompt_queue",
+          outcome,
+          reason,
+          client,
+          event: kind,
+          counts: {
+            prompt_recall_done: state.promptRecallDone ? 1 : 0,
+            topic_recall: topicEnabled ? 1 : 0,
+            capture_reminders: captureReminders ? 1 : 0,
+          },
+          delivery: { status: "not_applicable", clientDeliveryObserved: false },
+        });
+      };
+      const queuePrompt = (reason: string) => {
+        state.pendingPrompt = prompt;
+        state.pendingPromptAt = now;
+        if (trace) state.pendingTraceCorrelationId = trace.correlationId;
+        else delete state.pendingTraceCorrelationId;
+        const saved = saveHookState(state, options.stateDir);
+        recordQueue(saved ? "queued" : "failed", saved ? reason : "state_save_failed");
+      };
       if (substantive && captureReminders) {
         const advanced = advanceTaskOnPrompt(sessionId, cwd, options.stateDir, now);
         if (advanced === null) recordSubstantiveTask(state, now);
@@ -1355,21 +1732,23 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       if (!state.promptRecallDone) {
         if (substantive) {
-          state.pendingPrompt = prompt;
-          state.pendingPromptAt = now;
-          saveHookState(state, options.stateDir);
-        } else if (!freshPendingPrompt(state, now) && clearPendingPrompt(state)) {
-          saveHookState(state, options.stateDir);
+          queuePrompt("first_prompt");
+        } else {
+          if (!freshPendingPrompt(state, now) && clearPendingPrompt(state)) {
+            saveHookState(state, options.stateDir);
+          }
+          recordQueue("skipped", "non_substantive_prompt");
         }
         return null;
       }
       if (topicEnabled) {
         if (substantive) {
-          state.pendingPrompt = prompt;
-          state.pendingPromptAt = now;
-          saveHookState(state, options.stateDir);
-        } else if (!freshPendingPrompt(state, now) && clearPendingPrompt(state)) {
-          saveHookState(state, options.stateDir);
+          queuePrompt("later_prompt");
+        } else {
+          if (!freshPendingPrompt(state, now) && clearPendingPrompt(state)) {
+            saveHookState(state, options.stateDir);
+          }
+          recordQueue("skipped", "non_substantive_prompt");
         }
         return null;
       }
@@ -1377,10 +1756,14 @@ function runHookEvent(options: RunHookOptions): string | null {
       // store a later prompt. Existing leftover prompt text is still dropped.
       const changed = clearPendingPrompt(state);
       if (substantive && captureReminders) {
-        if (!saveHookState(state, options.stateDir)) return null;
+        if (!saveHookState(state, options.stateDir)) {
+          recordQueue("failed", "state_save_failed");
+          return null;
+        }
       } else if (changed) {
         saveHookState(state, options.stateDir);
       }
+      recordQueue("skipped", "topic_recall_disabled");
       return null;
     }
 
@@ -1388,6 +1771,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       if (client === "cursor") {
         return null;
       }
+      const recallStarted = Date.now();
       const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (state.promptRecallDone) {
         if (captureReminders && isSubstantivePrompt(prompt)) {
@@ -1401,20 +1785,27 @@ function runHookEvent(options: RunHookOptions): string | null {
           }
         }
         if (codex) {
-          return topicRecallForPrompt("codex", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
+          return topicRecallForPrompt("codex", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping, trace);
         }
         if (client === "claude") {
-          return topicRecallForPrompt("claude", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
+          return topicRecallForPrompt("claude", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping, trace);
         }
         if (client === "pi") {
-          return topicRecallForPrompt("pi", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
+          return topicRecallForPrompt("pi", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping, trace);
         }
         if (client === "kiro") {
-          return topicRecallForPrompt("kiro", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
+          return topicRecallForPrompt("kiro", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping, trace);
         }
         return null;
       }
       if (!isSubstantivePrompt(prompt)) {
+        trace?.record(recallTraceEvent("first_prompt_recall", "skipped", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          reason: "non_substantive_prompt",
+          deliveryStatus: "not_applicable",
+        }));
         return null;
       }
       state.promptRecallDone = true;
@@ -1427,28 +1818,80 @@ function runHookEvent(options: RunHookOptions): string | null {
         }
       }
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
+      const ctxTrace = trace ? createContextTraceStats() : undefined;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,
         searchOnly: true,
         recordAccess: false,
         backfillEmbeddings: bookkeeping,
+        trace: ctxTrace,
       });
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
+      const filteredShown = rows.length - fresh.length;
       const enabled = topicRecallEnabled(cwd);
       if (codex || ((client === "claude" || client === "pi" || client === "kiro") && enabled)) {
         // topicRecall projects also gate the first prompt, so common-word
         // matches are neither injected nor marked shown for later prompts.
-        const candidates = enabled ? selectFirstPromptRows(prompt, fresh) : fresh;
+        const gateTrace = trace ? createRecallGateTrace() : undefined;
+        const candidates = enabled ? selectFirstPromptRows(prompt, fresh, gateTrace) : fresh;
         const delivered = formatRows(db, repo, cwd, candidates, undefined, HOOK_TEXT_LIMIT);
         if (codex && enabled) {
           const anchor = createDeploymentAnchor(repo, candidates, delivered.deliveredIds, delivered.truncated, now);
           if (anchor) state.deploymentAnchor = anchor;
         }
         state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
-        if (!saveHookState(state, options.stateDir)) return null;
+        const selectedIds = candidates.map((row) => row.id);
+        if (!saveHookState(state, options.stateDir)) {
+          trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {
+            client,
+            eventName,
+            latencyMs: Date.now() - recallStarted,
+            reason: "state_save_failed",
+            ctx: ctxTrace,
+            gate: gateTrace,
+            selectedIds,
+            deliveryStatus: "not_emitted",
+            extraCounts: {
+              selected: candidates.length,
+              emitted: 0,
+              filtered_shown: filteredShown,
+              truncated: delivered.truncated ? 1 : 0,
+              topic_recall: enabled ? 1 : 0,
+            },
+          }));
+          return null;
+        }
         if (bookkeeping) recordAccess(db, delivered.deliveredIds);
+        const sent = Boolean(delivered.text) && delivered.deliveredIds.length > 0;
+        const notEmittedReason = candidates.length === 0
+          ? rows.length === 0
+            ? "no_candidates"
+            : gateTrace && gateTrace.reason && gateTrace.reason !== "eligible"
+              ? gateTrace.reason
+              : filteredShown > 0 && fresh.length === 0
+                ? "already_shown"
+                : "no_candidates"
+          : "bounded_empty";
+        trace?.record(recallTraceEvent("first_prompt_recall", sent ? "emitted" : "not_emitted", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          reason: sent ? undefined : notEmittedReason,
+          ctx: ctxTrace,
+          gate: gateTrace,
+          selectedIds,
+          emittedIds: sent ? emittedStableIds(candidates, delivered.deliveredIds) : [],
+          deliveryStatus: sent ? "emitted_unverified" : "not_emitted",
+          extraCounts: {
+            selected: candidates.length,
+            emitted: sent ? delivered.deliveredIds.length : 0,
+            filtered_shown: filteredShown,
+            truncated: delivered.truncated ? 1 : 0,
+            topic_recall: enabled ? 1 : 0,
+          },
+        }));
         if (!delivered.text) return null;
         return client === "codex"
           ? codexContextOutput(eventName, delivered.text)
@@ -1456,6 +1899,20 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       if (fresh.length === 0) {
         saveHookState(state, options.stateDir);
+        trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          reason: rows.length === 0 ? "no_candidates" : "already_shown",
+          ctx: ctxTrace,
+          deliveryStatus: "not_emitted",
+          extraCounts: {
+            selected: 0,
+            emitted: 0,
+            filtered_shown: filteredShown,
+            topic_recall: enabled ? 1 : 0,
+          },
+        }));
         return null;
       }
       if (bookkeeping) {
@@ -1469,11 +1926,26 @@ function runHookEvent(options: RunHookOptions): string | null {
         ...fresh.map((row) => row.row_id),
       ]);
       saveHookState(state, options.stateDir);
-      return contextOutput(
+      const formatted = formatRows(db, repo, cwd, fresh, prompt);
+      const sent = Boolean(formatted.text) && formatted.deliveredIds.length > 0;
+      trace?.record(recallTraceEvent("first_prompt_recall", sent ? "emitted" : "not_emitted", {
         client,
-        formatRows(db, repo, cwd, fresh, prompt).text,
         eventName,
-      );
+        latencyMs: Date.now() - recallStarted,
+        reason: sent ? undefined : formatted.text ? "bounded_empty" : "no_candidates",
+        ctx: ctxTrace,
+        selectedIds: fresh.map((row) => row.id),
+        emittedIds: sent ? emittedStableIds(fresh, formatted.deliveredIds) : [],
+        deliveryStatus: sent ? "emitted_unverified" : "not_emitted",
+        extraCounts: {
+          selected: fresh.length,
+          emitted: sent ? formatted.deliveredIds.length : 0,
+          filtered_shown: filteredShown,
+          truncated: formatted.truncated ? 1 : 0,
+          topic_recall: enabled ? 1 : 0,
+        },
+      }));
+      return contextOutput(client, formatted.text, eventName);
     }
 
     if (kind === "post_tool_use") {
@@ -1485,6 +1957,9 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       const claim = claimCursorPendingPrompt(sessionId, cwd, options.stateDir, now);
       if (!claim) return null;
+      if (trace && claim.traceCorrelationId) {
+        trace.setCorrelationId(claim.traceCorrelationId);
+      }
       if (claim.kind === "later") {
         return topicRecallForPrompt(
           "cursor",
@@ -1496,38 +1971,162 @@ function runHookEvent(options: RunHookOptions): string | null {
           options.stateDir,
           now,
           bookkeeping,
+          trace,
         );
       }
       const state = claim.state;
       const prompt = claim.prompt;
+      const recallStarted = Date.now();
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
+      const ctxTrace = trace ? createContextTraceStats() : undefined;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,
         searchOnly: true,
         recordAccess: false,
         backfillEmbeddings: bookkeeping,
+        trace: ctxTrace,
       });
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
-      if (topicRecallEnabled(cwd)) {
+      const filteredShown = rows.length - fresh.length;
+      const enabled = topicRecallEnabled(cwd);
+      if (enabled) {
         // topicRecall projects gate the first prompt too, so common-word
         // matches are neither injected nor marked shown for later prompts.
-        const candidates = selectFirstPromptRows(prompt, fresh);
+        const gateTrace = trace ? createRecallGateTrace() : undefined;
+        const candidates = selectFirstPromptRows(prompt, fresh, gateTrace);
         const delivered = formatRows(db, repo, cwd, candidates, undefined, HOOK_TEXT_LIMIT);
-        if (!delivered.text || delivered.deliveredIds.length === 0) return null;
+        const selectedIds = candidates.map((row) => row.id);
+        const notEmittedReason = candidates.length === 0
+          ? rows.length === 0
+            ? "no_candidates"
+            : gateTrace && gateTrace.reason && gateTrace.reason !== "eligible"
+              ? gateTrace.reason
+              : filteredShown > 0 && fresh.length === 0
+                ? "already_shown"
+                : "no_candidates"
+          : "bounded_empty";
+        if (!delivered.text || delivered.deliveredIds.length === 0) {
+          trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {
+            client,
+            eventName,
+            latencyMs: Date.now() - recallStarted,
+            reason: notEmittedReason,
+            ctx: ctxTrace,
+            gate: gateTrace,
+            selectedIds,
+            deliveryStatus: "not_emitted",
+            extraCounts: {
+              selected: candidates.length,
+              emitted: 0,
+              filtered_shown: filteredShown,
+              truncated: delivered.truncated ? 1 : 0,
+              topic_recall: 1,
+            },
+          }));
+          return null;
+        }
         state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
-        if (!saveHookState(state, options.stateDir)) return null;
+        if (!saveHookState(state, options.stateDir)) {
+          trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {
+            client,
+            eventName,
+            latencyMs: Date.now() - recallStarted,
+            reason: "state_save_failed",
+            ctx: ctxTrace,
+            gate: gateTrace,
+            selectedIds,
+            deliveryStatus: "not_emitted",
+            extraCounts: {
+              selected: candidates.length,
+              emitted: 0,
+              filtered_shown: filteredShown,
+              truncated: delivered.truncated ? 1 : 0,
+              topic_recall: 1,
+            },
+          }));
+          return null;
+        }
         if (bookkeeping) recordAccess(db, delivered.deliveredIds);
+        trace?.record(recallTraceEvent("first_prompt_recall", "emitted", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          ctx: ctxTrace,
+          gate: gateTrace,
+          selectedIds,
+          emittedIds: emittedStableIds(candidates, delivered.deliveredIds),
+          deliveryStatus: "emitted_unverified",
+          extraCounts: {
+            selected: candidates.length,
+            emitted: delivered.deliveredIds.length,
+            filtered_shown: filteredShown,
+            truncated: delivered.truncated ? 1 : 0,
+            topic_recall: 1,
+          },
+        }));
         return contextOutput(client, delivered.text, eventName);
       }
-      if (fresh.length === 0) return null;
+      if (fresh.length === 0) {
+        trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          reason: rows.length === 0 ? "no_candidates" : "already_shown",
+          ctx: ctxTrace,
+          deliveryStatus: "not_emitted",
+          extraCounts: {
+            selected: 0,
+            emitted: 0,
+            filtered_shown: filteredShown,
+            topic_recall: 0,
+          },
+        }));
+        return null;
+      }
       const ids = fresh.map((row) => row.row_id);
-      const text = formatRows(db, repo, cwd, fresh, prompt).text;
+      const formatted = formatRows(db, repo, cwd, fresh, prompt);
       state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...ids]);
-      if (!saveHookState(state, options.stateDir)) return null;
+      if (!saveHookState(state, options.stateDir)) {
+        trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {
+          client,
+          eventName,
+          latencyMs: Date.now() - recallStarted,
+          reason: "state_save_failed",
+          ctx: ctxTrace,
+          selectedIds: fresh.map((row) => row.id),
+          deliveryStatus: "not_emitted",
+          extraCounts: {
+            selected: fresh.length,
+            emitted: 0,
+            filtered_shown: filteredShown,
+            truncated: formatted.truncated ? 1 : 0,
+            topic_recall: 0,
+          },
+        }));
+        return null;
+      }
       if (bookkeeping) recordAccess(db, ids);
-      return contextOutput(client, text, eventName);
+      const sent = Boolean(formatted.text) && formatted.deliveredIds.length > 0;
+      trace?.record(recallTraceEvent("first_prompt_recall", sent ? "emitted" : "not_emitted", {
+        client,
+        eventName,
+        latencyMs: Date.now() - recallStarted,
+        reason: sent ? undefined : formatted.text ? "bounded_empty" : "no_candidates",
+        ctx: ctxTrace,
+        selectedIds: fresh.map((row) => row.id),
+        emittedIds: sent ? emittedStableIds(fresh, formatted.deliveredIds) : [],
+        deliveryStatus: sent ? "emitted_unverified" : "not_emitted",
+        extraCounts: {
+          selected: fresh.length,
+          emitted: sent ? formatted.deliveredIds.length : 0,
+          filtered_shown: filteredShown,
+          truncated: formatted.truncated ? 1 : 0,
+          topic_recall: 0,
+        },
+      }));
+      return contextOutput(client, formatted.text, eventName);
     }
 
     return null;

@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import type { MemoryRecord } from "../db/client.js";
 import { parseTags, type ContextRow } from "./context.js";
+import type { RecallGateTrace } from "./decision-traces.js";
 import type { DeploymentRecallAnchor } from "./hook-state.js";
 import { lightStem, tokenizeQuery } from "./fts.js";
 import { STOP_WORDS } from "./inference.js";
@@ -81,15 +82,71 @@ export function selectTopicRecallRows(
   prompt: string,
   rows: ContextRow[],
   shownMemoryIds: readonly number[],
+  trace?: RecallGateTrace,
 ): ContextRow[] {
   const promptTerms = topicStems(prompt);
-  if (promptTerms.size < TOPIC_RECALL_MIN_SHARED_TERMS) return [];
+  if (!trace) {
+    if (promptTerms.size < TOPIC_RECALL_MIN_SHARED_TERMS) return [];
+    const needed = topicRecallRequiredTerms(promptTerms.size);
+    const shown = new Set(shownMemoryIds);
+    return rows
+      .filter((row) => !shown.has(row.row_id))
+      .filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= needed)
+      .slice(0, TOPIC_RECALL_MAX_MEMORIES);
+  }
+  const rejectedIds: string[] = [];
+  const rejectionReasons: Record<string, number> = {};
+  const reject = (row: ContextRow, reason: string) => {
+    rejectionReasons[reason] = (rejectionReasons[reason] ?? 0) + 1;
+    rejectedIds.push(row.id);
+  };
+  trace.promptTermCount = promptTerms.size;
+  trace.candidateCount = rows.length;
+  if (promptTerms.size < TOPIC_RECALL_MIN_SHARED_TERMS) {
+    delete trace.requiredTerms;
+    trace.eligibleCount = 0;
+    trace.selectedIds = [];
+    trace.rejectedIds = rows.map((row) => row.id);
+    trace.rejectionReasons = rows.length > 0 ? { insufficient_prompt_terms: rows.length } : {};
+    trace.reason = "insufficient_prompt_terms";
+    return [];
+  }
   const needed = topicRecallRequiredTerms(promptTerms.size);
   const shown = new Set(shownMemoryIds);
-  return rows
-    .filter((row) => !shown.has(row.row_id))
-    .filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= needed)
-    .slice(0, TOPIC_RECALL_MAX_MEMORIES);
+  const eligible: ContextRow[] = [];
+  for (const row of rows) {
+    if (shown.has(row.row_id)) {
+      reject(row, "already_shown");
+      continue;
+    }
+    if (sharedTerms(promptTerms, rowTerms(row)) < needed) {
+      reject(row, "below_relevance_gate");
+      continue;
+    }
+    eligible.push(row);
+  }
+  const selected = eligible.slice(0, TOPIC_RECALL_MAX_MEMORIES);
+  for (const row of eligible.slice(TOPIC_RECALL_MAX_MEMORIES)) {
+    reject(row, "selection_limit");
+  }
+  trace.requiredTerms = needed;
+  trace.eligibleCount = eligible.length;
+  trace.selectedIds = selected.map((row) => row.id);
+  trace.rejectedIds = rejectedIds;
+  trace.rejectionReasons = rejectionReasons;
+  trace.reason =
+    selected.length > 0
+      ? "eligible"
+      : rows.length === 0
+        ? "no_candidates"
+        : (rejectionReasons.below_relevance_gate ?? 0) > 0
+          ? "below_relevance_gate"
+          : (rejectionReasons.already_shown ?? 0) > 0
+            ? "already_shown"
+            : (rejectionReasons.selection_limit ?? 0) > 0
+              ? "selection_limit"
+              : "no_candidates";
+  return selected;
 }
 
 /** Shared distinctive terms a later-prompt candidate needs for a prompt of `promptTerms` terms. */
@@ -104,11 +161,48 @@ export function topicRecallRequiredTerms(promptTerms: number): number {
  * recall. A prompt with no distinctive terms recalls nothing. No new cap: the
  * first prompt keeps its existing candidate count and context budget.
  */
-export function selectFirstPromptRows(prompt: string, rows: ContextRow[]): ContextRow[] {
+export function selectFirstPromptRows(
+  prompt: string,
+  rows: ContextRow[],
+  trace?: RecallGateTrace,
+): ContextRow[] {
   const promptTerms = topicStems(prompt);
-  if (promptTerms.size === 0) return [];
+  if (!trace) {
+    if (promptTerms.size === 0) return [];
+    const needed = Math.min(TOPIC_RECALL_MIN_SHARED_TERMS, promptTerms.size);
+    return rows.filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= needed);
+  }
+  trace.promptTermCount = promptTerms.size;
+  trace.candidateCount = rows.length;
+  if (promptTerms.size === 0) {
+    delete trace.requiredTerms;
+    trace.eligibleCount = 0;
+    trace.selectedIds = [];
+    trace.rejectedIds = rows.map((row) => row.id);
+    trace.rejectionReasons = rows.length > 0 ? { insufficient_prompt_terms: rows.length } : {};
+    trace.reason = "insufficient_prompt_terms";
+    return [];
+  }
   const needed = Math.min(TOPIC_RECALL_MIN_SHARED_TERMS, promptTerms.size);
-  return rows.filter((row) => sharedTerms(promptTerms, rowTerms(row)) >= needed);
+  const selected: ContextRow[] = [];
+  const rejectedIds: string[] = [];
+  const rejectionReasons: Record<string, number> = {};
+  for (const row of rows) {
+    if (sharedTerms(promptTerms, rowTerms(row)) >= needed) {
+      selected.push(row);
+    } else {
+      rejectionReasons.below_relevance_gate = (rejectionReasons.below_relevance_gate ?? 0) + 1;
+      rejectedIds.push(row.id);
+    }
+  }
+  trace.requiredTerms = needed;
+  trace.eligibleCount = selected.length;
+  trace.selectedIds = selected.map((row) => row.id);
+  trace.rejectedIds = rejectedIds;
+  trace.rejectionReasons = rejectionReasons;
+  trace.reason =
+    selected.length > 0 ? "eligible" : rows.length === 0 ? "no_candidates" : "below_relevance_gate";
+  return selected;
 }
 
 function noteFingerprint(note: string): string {

@@ -41,6 +41,15 @@ import {
   type RepositoryConfigOptIns,
 } from "./lib/proposal-capture.js";
 import { topicRecallEnabled } from "./lib/topic-recall.js";
+import {
+  clearDecisionTraces,
+  decisionTracesEnabled,
+  DECISION_TRACE_DEFAULT_LIMIT,
+  DECISION_TRACE_MAX_LIMIT,
+  formatDecisionTraces,
+  readDecisionTraces,
+  traceRepoId,
+} from "./lib/decision-traces.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
   hasCapturableAssistantResponse,
@@ -174,6 +183,7 @@ function runInit(options: {
   clients?: HookClient[];
   captureProposals?: boolean;
   topicRecall?: boolean;
+  decisionTraces?: boolean;
   agentic?: boolean;
   uninstall?: boolean;
 }): void {
@@ -329,17 +339,21 @@ function runInit(options: {
     return "No new hook files were written by this command; existing hook configuration is not verified or trusted. Review and trust the handlers in the client.";
   };
 
-  if (options.agentic || options.captureProposals || options.topicRecall) {
+  if (options.agentic || options.captureProposals || options.topicRecall || options.decisionTraces) {
     const optIns: RepositoryConfigOptIns = {};
     if (options.agentic) Object.assign(optIns, AGENTIC_REPOSITORY_OPT_INS);
     if (options.captureProposals) optIns.captureProposals = true;
     if (options.topicRecall) optIns.topicRecall = true;
+    if (options.decisionTraces) optIns.decisionTraces = true;
     const config = installRepositoryConfig(process.cwd(), optIns);
     console.log("");
     if (config.status === "skipped") {
       console.log(`Warning: ${config.message}`);
       if (options.agentic) {
         console.log("Agentic onboarding was not changed; fix the repository configuration or path issue above and re-run.");
+      }
+      if (options.decisionTraces && !options.agentic) {
+        console.log("Decision traces were not changed; fix the repository configuration or path issue above and re-run.");
       }
     } else if (options.agentic) {
       console.log(config.status === "written"
@@ -350,12 +364,17 @@ function runInit(options: {
       console.log("- captureHandoffs: Claude Code, Codex and Pi Stop hooks and Cursor afterAgentResponse hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff); Kiro uses the explicit MCP save_handoff or CLI fallback.");
       console.log("- topicRecall: Claude Code, Codex, Pi, Kiro and Cursor later substantive prompts can recall relevant memories (UserPromptSubmit/before_agent_start hooks; Cursor queues later prompts on beforeSubmitPrompt and recalls on the next postToolUse/postToolUseFailure).");
       console.log("- startupHandoff: a fresh Claude Code/Codex SessionStart, Pi session_start, Kiro SessionStart or Cursor sessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
+      console.log("- decisionTraces is not enabled by --agentic; enable it explicitly with `fossel init --decision-traces` for bounded local structured diagnostics (no network, client delivery not observed).");
       if (writePolicy.status === "ok" && writePolicy.policy !== "direct") {
         console.log(`Repository write policy is "${writePolicy.policy}": direct MCP writes are refused${writePolicy.policy === "read-only" ? ", so proposals and hook capture are blocked" : ", while Stop proposal capture still queues pending proposals for review and hook handoff capture is blocked"}.`);
       }
       console.log("Configuration opt-ins do not install or trust hooks by themselves.");
       console.log(`Hook status: ${hookInstallStatus()} Pi uses its native opt-in extension (--hooks --pi); Kiro uses standalone hooks for startup/topic recall, startup handoff and bounded MCP-fallback reminders, without automatic Stop fence capture; Cursor uses documented .cursor/hooks.json events for startup/topic recall, startup handoff, afterAgentResponse capture and bounded capture reminders, while beforeSubmitPrompt cannot inject context.`);
       console.log("The `--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory changes. Normal init MCP configuration is separate: detected clients receive the normal Fossel server entry unless `--no-mcp` is given, and the five core tools remain the default. To let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
+      if (options.decisionTraces) {
+        console.log(`Decision traces: enabled in ${config.path} (explicit opt-in; not enabled by --agentic).`);
+        console.log("Decision traces write bounded local structured metadata only (stage, reason codes, counts, latency, safe ids and selection/emission status) to the local JSONL file under ~/.fossel/traces (override with FOSSEL_TRACE_DIR); nothing is sent over the network and client delivery is not observed. No hooks are required. View with `fossel traces show`; clear with `fossel traces clear`.");
+      }
     } else {
       if (options.captureProposals) {
         console.log(config.status === "written"
@@ -368,6 +387,12 @@ function runInit(options: {
           ? `Enabled topic recall in ${config.path}.`
           : `Topic recall is already enabled in ${config.path}.`);
         console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks, the Pi before_agent_start extension event, the Kiro UserPromptSubmit hook and Cursor's beforeSubmitPrompt/postToolUse/postToolUseFailure sequence. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
+      }
+      if (options.decisionTraces) {
+        console.log(config.status === "written"
+          ? `Enabled decision traces in ${config.path}.`
+          : `Decision traces are already enabled in ${config.path}.`);
+        console.log("Decision traces write bounded local structured metadata only (stage, reason codes, counts, latency, safe ids and selection/emission status) to the local JSONL file under ~/.fossel/traces (override with FOSSEL_TRACE_DIR); nothing is sent over the network and client delivery is not observed. No hooks are required. View with `fossel traces show`; clear with `fossel traces clear`.");
       }
     }
   }
@@ -486,6 +511,10 @@ function gatherDoctorReport(): DoctorReport {
   lines.push((proposalCapture
     ? "Proposal capture: enabled (repository configuration only; Claude Code, Codex and Pi Stop hook and Cursor afterAgentResponse hook trust, execution and capture are not verified; Kiro receives bounded MCP-fallback reminders; review pending proposals in `fossel inspect`)."
     : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).") + proposalPolicyNote);
+  const decisionTraces = decisionTracesEnabled(process.cwd());
+  lines.push(decisionTraces
+    ? "Decision traces: enabled (repository configuration only; bounded local JSONL, no network; selection and emission are recorded, client delivery is not observed; view with `fossel traces show` and clear with `fossel traces clear`)."
+    : "Decision traces: disabled (default off; enable with `fossel init --decision-traces`; bounded local JSONL only, no network, client delivery is not observed).");
   lines.push(describeWritePolicy(writePolicy));
   if (enabled) {
     const root = repositoryRoot(process.cwd());
@@ -611,6 +640,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     "--uninstall",
     "--capture-proposals",
     "--topic-recall",
+    "--decision-traces",
     "--agentic",
   ],
   doctor: ["--fix"],
@@ -618,6 +648,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   compact: ["--dry-run", "--purge-superseded"],
   explain: ["--topic-recall"],
   handoff: ["--goal", "--state", "--next", "--replace"],
+  traces: [],
   inspect: [],
   hook: [],
   update: [],
@@ -648,6 +679,101 @@ function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
+interface ParsedTracesArgs {
+  action: "show" | "clear";
+  all: boolean;
+  limit: number;
+  correlationId?: string;
+  help: boolean;
+}
+
+type ParseTracesResult =
+  | { ok: true; value: ParsedTracesArgs }
+  | { ok: false; message: string };
+
+function parseTracesArgs(args: string[]): ParseTracesResult {
+  let action: "show" | "clear" | undefined;
+  let all = false;
+  let limit: number | undefined;
+  let correlationId: string | undefined;
+  let help = false;
+  const usage =
+    "traces accepts `show` or `clear` with --all; show also accepts --limit N and --correlation ID.";
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+      continue;
+    }
+    if (arg === "--all") {
+      all = true;
+      continue;
+    }
+    const valueOption =
+      arg === "--limit" || arg.startsWith("--limit=")
+        ? "limit"
+        : arg === "--correlation" || arg.startsWith("--correlation=")
+          ? "correlation"
+          : null;
+    if (valueOption) {
+      const raw = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+      if (valueOption === "limit") {
+        if (raw === undefined || !/^\d+$/.test(raw)) {
+          return {
+            ok: false,
+            message: `--limit needs a positive integer (max ${DECISION_TRACE_MAX_LIMIT}).`,
+          };
+        }
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value) || value < 1 || value > DECISION_TRACE_MAX_LIMIT) {
+          return {
+            ok: false,
+            message: `--limit must be between 1 and ${DECISION_TRACE_MAX_LIMIT}.`,
+          };
+        }
+        limit = value;
+      } else {
+        if (raw === undefined || !/^[0-9a-f]{12}$/.test(raw)) {
+          return {
+            ok: false,
+            message: "--correlation needs a 12-character lowercase hex correlation id.",
+          };
+        }
+        correlationId = raw;
+      }
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      return { ok: false, message: `Unknown option for traces: ${arg}. ${usage}` };
+    }
+    if (!action) {
+      if (arg === "show" || arg === "clear") {
+        action = arg;
+        continue;
+      }
+      return {
+        ok: false,
+        message: `Unknown traces action: ${arg}. Use \`fossel traces show\` or \`fossel traces clear\`.`,
+      };
+    }
+    return { ok: false, message: `Unexpected argument for traces: ${arg}` };
+  }
+  const resolved = action ?? "show";
+  if (resolved === "clear" && (limit !== undefined || correlationId !== undefined)) {
+    return { ok: false, message: "--limit and --correlation apply to `traces show` only." };
+  }
+  return {
+    ok: true,
+    value: {
+      action: resolved,
+      all,
+      limit: limit ?? DECISION_TRACE_DEFAULT_LIMIT,
+      ...(correlationId ? { correlationId } : {}),
+      help,
+    },
+  };
+}
+
 export type ArgCheck =
   | { ok: true; help: boolean }
   | { ok: false; message: string };
@@ -665,6 +791,11 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
     // Option values are free text, so the generic positional check does not apply.
     const parsed = parseHandoffArgs(args);
     return parsed.ok ? { ok: true, help: parsed.help } : { ok: false, message: parsed.message };
+  }
+  if (command === "traces") {
+    // show/clear option values are validated before any local trace storage is touched.
+    const parsed = parseTracesArgs(args);
+    return parsed.ok ? { ok: true, help: parsed.value.help } : { ok: false, message: parsed.message };
   }
   const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : [];
   let help = false;
@@ -889,6 +1020,35 @@ function runHandoff(args: string[]): void {
   }
 }
 
+/** `fossel traces show|clear`: bounded local decision traces, repository-scoped by default. */
+function runTraces(args: string[]): void {
+  const parsed = parseTracesArgs(args);
+  if (!parsed.ok || parsed.value.help) return;
+  const { action, all, limit, correlationId } = parsed.value;
+  const repoId = all ? undefined : traceRepoId(process.cwd());
+  if (action === "show") {
+    const events = readDecisionTraces({
+      ...(repoId ? { repoId } : {}),
+      ...(correlationId ? { correlationId } : {}),
+      limit,
+    });
+    console.log(formatDecisionTraces(events, { repoScoped: Boolean(repoId) }).join("\n"));
+    return;
+  }
+  const result = clearDecisionTraces({ ...(repoId ? { repoId } : {}), all });
+  if (!result.ok) {
+    console.error(
+      "Failed to clear decision traces: trace storage is unavailable or not safely writable.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const noun = result.removed === 1 ? "event" : "events";
+  console.log(all
+    ? `Cleared ${result.removed} decision trace ${noun} (${result.remaining} remaining).`
+    : `Cleared ${result.removed} decision trace ${noun} for this repository (${result.remaining} remaining for other repositories).`);
+}
+
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) {
     return "";
@@ -997,7 +1157,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--pi] [--uninstall] [--capture-proposals] [--topic-recall] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--pi] [--uninstall] [--capture-proposals] [--topic-recall] [--decision-traces] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | traces show [--all] [--limit N] [--correlation ID] | traces clear [--all] | hook <event> | inspect | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -1045,6 +1205,7 @@ async function main(): Promise<void> {
         clients: parseHookClients(args),
         captureProposals: parseFlag(args, "capture-proposals"),
         topicRecall: parseFlag(args, "topic-recall"),
+        decisionTraces: parseFlag(args, "decision-traces"),
         agentic: parseFlag(args, "agentic"),
         uninstall: parseFlag(args, "uninstall"),
       });
@@ -1065,6 +1226,8 @@ async function main(): Promise<void> {
       runExplain(args.filter((arg) => arg !== "--help" && arg !== "-h").join(" "));
     } else if (command === "handoff") {
       runHandoff(args);
+    } else if (command === "traces") {
+      runTraces(args);
     } else if (command === "hook") {
       // Hook output is the client's context; the SessionStart hook adds the
       // notice there itself, so it must not be printed here as well.

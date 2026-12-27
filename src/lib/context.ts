@@ -13,6 +13,7 @@ import { findStaleFileRefs, type StaleFileRef } from "./file-refs.js";
 import { formatAge } from "./source-agent.js";
 import { neutralizeDelimiters, wrapUntrusted } from "./untrusted.js";
 import { searchFts } from "./fts.js";
+import type { ContextTraceStats } from "./decision-traces.js";
 import {
   DEFAULT_DRIFT_WEIGHT,
   DEFAULT_FUSION_WEIGHTS,
@@ -90,6 +91,9 @@ export interface FetchContextOptions {
   /** Set false under restricted write policies so semantic retrieval never
    * backfills or rewrites derived embedding rows. Defaults true. */
   backfillEmbeddings?: boolean;
+  /** Optional local diagnostic collector. Populated only when tracing is
+   * enabled; selection and ranking are identical with or without it. */
+  trace?: ContextTraceStats;
 }
 
 /**
@@ -147,6 +151,20 @@ export function fetchRepoContextWithRefs(
   includeMarkers = true,
 ) {
   let staleRefs: Map<number, StaleFileRef[]> | undefined;
+  const traceStarted = Date.now();
+  let ftsCount = 0;
+  let vectorCount = 0;
+  let entityCount = 0;
+  let edgeCount = 0;
+  let fusedCount = 0;
+  let selectionTrace:
+    | {
+        candidateCount: number;
+        selectedIds: string[];
+        rejectedIds: string[];
+        rejectionReasons: Record<string, number>;
+      }
+    | undefined;
   const weights: FusionWeights = {
     ...DEFAULT_FUSION_WEIGHTS,
     ...options.weights,
@@ -184,12 +202,28 @@ export function fetchRepoContextWithRefs(
     const rows: ContextRow[] = [];
     const seen = new Set<number>();
     const seenNormalized = new Set<string>();
+    const stats = options.trace
+      ? {
+          candidateCount: 0,
+          rejectedIds: [] as string[],
+          rejectionReasons: {} as Record<string, number>,
+        }
+      : undefined;
+
+    const noteRejection = (memory: MemoryRecord, reason: string) => {
+      if (!stats) return;
+      stats.rejectionReasons[reason] = (stats.rejectionReasons[reason] ?? 0) + 1;
+      stats.rejectedIds.push(memory.id);
+    };
 
     const push = (memory: MemoryRecord, source: ContextRow["source"], rank?: number) => {
+      if (stats) stats.candidateCount += 1;
       if (seen.has(memory.row_id)) {
+        noteRejection(memory, "duplicate_row_id");
         return;
       }
       if (!tagFilter(memory)) {
+        noteRejection(memory, "tag_filter");
         return;
       }
       const normalized = normalizeText(memory.note);
@@ -198,6 +232,7 @@ export function fetchRepoContextWithRefs(
       // empty normalized form (could happen for purely punctuation notes) so
       // those rare rows still surface.
       if (normalized && seenNormalized.has(normalized)) {
+        noteRejection(memory, "duplicate_note");
         return;
       }
       seen.add(memory.row_id);
@@ -207,16 +242,39 @@ export function fetchRepoContextWithRefs(
       rows.push({ ...memory, source, rank });
     };
 
+    const finish = (selected: ContextRow[]): ContextRow[] => {
+      const finalRows = selected.slice(0, limit);
+      if (stats) {
+        if (selected.length > finalRows.length) {
+          for (const row of selected.slice(limit)) {
+            noteRejection(row, "selection_limit");
+          }
+        }
+        selectionTrace = {
+          candidateCount: stats.candidateCount,
+          selectedIds: finalRows.map((row) => row.id),
+          rejectedIds: stats.rejectedIds,
+          rejectionReasons: stats.rejectionReasons,
+        };
+      }
+      return finalRows;
+    };
+
     for (const row of pinned) {
       push(row, "pinned");
     }
 
     for (const row of matches) {
-      if (rows.length >= limit) break;
+      if (rows.length >= limit) {
+        if (!stats) break;
+        stats.candidateCount += 1;
+        noteRejection(row, "selection_limit");
+        continue;
+      }
       push(row, "search", row.rank);
     }
     if (!backfill || options.searchOnly || rows.length >= limit) {
-      return rows.slice(0, limit);
+      return finish(rows);
     }
     recent ??= db
       .prepare(
@@ -230,17 +288,21 @@ export function fetchRepoContextWithRefs(
       )
       .all(repo, fetchLimit) as MemoryRecord[];
     for (const row of recent) {
-      push(row, "recent");
       if (rows.length >= limit) {
-        break;
+        if (!stats) break;
+        stats.candidateCount += 1;
+        noteRejection(row, "selection_limit");
+        continue;
       }
+      push(row, "recent");
     }
-    return rows;
+    return finish(rows);
   };
 
   let rows = select([], !query);
   if (query && rows.length < limit) {
     const ftsRows = searchFts(db, query, { repo, limit: fetchLimit }).rows;
+    ftsCount = ftsRows.length;
 
     // Hybrid retrieval: when embeddings are enabled, run a semantic vector
     // search alongside FTS and fuse the two ranked lists with weighted
@@ -254,6 +316,7 @@ export function fetchRepoContextWithRefs(
           backfill: options.backfillEmbeddings,
         }).filter((row) => row.score >= vectorScoreFloor)
       : [];
+    vectorCount = vectorRows.length;
 
     // Entity retrieval: extract named entities from the query and find
     // memories that share them. This is a high-precision signal — sharing a
@@ -264,6 +327,7 @@ export function fetchRepoContextWithRefs(
       queryEntities.length > 0
         ? findEntityMatches(db, repo, queryEntities, fetchLimit)
         : [];
+    entityCount = entityRows.length;
 
     // Edge traversal (#65): one hop out from the top keyword hits, pulling in
     // their live neighbours so the model sees related memories a query's own
@@ -282,6 +346,7 @@ export function fetchRepoContextWithRefs(
             fetchLimit,
           )
         : [];
+    edgeCount = edgeRows.length;
 
     if (
       vectorRows.length > 0 ||
@@ -304,6 +369,7 @@ export function fetchRepoContextWithRefs(
         fusionLegs,
         (memory) => memory.row_id,
       );
+      fusedCount = fused.length;
 
       // Optional recency decay (#61). Off by default (half-life 0). When on,
       // scale each fused score by an exponential decay on how much older the
@@ -376,6 +442,35 @@ export function fetchRepoContextWithRefs(
   }
   if (options.recordAccess !== false) {
     recordAccess(db, accessedIds);
+  }
+  if (options.trace) {
+    const selected = selectionTrace ?? {
+      candidateCount: 0,
+      selectedIds: rows.map((row) => row.id),
+      rejectedIds: [],
+      rejectionReasons: {},
+    };
+    options.trace.sourceCounts = {
+      pinned: pinned.length,
+      recent: recent?.length ?? 0,
+      ...(query
+        ? {
+            fts: ftsCount,
+            vector: vectorCount,
+            entity: entityCount,
+            edge: edgeCount,
+            fused: fusedCount,
+          }
+        : {}),
+    };
+    options.trace.candidateCount = selected.candidateCount;
+    options.trace.selectedIds = selected.selectedIds;
+    options.trace.rejectedIds = selected.rejectedIds;
+    options.trace.rejectionReasons = selected.rejectionReasons;
+    options.trace.latencyMs = Date.now() - traceStarted;
+    options.trace.query = Boolean(query);
+    options.trace.searchOnly = Boolean(options.searchOnly);
+    options.trace.tagFilter = tagFilterActive;
   }
 
   return { rows, staleRefs };
