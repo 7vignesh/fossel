@@ -18,6 +18,7 @@ import { explainQuery, formatExplainReport, formatTopicRecallPreview, previewTop
 import { inspectHookConfigs, installHookConfigs, type HookClient } from "./lib/hook-config.js";
 import { PI_CAPABILITY_LINES } from "./lib/pi-extension.js";
 import { KIRO_CAPABILITY_LINES } from "./lib/kiro-capabilities.js";
+import { CURSOR_CAPABILITY_LINES } from "./lib/cursor-capabilities.js";
 import {
   clearHandoff,
   formatHandoff,
@@ -42,8 +43,12 @@ import {
 import { topicRecallEnabled } from "./lib/topic-recall.js";
 import { isCodexHookArg, validCodexHookPayload } from "./lib/codex-hook.js";
 import {
+  hasCapturableAssistantResponse,
   hasCapturableStopHandoff,
   hasCapturableStopProposal,
+  hasCursorStopCapture,
+  isCursorAssistantResponseHook,
+  isCursorStopHook,
   isStopHookActive,
   isSupportedHookEvent,
   parseHookPayload,
@@ -341,28 +346,28 @@ function runInit(options: {
         ? `Enabled agentic onboarding in ${config.path}.`
         : `Agentic onboarding is already enabled in ${config.path}.`);
       console.log("Repository settings enabled (unrelated keys and existing freshness limits are preserved):");
-      console.log("- captureProposals: Claude Code, Codex and Pi Stop hooks can queue durable knowledge or explicit correction proposals for review in `fossel inspect`; Kiro Stop hooks lack assistant text and receive bounded MCP-fallback reminders only.");
-      console.log("- captureHandoffs: Claude Code, Codex and Pi Stop hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff); Kiro uses the explicit MCP save_handoff or CLI fallback.");
-      console.log("- topicRecall: Claude Code, Codex, Pi and Kiro later substantive prompts can recall relevant memories (UserPromptSubmit/before_agent_start hooks).");
-      console.log("- startupHandoff: a fresh Claude Code/Codex SessionStart, Pi session_start or Kiro SessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
+      console.log("- captureProposals: Claude Code, Codex and Pi Stop hooks and Cursor afterAgentResponse hooks can queue durable knowledge or explicit correction proposals for review in `fossel inspect`; Kiro Stop hooks lack assistant text and receive bounded MCP-fallback reminders only.");
+      console.log("- captureHandoffs: Claude Code, Codex and Pi Stop hooks and Cursor afterAgentResponse hooks can save create-only handoffs for unfinished work (never replacing or clearing an existing handoff); Kiro uses the explicit MCP save_handoff or CLI fallback.");
+      console.log("- topicRecall: Claude Code, Codex, Pi, Kiro and Cursor later substantive prompts can recall relevant memories (UserPromptSubmit/before_agent_start hooks; Cursor queues later prompts on beforeSubmitPrompt and recalls on the next postToolUse/postToolUseFailure).");
+      console.log("- startupHandoff: a fresh Claude Code/Codex SessionStart, Pi session_start, Kiro SessionStart or Cursor sessionStart can deliver the saved handoff (existing startupHandoffMaxAgeHours is preserved).");
       if (writePolicy.status === "ok" && writePolicy.policy !== "direct") {
         console.log(`Repository write policy is "${writePolicy.policy}": direct MCP writes are refused${writePolicy.policy === "read-only" ? ", so proposals and hook capture are blocked" : ", while Stop proposal capture still queues pending proposals for review and hook handoff capture is blocked"}.`);
       }
       console.log("Configuration opt-ins do not install or trust hooks by themselves.");
-      console.log(`Hook status: ${hookInstallStatus()} Cursor keeps its existing behavior for these repository capabilities. Pi uses its native opt-in extension (--hooks --pi); Kiro uses standalone hooks for startup/topic recall, startup handoff and bounded MCP-fallback reminders, without automatic Stop fence capture.`);
+      console.log(`Hook status: ${hookInstallStatus()} Pi uses its native opt-in extension (--hooks --pi); Kiro uses standalone hooks for startup/topic recall, startup handoff and bounded MCP-fallback reminders, without automatic Stop fence capture; Cursor uses documented .cursor/hooks.json events for startup/topic recall, startup handoff, afterAgentResponse capture and bounded capture reminders, while beforeSubmitPrompt cannot inject context.`);
       console.log("The `--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions, or enable direct autonomous memory changes. Normal init MCP configuration is separate: detected clients receive the normal Fossel server entry unless `--no-mcp` is given, and the five core tools remain the default. To let an agent propose knowledge or corrections over MCP, opt into `FOSSEL_TOOLS=core,propose_memory` separately. Existing Stop-reminder and startup guidance teach when to propose durable facts (including corrections with `supersedes_id`), when to save a fossel-handoff, and when to skip; `fossel doctor` reports configuration separately from hook trust and execution.");
     } else {
       if (options.captureProposals) {
         console.log(config.status === "written"
           ? `Enabled proposal capture in ${config.path}.`
           : `Proposal capture is already enabled in ${config.path}.`);
-        console.log(`Capture works with Claude Code, Codex and Pi Stop hooks; Kiro receives bounded MCP-fallback reminders; review pending proposals with \`fossel inspect\`. ${hookInstallStatus()}`);
+        console.log(`Capture works with Claude Code, Codex and Pi Stop hooks and Cursor afterAgentResponse hooks; Kiro receives bounded MCP-fallback reminders; review pending proposals with \`fossel inspect\`. ${hookInstallStatus()}`);
       }
       if (options.topicRecall) {
         console.log(config.status === "written"
           ? `Enabled topic recall in ${config.path}.`
           : `Topic recall is already enabled in ${config.path}.`);
-        console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks, the Pi before_agent_start extension event and the Kiro UserPromptSubmit hook. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
+        console.log(`Topic recall works with Claude Code and Codex UserPromptSubmit hooks, the Pi before_agent_start extension event, the Kiro UserPromptSubmit hook and Cursor's beforeSubmitPrompt/postToolUse/postToolUseFailure sequence. ${hookInstallStatus()} Configuration does not verify execution or delivery; check it with \`fossel doctor\`.`);
       }
     }
   }
@@ -471,7 +476,7 @@ function gatherDoctorReport(): DoctorReport {
   lines.push(...renderClientConfigs(inspectMcpConfigs(configOptions), hookConfigs));
   const enabled = topicRecallEnabled(process.cwd());
   lines.push(enabled
-    ? "Topic recall: enabled (repository configuration only; Claude Code, Codex, Pi and Kiro hook execution and delivery are not verified)."
+    ? "Topic recall: enabled (repository configuration only; Claude Code, Codex, Pi, Kiro and Cursor hook execution and delivery are not verified)."
     : "Topic recall: disabled (default off; enable with `fossel init --topic-recall` or `fossel init --agentic`).");
   const proposalCapture = repositoryConfigFlag(process.cwd(), "captureProposals");
   const proposalPolicyDenied = !policyAllowsProposals(writePolicy);
@@ -479,7 +484,7 @@ function gatherDoctorReport(): DoctorReport {
     ? ` Blocked by write policy (${writePolicyState(writePolicy)}): the Stop hook will not queue proposals.`
     : "";
   lines.push((proposalCapture
-    ? "Proposal capture: enabled (repository configuration only; Claude Code, Codex and Pi Stop hook trust, execution and capture are not verified; Kiro receives bounded MCP-fallback reminders; review pending proposals in `fossel inspect`)."
+    ? "Proposal capture: enabled (repository configuration only; Claude Code, Codex and Pi Stop hook and Cursor afterAgentResponse hook trust, execution and capture are not verified; Kiro receives bounded MCP-fallback reminders; review pending proposals in `fossel inspect`)."
     : "Proposal capture: disabled (default off; enable with `fossel init --capture-proposals` or `fossel init --agentic`).") + proposalPolicyNote);
   lines.push(describeWritePolicy(writePolicy));
   if (enabled) {
@@ -490,6 +495,7 @@ function gatherDoctorReport(): DoctorReport {
       ["claude", "Claude Code", "UserPromptSubmit", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
       ["pi", "Pi", "before_agent_start", "Project `.pi/extensions` load only after Pi project trust (/trust or --approve)."],
       ["kiro", "Kiro", "UserPromptSubmit", "Kiro CLI V3 loads workspace `.kiro/hooks/*.json` after workspace trust or global `~/.kiro/hooks/`."],
+      ["cursor", "Cursor", "beforeSubmitPrompt", "Cursor beforeSubmitPrompt cannot inject context; recall is delivered on the next postToolUse/postToolUseFailure, and `.cursor/rules` or MCP tools remain explicit fallbacks."],
     ] as const) {
       const promptHooks = repoHooks.filter((config) => {
         const platform = config.eventPlatforms?.[event] ?? "all";
@@ -497,7 +503,7 @@ function gatherDoctorReport(): DoctorReport {
           config.events?.includes(event) &&
           (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
       });
-      const hookLabel = client === "pi" ? "Pi before_agent_start extension handler" : `${label} UserPromptSubmit hook`;
+      const hookLabel = client === "pi" ? "Pi before_agent_start extension handler" : `${label} ${event === "beforeSubmitPrompt" ? "beforeSubmitPrompt (queued recall)" : "UserPromptSubmit"} hook`;
       lines.push(promptHooks.length
         ? `${hookLabel} configured in ${[...new Set(promptHooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified.`
         : `No usable ${hookLabel} confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust ${client === "pi" ? "the generated extension and Pi project trust" : client === "kiro" ? "the handlers in /hooks and Kiro workspace trust" : "/hooks"}. ${missingNote}`);
@@ -506,6 +512,7 @@ function gatherDoctorReport(): DoctorReport {
 
   lines.push(...PI_CAPABILITY_LINES);
   lines.push(...KIRO_CAPABILITY_LINES);
+  lines.push(...CURSOR_CAPABILITY_LINES);
   lines.push(...gatherHandoffDiagnostics(db, process.cwd()));
 
   const totalRow = db
@@ -909,11 +916,25 @@ async function runHookCommand(eventArg: string): Promise<void> {
     if (!payload || (codex && !validCodexHookPayload(eventArg, payload))) {
       return;
     }
+    // Cursor afterAgentResponse fires on every assistant message; without an
+    // opt-in capture candidate it must not open storage or write state.
+    if (
+      isCursorAssistantResponseHook(eventArg, payload) &&
+      !hasCapturableAssistantResponse(eventArg, payload)
+    ) {
+      return;
+    }
     if (
       isStopHookActive(payload) &&
       !hasCapturableStopProposal(eventArg, payload) &&
       !hasCapturableStopHandoff(eventArg, payload)
     ) {
+      return;
+    }
+    if (isCursorStopHook(eventArg, payload) && !hasCursorStopCapture(eventArg, payload)) {
+      // Default-off and non-reminder Cursor Stops may still settle a pending
+      // follow-up marker, but never need the database.
+      output = runHook({ eventArg, payload });
       return;
     }
     initDb(resolveDbPath());

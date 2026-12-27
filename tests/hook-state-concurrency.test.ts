@@ -107,6 +107,70 @@ test("stale prompt writer preserves a concurrent reminder claim while advancing 
   assert.equal(readLastReminderTaskSeq(after), 1, "task 1 remains claimed; task 2 is eligible");
 });
 
+test("stale beforeSubmitPrompt snapshot cannot undo a concurrent postToolUse claim", () => {
+  const { stateDir, repo } = makeStateDir();
+  const session = "prompt-vs-tool";
+  saveFresh(session, repo, stateDir, 100);
+  assert.ok(
+    updateHookState(session, repo, stateDir, (current) => ({
+      state: {
+        ...current,
+        pendingPrompt: "first prompt",
+        pendingPromptAt: 110,
+        shownMemoryIds: [1],
+      },
+      result: true,
+    })),
+  );
+  const stalePrompt = loadHookState(session, repo, stateDir)!;
+
+  // Concurrent postToolUse claims the first prompt and records its delivery.
+  assert.ok(
+    updateHookState(session, repo, stateDir, (current) => {
+      const next: HookSessionState = {
+        ...current,
+        promptRecallDone: true,
+        shownMemoryIds: [...current.shownMemoryIds, 2],
+      };
+      delete next.pendingPrompt;
+      delete next.pendingPromptAt;
+      return { state: next, result: true };
+    }),
+  );
+
+  stalePrompt.pendingPrompt = "second prompt";
+  stalePrompt.pendingPromptAt = 120;
+  assert.ok(saveHookState(stalePrompt, stateDir));
+  const after = loadHookState(session, repo, stateDir)!;
+  assert.equal(after.promptRecallDone, true, "first-prompt delivery survives");
+  assert.deepEqual(after.shownMemoryIds, [1, 2], "delivered memory ids stay merged");
+  assert.equal(after.pendingPrompt, "second prompt");
+  assert.equal(after.pendingPromptAt, 120);
+});
+
+test("a settled cursor follow-up marker cannot be resurrected by a stale snapshot", () => {
+  const { stateDir, repo } = makeStateDir();
+  const session = "followup-marker";
+  saveFresh(session, repo, stateDir, 100);
+  assert.equal(advanceTaskOnPrompt(session, repo, stateDir, 110), 1);
+  const origin = taskOriginOf(loadHookState(session, repo, stateDir)!);
+  assert.equal(claimStopReminder(session, repo, stateDir, origin, true, true, 0), true);
+  const pending = loadHookState(session, repo, stateDir)!;
+  assert.equal(pending.cursorFollowupPending, true);
+  assert.equal(pending.cursorFollowupLoopCount, 0);
+
+  assert.ok(
+    updateHookState(session, repo, stateDir, (current) => {
+      const next: HookSessionState = { ...current };
+      delete next.cursorFollowupPending;
+      return { state: next, result: true };
+    }),
+  );
+  assert.ok(saveHookState(pending, stateDir));
+  const after = loadHookState(session, repo, stateDir)!;
+  assert.equal("cursorFollowupPending" in after, false);
+});
+
 test("concurrent prompt advances are locked and stale saves cannot lose either advance", () => {
   const { stateDir, repo } = makeStateDir();
   const session = "concurrent-prompts";

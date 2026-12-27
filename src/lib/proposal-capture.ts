@@ -27,7 +27,7 @@ export interface StopProposalCaptureRequest {
   sessionId: string;
   checkoutCwd: string;
   stateDir: string | undefined;
-  sourceClient: "claude-code" | "codex" | "pi";
+  sourceClient: "claude-code" | "codex" | "pi" | "cursor";
   captureKey: string;
 }
 
@@ -331,7 +331,7 @@ export function prepareStopProposalCapture(options: {
   db?: Database.Database;
 }): StopProposalCaptureRequest | null {
   const { client, payload, cwd, stateDir, db } = options;
-  if (client !== "claude" && client !== "codex" && client !== "pi") return null;
+  if (client !== "claude" && client !== "codex" && client !== "pi" && client !== "cursor") return null;
   const sessionId = payload.session_id;
   if (typeof sessionId !== "string" || !sessionId.trim() || sessionId.includes("\0")) {
     return null;
@@ -365,7 +365,7 @@ export function prepareStopProposalCapture(options: {
     sessionId,
     checkoutCwd,
     stateDir,
-    sourceClient: client === "claude" ? "claude-code" : client === "pi" ? "pi" : "codex",
+    sourceClient: client === "claude" ? "claude-code" : client === "pi" ? "pi" : client === "cursor" ? "cursor" : "codex",
     captureKey,
   };
 }

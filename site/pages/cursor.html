@@ -1,5 +1,5 @@
-<p class="lead">Cursor reads MCP servers from an <code>mcp.json</code> file. Fossel runs as a local stdio server.</p>
-<p class="note">Not tested here: Cursor was not installed on the machine that wrote this page. The Cursor side follows the <a href="https://cursor.com/help/customization/mcp" target="_blank" rel="noopener noreferrer">Cursor MCP docs</a>. The JSON below is what <code>npx -y fossel init</code> prints, and Fossel's side is checked against the source.</p>
+<p class="lead">Cursor reads MCP servers from an <code>mcp.json</code> file and lifecycle hooks from <code>.cursor/hooks.json</code>. Fossel runs as a local stdio server and can also install documented Cursor hooks for opt-in recall, capture and reminders.</p>
+<p class="note">Not tested here: no live Cursor run was performed. The MCP and hook configuration below follows the <a href="https://cursor.com/help/customization/mcp" target="_blank" rel="noopener noreferrer">Cursor MCP docs</a> and Cursor's documented hook events. The JSON is what <code>npx -y fossel init</code> / <code>npx -y fossel init --hooks --cursor</code> writes, and Fossel's side is verified with deterministic fixtures and CLI fixtures only; Cursor trust, execution and delivery remain unverified.</p>
 
 <h2>Add Fossel</h2>
 <p>Cursor reads two files:</p>
@@ -30,3 +30,49 @@
 </ol>
 <p>By default Cursor asks for approval before an agent uses an MCP tool, so the first calls will prompt you.</p>
 <p><code>npx fossel doctor</code> reports whether <code>~/.cursor/mcp.json</code> exists and has a <code>fossel</code> entry. It does not read project-level <code>.cursor/mcp.json</code> files.</p>
+
+<h2>Lifecycle hooks</h2>
+<p>Plain <code>fossel init</code> installs no hooks. Run <code>fossel init --hooks --cursor</code> from the repository root (or <code>--global</code> for user scope) to write <code>.cursor/hooks.json</code> with <code>"version": 1</code> and six documented events. Older Cursor installations must rerun <code>fossel init --hooks --cursor</code> (or <code>--hooks --cursor --global</code>) to add <code>postToolUseFailure</code>, <code>afterAgentResponse</code> and <code>stop</code>; existing hook files are not upgraded automatically. Existing JSON and unrelated hooks are preserved; malformed JSON is skipped with a warning. Installation never grants trust, and <code>npx fossel doctor</code> reports static configuration separately from execution or delivery.</p>
+<code-block lang="json">{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [{ "command": "npx -y fossel hook cursor:sessionStart" }],
+    "beforeSubmitPrompt": [{ "command": "npx -y fossel hook cursor:beforeSubmitPrompt" }],
+    "postToolUse": [{ "command": "npx -y fossel hook cursor:postToolUse" }],
+    "postToolUseFailure": [{ "command": "npx -y fossel hook cursor:postToolUseFailure" }],
+    "afterAgentResponse": [{ "command": "npx -y fossel hook cursor:afterAgentResponse" }],
+    "stop": [{ "command": "npx -y fossel hook cursor:stop" }]
+  }
+}</code-block>
+<p>When <code>fossel</code> is on <code>PATH</code>, init writes <code>fossel hook cursor:&lt;event&gt;</code> instead of the npx fallback, and uses project hooks for <code>--hooks --cursor</code> or user hooks for <code>--global --hooks --cursor</code>.</p>
+
+<h3>What each event does</h3>
+<ul>
+  <li><strong>sessionStart</strong>: loads bounded startup recall and, with <code>startupHandoff</code> opted in, the active eligible handoff, as JSON <code>{"additional_context":"..."}</code>. A repeated <code>sessionStart</code> with saved opt-in state is silent and preserves state; default-off repositories keep the original reset behavior. Cursor's contract has no documented resume/compact source, so Fossel cannot distinguish them from a fresh startup.</li>
+  <li><strong>beforeSubmitPrompt</strong>: Cursor cannot inject context here, so Fossel queues a substantive prompt for the next tool event. With <code>topicRecall</code> opted in, later substantive prompts are queued the same way; without it, only the first substantive prompt is queued. A repeated <code>beforeSubmitPrompt</code> keeps the latest pending prompt, and the pending prompt expires after 30 minutes (inclusive boundary).</li>
+  <li><strong>postToolUse</strong> and <strong>postToolUseFailure</strong>: claim the queued prompt atomically at most once and deliver first-prompt or topic recall as JSON <code>additional_context</code>. A turn with no tool call (or only non-tool events) delivers nothing for that turn; a zero-match first recall consumes and clears the queued prompt without marking memories shown; expired or malformed pending state clears without consuming the first recall.</li>
+  <li><strong>afterAgentResponse</strong>: opt-in proposal/handoff capture only. Reads the documented <code>text</code> field as the final assistant message, ignores <code>transcript_path</code> and never reads transcript files, and always returns no output. When <code>workspace_roots</code> is present, it must be a non-empty array of non-empty strings; Cursor workspace identity combines payload <code>cwd</code>, <code>workspace_roots</code> and <code>CURSOR_PROJECT_DIR</code>, normalizing a subdirectory <code>cwd</code> to a unique declared root and failing closed on missing, malformed, conflicting, outside-root or ambiguous identities for recall, capture and Stop.</li>
+  <li><strong>stop</strong>: silent by default, opens no storage and takes no Git baseline. With <code>captureProposals</code> or <code>captureHandoffs</code> opted in (and allowed by the write policy), returns one bounded <code>{"followup_message":"..."}</code> reminder per substantive task, capped at three per session, only for a well-formed completed Stop (<code>status: "completed"</code> and a non-negative integer <code>loop_count</code>). Cursor's <code>loop_count</code> is conversation-scoped, so a non-zero value never suppresses later tasks; per-task/session claims prevent recursive loops. The automatic follow-up turn does not start a new substantive task, and because <code>beforeSubmitPrompt</code> has no source marker, a prompt received before the next valid Stop is conservatively treated as that continuation. Malformed, incomplete, aborted or cancelled Stops stay silent.</li>
+</ul>
+
+<h3>Repository opt-ins</h3>
+<p>All opt-ins stay default-off in the repository-root <code>.fossel/config.json</code>:</p>
+<ul>
+  <li><code>topicRecall: true</code>: later substantive prompts recall relevant memories through the same retrieval, relevance gates, session dedupe, candidate limit and untrusted-memory formatting as other clients; Cursor delivery is queued to the next tool event.</li>
+  <li><code>startupHandoff: true</code>: fresh <code>sessionStart</code> appends one bounded handoff (and honors <code>startupHandoffMaxAgeHours</code>).</li>
+  <li><code>captureProposals: true</code>: <code>afterAgentResponse</code> queues pending proposals from one strict standalone <code>fossel-memory</code> fenced JSON block for review in <code>fossel inspect</code>; <code>source_client</code> is <code>cursor</code>.</li>
+  <li><code>captureHandoffs: true</code>: <code>afterAgentResponse</code> creates a handoff from one strict standalone <code>fossel-handoff</code> block; create-only, never replaces or clears an existing handoff.</li>
+  <li><code>writePolicy</code>: <code>direct</code>, <code>reviewed</code> or <code>read-only</code> applies to Cursor hooks exactly as to other clients (reviewed allows pending proposal capture; read-only refuses capture).</li>
+</ul>
+
+<h3>Limits and fallbacks</h3>
+<ul>
+  <li><code>beforeSubmitPrompt</code> cannot inject context, so recall is deferred to the next <code>postToolUse</code>/<code>postToolUseFailure</code>. On a turn with no tool call, that turn receives no hook-injected recall; MCP tools (<code>get_context</code>, <code>search_memory</code>) and <code>.cursor/rules/fossel.md</code> remain the fallback.</li>
+  <li>The queued prompt is stored in local bounded session state until claimed or found expired by a later event. If no further event occurs (for example Cursor is closed), expired pending prompt text can remain in the local session file. Hook state never stores raw prompts after claim/clear; capture replay ledgers store only SHA-256 keys.</li>
+  <li>Fossel never reads Cursor transcripts, a <code>transcript_path</code>, diffs or arbitrary prose, and Cursor hooks never call a model or network. Default-off behavior remains unchanged, including silent Stops that open no storage and take no Git baseline.</li>
+  <li>Cursor's <code>beforeSubmitPrompt</code> payload has no marker distinguishing the automatic follow-up submitted from a Stop <code>followup_message</code> from a real user prompt. Fossel marks the follow-up when it emits the reminder and conservatively ignores the next prompt until a valid Stop clears it, so a genuine user prompt sent before that Stop may not advance task tracking; the next valid Stop restores normal task progression.</li>
+  <li>Static hook registration and <code>fossel doctor</code> output do not prove Cursor trust, execution or delivery. Trusted execution must be verified by the user in a disposable environment.</li>
+</ul>
+
+<h3>Verification status</h3>
+<p>Cursor's lifecycle contract is verified with deterministic offline fixtures and real CLI fixtures in <code>tests/cursor-lifecycle.test.ts</code> (including no-tool turns, delayed/expired events, repeated prompts, resume-style repeats, repository isolation, proposal/handoff capture, Stop caps and fail-open paths). No live Cursor client run was available; see <code>examples/cursor-lifecycle-acceptance.md</code> for the documented contract, fixture evidence boundaries and disposable live-acceptance procedure.</p>

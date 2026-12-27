@@ -64,7 +64,7 @@ test("every MCP tool the docs name is registered by the server", () => {
     inputSchema: { properties?: Record<string, unknown> };
   }>;
   const params = new Set(snapshot.flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {})));
-  const otherFields = new Set(["valid_to", "valid_from", "legacy_id", "access_count", "source_agent", "memory_rowid", "relates_to", "bug_fix", "reviewer_pattern", "session_id", "hook_event_name", "turn_id", "last_assistant_message", "session_start", "before_agent_start", "agent_start", "agent_end", "agent_before_settle", "agent_settled", "stop_hook_active", "running_jobs"]);
+  const otherFields = new Set(["valid_to", "valid_from", "legacy_id", "access_count", "source_agent", "memory_rowid", "relates_to", "bug_fix", "reviewer_pattern", "session_id", "hook_event_name", "turn_id", "last_assistant_message", "session_start", "before_agent_start", "agent_start", "agent_end", "agent_before_settle", "agent_settled", "stop_hook_active", "running_jobs", "transcript_path", "workspace_roots", "loop_count", "source_client", "additional_context", "conversation_id", "followup_message"]);
   // Database table names appear in prose and are not tools.
   const tables = new Set(["memories_fts", "memory_edges", "memory_embeddings", "memory_entities", "memory_file_refs", "repo_aliases"]);
   const toolLike = [...mentioned].filter(

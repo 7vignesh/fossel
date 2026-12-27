@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPayload } from "./codex-hook.js";
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
@@ -79,6 +79,7 @@ export type HookEventKind =
   | "prompt_submit"
   | "prompt_capture"
   | "post_tool_use"
+  | "assistant_response"
   | "stop"
   | "other";
 
@@ -126,6 +127,8 @@ const SUPPORTED_HOOK_EVENTS = new Set([
   "userpromptsubmit",
   "beforesubmitprompt",
   "posttooluse",
+  "posttoolusefailure",
+  "afteragentresponse",
   "stop",
   "agentstop",
   "beforeagentstart",
@@ -241,6 +244,7 @@ function detectClient(
     return "cursor";
   }
   if (
+    env.CURSOR_PROJECT_DIR !== undefined ||
     payload.composer_mode !== undefined ||
     payload.is_background_agent !== undefined ||
     payload.conversation_id !== undefined ||
@@ -318,8 +322,11 @@ export function resolveHookEventKind(
   ) {
     return "prompt_submit";
   }
-  if (normalized === "posttooluse") {
+  if (normalized === "posttooluse" || normalized === "posttoolusefailure") {
     return "post_tool_use";
+  }
+  if (normalized === "afteragentresponse") {
+    return "assistant_response";
   }
   if (normalized === "stop" || normalized === "agentstop" || normalized === "agentbeforesettle") {
     return "stop";
@@ -327,13 +334,87 @@ export function resolveHookEventKind(
   return "other";
 }
 
-function payloadCwd(payload: Record<string, unknown>): string | undefined {
-  return (
+function payloadCwd(
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const direct =
     stringField(payload, "cwd") ??
     stringField(payload, "workspace") ??
     stringField(payload, "workspace_root") ??
-    stringField(payload, "workspaceRoot")
-  );
+    stringField(payload, "workspaceRoot");
+  if (direct) return direct;
+  const projectDir = env.CURSOR_PROJECT_DIR?.trim() || env.CLAUDE_PROJECT_DIR?.trim();
+  if (projectDir) return projectDir;
+  const roots = payload.workspace_roots;
+  if (Array.isArray(roots)) {
+    return roots.find(
+      (root): root is string => typeof root === "string" && root.trim().length > 0,
+    );
+  }
+  return undefined;
+}
+
+function isWithinDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
+/**
+ * Resolve Cursor's workspace identity from its three sources: the payload
+ * `cwd`, `workspace_roots`, and `CURSOR_PROJECT_DIR`. A unique declared root
+ * normalizes subdirectory working directories to that checkout. Multi-root
+ * workspaces require an unambiguous cwd/env anchor inside exactly one root;
+ * missing, inconsistent, malformed or ambiguous identities fail closed.
+ */
+function resolveCursorWorkspace(
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const rootsDeclared = payload.workspace_roots !== undefined;
+  let roots: string[] = [];
+  if (rootsDeclared) {
+    const rawRoots = payload.workspace_roots;
+    if (
+      !Array.isArray(rawRoots) ||
+      rawRoots.length === 0 ||
+      !rawRoots.every((root) => typeof root === "string" && root.trim().length > 0)
+    ) {
+      return undefined;
+    }
+    roots = [...new Set(rawRoots.map((root) => resolve((root as string).trim())))];
+  }
+
+  const direct = new Set<string>();
+  for (const key of ["cwd", "workspace", "workspace_root", "workspaceRoot"]) {
+    const value = payload[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || value.trim().length === 0) return undefined;
+    direct.add(resolve(value.trim()));
+  }
+  if (direct.size > 1) return undefined;
+  const envProjectDir = env.CURSOR_PROJECT_DIR?.trim();
+  const envDir = envProjectDir ? resolve(envProjectDir) : undefined;
+  const anchors = [...new Set([...direct, ...(envDir ? [envDir] : [])])];
+
+  if (rootsDeclared) {
+    if (anchors.length === 0) return roots.length === 1 ? roots[0] : undefined;
+    const matched = new Set<string>();
+    for (const anchor of anchors) {
+      const containing = roots.filter((root) => isWithinDirectory(root, anchor));
+      if (containing.length !== 1) return undefined;
+      matched.add(containing[0]);
+    }
+    return matched.size === 1 ? [...matched][0] : undefined;
+  }
+
+  if (anchors.length === 0) return undefined;
+  if (anchors.length === 1) return anchors[0];
+  if (anchors.length === 2 && envDir && direct.size === 1) {
+    const cwd = [...direct][0];
+    if (isWithinDirectory(envDir, cwd)) return envDir;
+  }
+  return undefined;
 }
 
 function payloadSessionId(payload: Record<string, unknown>): string | undefined {
@@ -463,6 +544,8 @@ export function claimStopReminder(
   stateDir: string | undefined,
   origin: TaskOrigin,
   captureMode: boolean,
+  cursorFollowup = false,
+  cursorFollowupLoopCount?: number,
 ): boolean {
   const claimed = updateHookState(sessionId, cwd, stateDir, (current) => {
     if (!taskOriginMatches(current, origin)) return { state: null, result: false };
@@ -471,12 +554,19 @@ export function claimStopReminder(
       if (readLastReminderTaskSeq(current) === origin.taskSeq) return { state: null, result: false };
       const count = readReminderCount(current);
       if (count >= MAX_CAPTURE_STOP_REMINDERS) return { state: null, result: false };
+      const followup =
+        cursorFollowup && cursorFollowupLoopCount !== undefined
+          ? { cursorFollowupPending: true, cursorFollowupLoopCount }
+          : cursorFollowup
+            ? { cursorFollowupPending: true }
+            : {};
       return {
         state: {
           ...current,
           stopNudgeFired: true,
           reminderCount: count + 1,
           lastReminderTaskSeq: origin.taskSeq,
+          ...followup,
         },
         result: true,
       };
@@ -520,13 +610,104 @@ function startupHandoffContext(
 }
 
 /**
- * Later-prompt topic recall for opted-in Claude Code, Codex, Pi and Kiro
- * sessions. Runs only after the first-prompt recall, delivers a small bounded
- * set of fresh, clearly related memories, and saves state before recording
- * access. The strict deployment rollback anchor stays Codex-only.
+ * Validate Cursor's documented Stop fields. `loop_count` is conversation-scoped
+ * (the number of automatic Stop-hook follow-ups already triggered in the
+ * conversation), so a non-zero value does not mean the current task was
+ * already reminded. Malformed or incomplete Stops stay silent.
+ */
+function parseCursorStopPayload(
+  payload: Record<string, unknown>,
+): { status: string; loopCount: number } | null {
+  const status = payload.status;
+  if (typeof status !== "string" || status.length === 0) return null;
+  const loopCount = payload.loop_count;
+  if (
+    typeof loopCount !== "number" ||
+    !Number.isSafeInteger(loopCount) ||
+    loopCount < 0
+  ) {
+    return null;
+  }
+  return { status, loopCount };
+}
+
+/** Clear the automatic-follow-up marker after a valid Stop settles that turn. */
+function clearCursorFollowupPending(
+  sessionId: string,
+  cwd: string,
+  stateDir: string | undefined,
+  origin: TaskOrigin | null,
+  loopCount: number,
+): void {
+  if (!origin) return;
+  try {
+    updateHookState(sessionId, cwd, stateDir, (current) => {
+      if (
+        current.cursorFollowupPending !== true ||
+        !taskOriginMatches(current, origin)
+      ) {
+        return { state: null, result: false };
+      }
+      const pendingLoop = current.cursorFollowupLoopCount;
+      if (
+        typeof pendingLoop === "number" &&
+        Number.isSafeInteger(pendingLoop) &&
+        pendingLoop >= 0 &&
+        loopCount <= pendingLoop
+      ) {
+        // A replayed/same-loop Stop cannot settle the automatic follow-up.
+        return { state: null, result: false };
+      }
+      const next: HookSessionState = { ...current };
+      delete next.cursorFollowupPending;
+      delete next.cursorFollowupLoopCount;
+      return { state: next, result: true };
+    });
+  } catch {
+    // Fail open; the marker is cleared on a later valid Stop or session reset.
+  }
+}
+
+/**
+ * Normalize Cursor's afterAgentResponse payload for the shared capture
+ * pipeline. The event carries workspace_roots, conversation_id and text; no
+ * transcript is read. A payload whose resolved checkout is outside its declared
+ * workspace roots is rejected for repository isolation.
+ */
+function normalizeCursorCapturePayload(
+  payload: Record<string, unknown>,
+  cwd: string,
+): Record<string, unknown> | null {
+  const sessionId = payloadSessionId(payload);
+  const text = stringField(payload, "text");
+  if (!sessionId || !text) return null;
+  const roots = payload.workspace_roots;
+  if (roots !== undefined) {
+    if (
+      !Array.isArray(roots) ||
+      roots.length === 0 ||
+      !roots.every((root) => typeof root === "string" && root.trim().length > 0)
+    ) {
+      return null;
+    }
+    const normalizedCwd = resolve(cwd);
+    const matches = roots.some((root) => resolve(root as string) === normalizedCwd);
+    if (!matches) return null;
+  }
+  return { session_id: sessionId, cwd, last_assistant_message: text };
+}
+
+/**
+ * Later-prompt topic recall for opted-in Claude Code, Codex, Pi, Kiro and
+ * Cursor sessions. Runs only after the first-prompt recall, delivers a small
+ * bounded set of fresh, clearly related memories, and saves state before
+ * recording access. The strict deployment rollback anchor stays Codex-only:
+ * Claude's documented UserPromptSubmit also fires on automatic turns and
+ * carries no equivalent human-turn marker, and Cursor delivers the queued
+ * prompt on the next postToolUse/postToolUseFailure rather than on submit.
  */
 function topicRecallForPrompt(
-  client: "claude" | "codex" | "pi" | "kiro",
+  client: "claude" | "codex" | "pi" | "kiro" | "cursor",
   db: Database.Database,
   state: HookSessionState,
   cwd: string,
@@ -570,6 +751,39 @@ function topicRecallForPrompt(
 }
 
 /**
+ * Atomically consume Cursor's queued prompt under the session-state lock so
+ * concurrent postToolUse/postToolUseFailure events cannot both inject the same
+ * prompt. Expired or malformed pending data is cleared without using up the
+ * session's first-prompt recall. The prompt itself is returned only in memory;
+ * the written state never contains it.
+ */
+function claimCursorPendingPrompt(
+  sessionId: string,
+  cwd: string,
+  stateDir: string | undefined,
+  now: number,
+): { kind: "first" | "later"; prompt: string; state: HookSessionState } | null {
+  let claimed: { kind: "first" | "later"; prompt: string; state: HookSessionState } | null = null;
+  const written = updateHookState(sessionId, cwd, stateDir, (current) => {
+    const prompt = freshPendingPrompt(current, now);
+    if (!prompt || !isSubstantivePrompt(prompt)) {
+      if (!clearPendingPrompt(current)) return { state: null, result: false };
+      const cleared: HookSessionState = { ...current };
+      return { state: cleared, result: true };
+    }
+    const next: HookSessionState = { ...current, promptRecallDone: true };
+    clearPendingPrompt(next);
+    claimed = {
+      kind: current.promptRecallDone ? "later" : "first",
+      prompt,
+      state: next,
+    };
+    return { state: next, result: true };
+  });
+  return written === true ? claimed : null;
+}
+
+/**
  * Return exact protocol stdout, or no action (null for existing clients, {} for Codex).
  */
 export function runHook(options: RunHookOptions): string | null {
@@ -596,12 +810,102 @@ export function hasCapturableStopProposal(
     if (codex && !validCodexHookPayload(eventArg, payload)) return false;
     const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
     if (resolveHookEventKind(client, eventName) !== "stop") return false;
-    const cwd = payloadCwd(payload);
+    if (client === "cursor") return false;
+    const cwd = payloadCwd(payload, env);
     if (!cwd) return false;
     const stateDir = codex
       ? join(defaultHookStateDir(), "codex")
       : defaultHookStateDir();
     return prepareStopProposalCapture({ client, payload, cwd, stateDir }) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True for a Cursor afterAgentResponse hook event. The CLI uses this to avoid
+ * opening storage on assistant messages when no opt-in capture candidate exists.
+ */
+export function isCursorAssistantResponseHook(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    return client === "cursor" && resolveHookEventKind(client, eventName) === "assistant_response";
+  } catch {
+    return false;
+  }
+}
+
+/** True for a Cursor Stop hook event. */
+export function isCursorStopHook(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    return client === "cursor" && resolveHookEventKind(client, eventName) === "stop";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when a Cursor Stop needs storage for a capture-enabled reminder.
+ * Default-off, malformed, incomplete or active Stops return false so the CLI
+ * can settle follow-up markers without initializing the database.
+ */
+export function hasCursorStopCapture(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    if (isCodexHookArg(eventArg)) return false;
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    if (client !== "cursor" || resolveHookEventKind(client, eventName) !== "stop") return false;
+    const parsed = parseCursorStopPayload(payload);
+    if (!parsed || parsed.status !== "completed" || isStopHookActive(payload)) return false;
+    const cwd = resolveCursorWorkspace(payload, env);
+    if (!cwd) return false;
+    const policy = resolveWritePolicy(cwd);
+    return (
+      (policyAllowsProposals(policy) && proposalCaptureEnabled(cwd)) ||
+      (policyAllowsHandoffWrites(policy) && handoffCaptureEnabled(cwd))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when a Cursor afterAgentResponse payload has an opt-in, well-scoped
+ * proposal or handoff candidate. Lets the CLI avoid opening the database on
+ * every assistant message when capture is off or the response has no fence.
+ */
+export function hasCapturableAssistantResponse(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    if (isCodexHookArg(eventArg)) return false;
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    if (client !== "cursor" || resolveHookEventKind(client, eventName) !== "assistant_response") {
+      return false;
+    }
+    const cwd = resolveCursorWorkspace(payload, env);
+    if (!cwd) return false;
+    const normalized = normalizeCursorCapturePayload(payload, cwd);
+    if (!normalized) return false;
+    const stateDir = defaultHookStateDir();
+    return (
+      prepareStopProposalCapture({ client, payload: normalized, cwd, stateDir }) !== null ||
+      prepareStopHandoffCapture({ client, payload: normalized, cwd, stateDir }) !== null
+    );
   } catch {
     return false;
   }
@@ -618,7 +922,8 @@ export function hasCapturableStopHandoff(
     if (codex && !validCodexHookPayload(eventArg, payload)) return false;
     const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
     if (resolveHookEventKind(client, eventName) !== "stop") return false;
-    const cwd = payloadCwd(payload);
+    if (client === "cursor") return false;
+    const cwd = payloadCwd(payload, env);
     if (!cwd) return false;
     const stateDir = codex
       ? join(defaultHookStateDir(), "codex")
@@ -635,36 +940,57 @@ function runHookEvent(options: RunHookOptions): string | null {
     const codex = isCodexHookArg(options.eventArg);
     const env = options.env ?? process.env;
     const now = options.now ?? Math.floor(Date.now() / 1000);
-    const cwd = codex ? payload.cwd as string : options.cwd ?? payloadCwd(payload) ?? getWorkspaceRoot();
-    const policy = resolveWritePolicy(cwd);
-    const policyState = writePolicyState(policy);
-    const proposalsAllowed = policyAllowsProposals(policy);
-    const handoffAllowed = policyAllowsHandoffWrites(policy);
-    const bookkeeping = policyAllowsBookkeeping(policy);
     const { client, eventName } = resolveHookInvocation(
       options.eventArg,
       payload,
       env,
     );
     const kind = resolveHookEventKind(client, eventName);
-    const stopActive = kind === "stop" && client !== "cursor" && isStopHookActive(payload);
+    const cursor = client === "cursor";
+    let cwd: string;
+    if (codex) {
+      cwd = payload.cwd as string;
+    } else if (options.cwd !== undefined) {
+      cwd = options.cwd;
+    } else if (cursor) {
+      const resolved = resolveCursorWorkspace(payload, env);
+      if (!resolved) return null;
+      cwd = resolved;
+    } else {
+      cwd = payloadCwd(payload, env) ?? getWorkspaceRoot();
+    }
+    const policy = resolveWritePolicy(cwd);
+    const policyState = writePolicyState(policy);
+    const proposalsAllowed = policyAllowsProposals(policy);
+    const handoffAllowed = policyAllowsHandoffWrites(policy);
+    const bookkeeping = policyAllowsBookkeeping(policy);
+    const stopActive = kind === "stop" && isStopHookActive(payload);
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
     const capturing = client === "claude" || client === "codex" || client === "pi";
-    const reminderClient = capturing || client === "kiro";
-    const captureRelevant = reminderClient && (kind === "stop" || kind === "prompt_submit");
-    const captureProposalsOn = captureRelevant && proposalsAllowed && proposalCaptureEnabled(cwd);
-    const captureHandoffsOn = captureRelevant && handoffAllowed && handoffCaptureEnabled(cwd);
+    const reminderClient = capturing || client === "kiro" || cursor;
+    const repositoryProposalCapture = proposalsAllowed && proposalCaptureEnabled(cwd);
+    const repositoryHandoffCapture = handoffAllowed && handoffCaptureEnabled(cwd);
+    const captureRelevant = cursor
+      ? kind === "stop" || kind === "prompt_capture"
+      : reminderClient && (kind === "stop" || kind === "prompt_submit");
+    const captureProposalsOn = captureRelevant && repositoryProposalCapture;
+    const captureHandoffsOn = captureRelevant && repositoryHandoffCapture;
     const captureReminders = captureProposalsOn || captureHandoffsOn;
     // Bind capture bookkeeping and reminder evaluation to the task/generation
-    // that produced this Stop.
-    const originState = kind === "stop" ? loadHookState(sessionId, cwd, options.stateDir) : null;
+    // that produced this Stop or Cursor assistant response.
+    const originState =
+      kind === "stop" || kind === "assistant_response"
+        ? loadHookState(sessionId, cwd, options.stateDir)
+        : null;
     const origin = originState ? taskOriginOf(originState) : null;
 
     // Prepare capture before opening storage: no-candidate/off Stops keep
     // their original early-exit behavior, including active Stops.
     let captureRequest: StopProposalCaptureRequest | null = null;
     let handoffRequest: StopHandoffCaptureRequest | null = null;
-    if (kind === "stop") {
+    let cursorResponsePayload: Record<string, unknown> | null = null;
+    let cursorStop: { status: string; loopCount: number } | null = null;
+    if (kind === "stop" && !cursor) {
       captureRequest = proposalsAllowed
         ? prepareStopProposalCapture({
             client,
@@ -676,6 +1002,45 @@ function runHookEvent(options: RunHookOptions): string | null {
       handoffRequest = handoffAllowed
         ? prepareStopHandoffCapture({ client, payload, cwd, stateDir: options.stateDir })
         : null;
+    }
+    if (kind === "assistant_response") {
+      if (!cursor) return null;
+      cursorResponsePayload = normalizeCursorCapturePayload(payload, cwd);
+      if (!cursorResponsePayload) return null;
+      captureRequest = proposalsAllowed
+        ? prepareStopProposalCapture({
+            client,
+            payload: cursorResponsePayload,
+            cwd,
+            stateDir: options.stateDir,
+          })
+        : null;
+      handoffRequest = handoffAllowed
+        ? prepareStopHandoffCapture({
+            client,
+            payload: cursorResponsePayload,
+            cwd,
+            stateDir: options.stateDir,
+          })
+        : null;
+      if (!captureRequest && !handoffRequest) return null;
+    }
+    if (kind === "stop" && cursor) {
+      // Default-off Cursor Stops stay silent and run no Git work. Capture-
+      // enabled Cursor reminders require well-formed fields and a completed
+      // Stop. A valid Stop settles any automatic follow-up we requested.
+      const parsed = parseCursorStopPayload(payload);
+      if (!parsed) return null;
+      cursorStop = parsed;
+      if (!captureReminders && originState?.cursorFollowupPending !== true) {
+        return null;
+      }
+      if (originState?.cursorFollowupPending === true) {
+        clearCursorFollowupPending(sessionId, cwd, options.stateDir, origin, parsed.loopCount);
+      }
+      if (!captureReminders || stopActive || parsed.status !== "completed") {
+        return null;
+      }
     }
 
     // Claude/Codex set stop_hook_active when a Stop hook already forced another
@@ -700,7 +1065,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       // ids share one replay key; a canonical replay already recorded is skipped.
       captureRequest = prepareStopProposalCapture({
         client,
-        payload,
+        payload: cursorResponsePayload ?? payload,
         cwd,
         stateDir: options.stateDir,
         db,
@@ -717,11 +1082,50 @@ function runHookEvent(options: RunHookOptions): string | null {
     if (capturedThisStop && origin) {
       markCapturedTask(sessionId, cwd, options.stateDir, origin);
     }
+    if (kind === "assistant_response") {
+      return null;
+    }
     if (stopActive) {
       return null;
     }
 
     if (kind === "stop") {
+      if (client === "cursor") {
+        if (!cursorStop) return null;
+        if (capturedThisStop || !origin) return null;
+        const state = loadHookState(sessionId, cwd, options.stateDir);
+        if (!state || !taskOriginMatches(state, origin)) return null;
+        const taskSeq = readTaskSeq(state);
+        if (readCapturedTaskSeq(state) === taskSeq) return null;
+        if (readLastReminderTaskSeq(state) === taskSeq) return null;
+        if (readReminderCount(state) >= MAX_CAPTURE_STOP_REMINDERS) return null;
+        if (!isGitSnapshot(state.gitBaseline)) return null;
+        const change = gitChangeSince(cwd, state.gitBaseline, state.startedAt);
+        if (change === "unknown") return null;
+        if (change === "unchanged" && taskSeq === 0) return null;
+        const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
+        const since = taskSeq > 0 ? (readTaskStartedAt(state) ?? state.startedAt) : state.startedAt;
+        if (hasMemoryActivitySince(db, repo, since)) return null;
+        if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, true, true, cursorStop.loopCount)) {
+          return null;
+        }
+        const guidance = [
+          captureProposalsOn
+            ? stopProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
+            : policyState === "reviewed"
+              ? 'Repository write policy is "reviewed": direct MCP writes are refused; queue durable facts with `propose_memory` (when available) for review in `fossel inspect`.'
+              : "",
+          captureHandoffsOn ? stopHandoffGuidance(db, cwd, env) : "",
+        ].filter(Boolean).map((text) => `\n\n${text}`).join("");
+        const reason = change === "unchanged"
+          ? `Fossel observed a substantive task in ${repo} without observed repository changes or memory activity for that task. Consider whether the work established a reusable convention, discovery, decision or root cause; if it did not, no action is needed.${guidance}`
+          : `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`;
+        // Cursor submits this as an automatic follow-up turn. The pending
+        // marker keeps its beforeSubmitPrompt from starting a new task, the
+        // per-task claim keeps the resulting Stop silent, and the session cap
+        // bounds retries.
+        return JSON.stringify({ followup_message: capHookText(reason) });
+      }
       if (client !== "claude" && client !== "kiro" && client !== "codex" && client !== "pi") {
         return null;
       }
@@ -824,6 +1228,29 @@ function runHookEvent(options: RunHookOptions): string | null {
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
       return notice ? contextOutput(client, notice, eventName) : null;
     }
+    if (kind === "session_start" && cursor && state) {
+      // Cursor does not document resume/compact sources. Repeated sessionStart
+      // for an opted-in conversation keeps saved state and injects nothing
+      // again; default-off repositories retain the original reset behavior.
+      const cursorOptIn =
+        topicRecallEnabled(cwd) ||
+        startupHandoffEnabled(cwd) ||
+        repositoryProposalCapture ||
+        repositoryHandoffCapture;
+      if (cursorOptIn) {
+        if (
+          (repositoryProposalCapture || repositoryHandoffCapture) &&
+          !isGitSnapshot(state.gitBaseline)
+        ) {
+          const baseline = gitSnapshot(cwd);
+          if (baseline) {
+            state.gitBaseline = baseline;
+            if (!saveHookState(state, options.stateDir)) return null;
+          }
+        }
+        return null;
+      }
+    }
     // Claude keeps resume/compact state only where an opt-in relies on it
     // (later-prompt dedupe, one startup handoff); default-off projects keep
     // the original reset-and-reload behavior.
@@ -836,13 +1263,21 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "session_start") {
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
-      const boundedStartup = (client === "claude" || client === "pi" || client === "kiro") && startupHandoffEnabled(cwd);
+      const boundedStartup =
+        (client === "claude" || client === "pi" || client === "kiro" || cursor) &&
+        startupHandoffEnabled(cwd);
       const rows = fetchRepoContext(db, repo, 5, undefined, {
         recordAccess: bookkeeping && !codex && !boundedStartup,
         backfillEmbeddings: bookkeeping,
       });
       state.shownMemoryIds = uniqueIds(rows.map((row) => row.row_id));
-      if (client === "claude" || client === "kiro" || client === "pi" || (codex && !continuing)) {
+      if (
+        client === "claude" ||
+        client === "kiro" ||
+        client === "pi" ||
+        (cursor && (repositoryProposalCapture || repositoryHandoffCapture)) ||
+        (codex && !continuing)
+      ) {
         const baseline = gitSnapshot(cwd);
         if (baseline) {
           state.gitBaseline = baseline;
@@ -881,7 +1316,8 @@ function runHookEvent(options: RunHookOptions): string | null {
         const handoff = startupHandoffContext(db, cwd, env, now);
         const handoffText = [handoff.text, handoff.warning].filter(Boolean).join("\n\n");
         const text = [durable, handoffText].filter(Boolean).join("\n\n");
-        return text || null;
+        if (!text) return null;
+        return client === "cursor" ? JSON.stringify({ additional_context: text }) : text;
       }
       saveHookState(state, options.stateDir);
       const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
@@ -894,21 +1330,55 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "prompt_capture") {
       // Cursor's beforeSubmitPrompt cannot inject context. Remember the first
-      // substantive prompt and inject on the next postToolUse instead.
+      // substantive prompt for the next postToolUse/postToolUseFailure; with
+      // topicRecall enabled, later substantive prompts are queued the same way
+      // (bounded by PENDING_PROMPT_TTL_SECONDS) for later-prompt topic recall.
       if (client !== "cursor") {
         return null;
       }
-      // One recall per session: once it has run, no later prompt is stored and
-      // any leftover from an older state is dropped.
-      const prompt = state.promptRecallDone ? "" : payloadPrompt(payload, env);
-      if (isSubstantivePrompt(prompt)) {
-        state.pendingPrompt = prompt;
-        state.pendingPromptAt = now;
-        saveHookState(state, options.stateDir);
-      } else if (
-        (state.promptRecallDone || !freshPendingPrompt(state, now)) &&
-        clearPendingPrompt(state)
-      ) {
+      if (state.cursorFollowupPending === true) {
+        // Cursor's beforeSubmitPrompt payload has no source marker, so the
+        // automatic turn triggered by Fossel's stop followup_message is not a
+        // new substantive user task. The next valid Stop clears the marker.
+        return null;
+      }
+      const prompt = payloadPrompt(payload, env);
+      const substantive = isSubstantivePrompt(prompt);
+      const topicEnabled = topicRecallEnabled(cwd);
+      if (substantive && captureReminders) {
+        const advanced = advanceTaskOnPrompt(sessionId, cwd, options.stateDir, now);
+        if (advanced === null) recordSubstantiveTask(state, now);
+        else {
+          state.taskSeq = advanced;
+          state.taskStartedAt = now;
+        }
+      }
+      if (!state.promptRecallDone) {
+        if (substantive) {
+          state.pendingPrompt = prompt;
+          state.pendingPromptAt = now;
+          saveHookState(state, options.stateDir);
+        } else if (!freshPendingPrompt(state, now) && clearPendingPrompt(state)) {
+          saveHookState(state, options.stateDir);
+        }
+        return null;
+      }
+      if (topicEnabled) {
+        if (substantive) {
+          state.pendingPrompt = prompt;
+          state.pendingPromptAt = now;
+          saveHookState(state, options.stateDir);
+        } else if (!freshPendingPrompt(state, now) && clearPendingPrompt(state)) {
+          saveHookState(state, options.stateDir);
+        }
+        return null;
+      }
+      // topicRecall is off: preserve the original one-recall behavior and never
+      // store a later prompt. Existing leftover prompt text is still dropped.
+      const changed = clearPendingPrompt(state);
+      if (substantive && captureReminders) {
+        if (!saveHookState(state, options.stateDir)) return null;
+      } else if (changed) {
         saveHookState(state, options.stateDir);
       }
       return null;
@@ -1007,22 +1477,29 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     if (kind === "post_tool_use") {
-      // Cursor injects the first-prompt recall here because beforeSubmitPrompt
-      // cannot add context. Other clients do not use this event for recall.
-      if (client !== "cursor") {
+      // Cursor injects the queued prompt recall here (postToolUse or
+      // postToolUseFailure) because beforeSubmitPrompt cannot add context.
+      // Other clients do not use this event for recall.
+      if (!cursor) {
         return null;
       }
-      const prompt = state.promptRecallDone
-        ? undefined
-        : freshPendingPrompt(state, now);
-      if (!prompt || !isSubstantivePrompt(prompt)) {
-        if (clearPendingPrompt(state)) {
-          saveHookState(state, options.stateDir);
-        }
-        return null;
+      const claim = claimCursorPendingPrompt(sessionId, cwd, options.stateDir, now);
+      if (!claim) return null;
+      if (claim.kind === "later") {
+        return topicRecallForPrompt(
+          "cursor",
+          db,
+          claim.state,
+          cwd,
+          claim.prompt,
+          eventName,
+          options.stateDir,
+          now,
+          bookkeeping,
+        );
       }
-      state.promptRecallDone = true;
-      clearPendingPrompt(state);
+      const state = claim.state;
+      const prompt = claim.prompt;
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,
@@ -1033,26 +1510,24 @@ function runHookEvent(options: RunHookOptions): string | null {
       const fresh = rows.filter(
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
-      if (fresh.length === 0) {
-        saveHookState(state, options.stateDir);
-        return null;
+      if (topicRecallEnabled(cwd)) {
+        // topicRecall projects gate the first prompt too, so common-word
+        // matches are neither injected nor marked shown for later prompts.
+        const candidates = selectFirstPromptRows(prompt, fresh);
+        const delivered = formatRows(db, repo, cwd, candidates, undefined, HOOK_TEXT_LIMIT);
+        if (!delivered.text || delivered.deliveredIds.length === 0) return null;
+        state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...delivered.deliveredIds]);
+        if (!saveHookState(state, options.stateDir)) return null;
+        if (bookkeeping) recordAccess(db, delivered.deliveredIds);
+        return contextOutput(client, delivered.text, eventName);
       }
-      if (bookkeeping) {
-        recordAccess(
-          db,
-          fresh.map((row) => row.row_id),
-        );
-      }
-      state.shownMemoryIds = uniqueIds([
-        ...state.shownMemoryIds,
-        ...fresh.map((row) => row.row_id),
-      ]);
-      saveHookState(state, options.stateDir);
-      return JSON.stringify({
-        additional_context: capHookText(
-          formatRows(db, repo, cwd, fresh, prompt).text,
-        ),
-      });
+      if (fresh.length === 0) return null;
+      const ids = fresh.map((row) => row.row_id);
+      const text = formatRows(db, repo, cwd, fresh, prompt).text;
+      state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...ids]);
+      if (!saveHookState(state, options.stateDir)) return null;
+      if (bookkeeping) recordAccess(db, ids);
+      return contextOutput(client, text, eventName);
     }
 
     return null;

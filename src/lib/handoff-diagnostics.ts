@@ -85,7 +85,7 @@ export function gatherHandoffDiagnostics(
             ? "Startup handoff eligibility: missing (no handoff for this physical scope)."
             : limit.status === "valid" && isHandoffStale(handoff, limit.hours, now)
               ? "Startup handoff eligibility: stale (not delivered automatically; inspect with `fossel handoff show`, then save --replace if the task is still current)."
-              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart, Claude Code SessionStart, Pi session_start or Kiro SessionStart (not proof of delivery). Resume/compact/reload with saved session state do not inject again; Kiro resume does not fire SessionStart in verified CLI 3.14.");
+              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart, Claude Code SessionStart, Pi session_start, Kiro SessionStart or Cursor sessionStart (not proof of delivery). Resume/compact/reload with saved session state do not inject again; Kiro resume does not fire SessionStart in verified CLI 3.14.");
     } catch {
       lines.push("Handoff in current scope: unavailable (saved handoff could not be inspected). Check `fossel handoff show` and the DB path above.");
       lines.push("Startup handoff eligibility: unavailable (saved handoff lookup failed).");
@@ -105,15 +105,15 @@ export function gatherHandoffDiagnostics(
     lines.push(`Handoff capture: blocked by write policy (${policyProblem}; hook handoff writes require writePolicy "direct"). Local \`fossel handoff\` CLI commands remain available.`);
   } else {
     const stopHooks = hookConfigs.filter((config) => {
-      const event = config.client === "pi" ? "agent_before_settle" : "Stop";
+      const event = config.client === "pi" ? "agent_before_settle" : config.client === "cursor" ? "afterAgentResponse" : "Stop";
       const platform = config.eventPlatforms?.[event] ?? "all";
-      return (config.client === "claude" || config.client === "codex" || config.client === "pi") &&
+      return (config.client === "claude" || config.client === "codex" || config.client === "pi" || config.client === "cursor") &&
         config.status !== "disabled" && config.events?.includes(event) &&
         (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
     });
     lines.push(stopHooks.length
-      ? `Handoff capture: enabled (repository configuration only; Claude Code and Codex Stop hooks${stopHooks.some((config) => config.client === "pi") ? " and the Pi agent_before_settle extension handler" : ""} configured in ${[...new Set(stopHooks.map((config) => config.scope))].join(" and ")} scope; trust, execution and capture remain unverified).`
-      : "Handoff capture: enabled (repository configuration only), but no usable Claude Code or Codex Stop hook or Pi agent_before_settle extension handler was confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks` (and `--codex` for Codex or `--pi` for Pi) if needed. Inline TOML, plugin and system hooks are not inventoried.");
+      ? `Handoff capture: enabled (repository configuration only; Claude Code and Codex Stop hooks${stopHooks.some((config) => config.client === "cursor") ? ", the Cursor afterAgentResponse hook" : ""}${stopHooks.some((config) => config.client === "pi") ? " and the Pi agent_before_settle extension handler" : ""} configured in ${[...new Set(stopHooks.map((config) => config.scope))].join(" and ")} scope; trust, execution and capture remain unverified).`
+      : "Handoff capture: enabled (repository configuration only), but no usable Claude Code or Codex Stop hook, Cursor afterAgentResponse hook or Pi agent_before_settle extension handler was confirmed for this platform in inspected standalone files. From the repository root run `fossel init --hooks` (and `--cursor` for Cursor, `--codex` for Codex or `--pi` for Pi) if needed. Inline TOML, plugin and system hooks are not inventoried.");
   }
 
   for (const [client, label, event, missingNote] of [
@@ -121,6 +121,7 @@ export function gatherHandoffDiagnostics(
     ["claude", "Claude Code", "SessionStart", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
     ["pi", "Pi", "session_start", "Project `.pi/extensions` load only after Pi project trust (/trust or --approve)."],
     ["kiro", "Kiro", "SessionStart", "Kiro CLI V3 loads workspace `.kiro/hooks/*.json` after workspace trust or global `~/.kiro/hooks/`."],
+    ["cursor", "Cursor", "sessionStart", "Project `.cursor/hooks.json`; Cursor hook trust and event output are not verified by doctor."],
   ] as const) {
     const hooks = hookConfigs.filter((config) => {
       const platform = config.eventPlatforms?.[event] ?? "all";
@@ -128,7 +129,11 @@ export function gatherHandoffDiagnostics(
         config.events?.includes(event) &&
         (platform === "all" || platform === (process.platform === "win32" ? "windows" : "non-windows"));
     });
-    const handlerLabel = client === "pi" ? "Pi session_start extension handler" : `${label} SessionStart hook`;
+    const handlerLabel = client === "pi"
+      ? "Pi session_start extension handler"
+      : client === "cursor"
+        ? "Cursor sessionStart hook"
+        : `${label} SessionStart hook`;
     lines.push(hooks.length
       ? `${handlerLabel} configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check ${client === "pi" ? "the generated extension and Pi project trust" : client === "kiro" ? "Kiro /hooks and workspace trust" : "/hooks and client event output"}; doctor does not run handlers.`
       : `No usable ${handlerLabel} confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust ${client === "pi" ? "the generated extension and Pi project trust" : client === "kiro" ? "the handlers in /hooks and Kiro workspace trust" : "/hooks"}. ${missingNote}`);
