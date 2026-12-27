@@ -42,6 +42,14 @@ export interface HookSessionState {
   reminderCount?: number;
   /** Task sequence that already produced a successful capture. */
   capturedTaskSeq?: number;
+  /** Set when Fossel returned a Cursor stop followup_message. Cursor's
+   * beforeSubmitPrompt payload has no marker distinguishing the automatic
+   * follow-up from a user prompt, so the next prompt before the follow-up
+   * Stop is conservatively treated as that continuation. */
+  cursorFollowupPending?: boolean;
+  /** Conversation-scoped loop_count observed when the follow-up was emitted;
+   * a replayed Stop at that same count cannot settle the pending marker. */
+  cursorFollowupLoopCount?: number;
   deploymentAnchor?: DeploymentRecallAnchor;
 }
 
@@ -381,6 +389,25 @@ function mergeTaskProgress(
     next.capturedTaskSeq = diskCaptured;
   }
   if (onDisk.stopNudgeFired) next.stopNudgeFired = true;
+  if (onDisk.promptRecallDone) next.promptRecallDone = true;
+  if (onDisk.shownMemoryIds.length > 0) {
+    next.shownMemoryIds = [
+      ...new Set([...state.shownMemoryIds, ...onDisk.shownMemoryIds]),
+    ];
+  }
+  // Owned by the locked reminder claim/clear path: a stale snapshot must not
+  // resurrect a marker that a valid Stop already settled.
+  if (onDisk.cursorFollowupPending === true) {
+    next.cursorFollowupPending = true;
+    if (onDisk.cursorFollowupLoopCount !== undefined) {
+      next.cursorFollowupLoopCount = onDisk.cursorFollowupLoopCount;
+    } else {
+      delete next.cursorFollowupLoopCount;
+    }
+  } else {
+    delete next.cursorFollowupPending;
+    delete next.cursorFollowupLoopCount;
+  }
   return next;
 }
 

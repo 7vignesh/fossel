@@ -536,6 +536,87 @@ test("Cursor repository isolation keeps recall and capture scoped to the resolve
   assert.equal("proposalCaptureKeys" in findState(stateDir, "isolated-1").state, false);
 });
 
+test("Cursor workspace identity normalizes subdirectory cwd and fails closed on ambiguous or conflicting roots", () => {
+  const nested = join(repo, "src", "nested");
+  mkdirSync(nested, { recursive: true });
+  writeConfig(repo, { topicRecall: true, captureProposals: true });
+  writeConfig(other, { topicRecall: true, captureProposals: true });
+
+  cursor("sessionStart", "nested-1", { workspace_roots: [repo], cwd: nested }, START, { cwd: nested });
+  assert.equal(findState(stateDir, "nested-1", repo).state.cwd, repo, "subdirectory cwd normalizes to the unique root");
+  const appNote = insertMemory(db.db, "app", NOTE, { updatedAt: START - 50 });
+  const otherNote = insertMemory(db.db, "other", OTHER_NOTE, { updatedAt: START - 50 });
+  assert.equal(
+    cursor("beforeSubmitPrompt", "nested-1", { prompt: RECALL_PROMPT, workspace_roots: [repo], cwd: nested }, START + 10, { cwd: nested }),
+    null,
+  );
+  const delivered = injected(cursor("postToolUse", "nested-1", { workspace_roots: [repo] }, START + 20, { cwd: nested }));
+  assert.match(delivered, /NOTE_CURSOR_MARKER/);
+  assert.doesNotMatch(delivered, /OTHER_CURSOR_MARKER/);
+  assert.equal(access(appNote), 1);
+  assert.equal(access(otherNote), 0);
+  assert.equal(
+    cursor(
+      "afterAgentResponse",
+      "nested-1",
+      {
+        text: fence("fossel-memory", { note: "Nested cwd proposal NESTED_CURSOR_MARKER." }),
+        workspace_roots: [repo],
+        cwd: nested,
+      },
+      START + 30,
+      { cwd: nested },
+    ),
+    null,
+  );
+  assert.equal(proposals().length, 1);
+  assert.equal(proposals()[0].repo, "app");
+  assert.equal(proposals()[0].note, "Nested cwd proposal NESTED_CURSOR_MARKER.");
+
+  cursor("sessionStart", "env-nested", { workspace_roots: undefined, cwd: nested }, START, {
+    cwd: nested,
+    env: { CURSOR_PROJECT_DIR: repo },
+  });
+  assert.equal(findState(stateDir, "env-nested", repo).state.cwd, repo, "project dir env normalizes a nested cwd");
+
+  cursor("sessionStart", "multi-root-app", { workspace_roots: [repo, other], cwd: repo }, START);
+  assert.equal(findState(stateDir, "multi-root-app", repo).state.cwd, repo, "cwd selects one of multiple roots");
+  cursor("sessionStart", "multi-root-other", { workspace_roots: [repo, other], cwd: other }, START, { cwd: other });
+  assert.equal(findState(stateDir, "multi-root-other", other).state.cwd, other);
+
+  const stateCount = existsSync(stateDir) ? readdirSync(stateDir).length : 0;
+  const rejected: Array<[string, Record<string, unknown>, NodeJS.ProcessEnv]> = [
+    ["ambiguous-multi-root", { workspace_roots: [repo, other], cwd: undefined }, {}],
+    ["outside-roots", { workspace_roots: [other], cwd: repo }, {}],
+    ["conflicting-env-roots", { workspace_roots: [repo, other], cwd: other }, { CURSOR_PROJECT_DIR: repo }],
+    ["conflicting-env-cwd", { workspace_roots: undefined, cwd: other }, { CURSOR_PROJECT_DIR: repo }],
+    ["malformed-roots", { workspace_roots: ["", 42], cwd: repo }, {}],
+    ["empty-roots", { workspace_roots: [], cwd: repo }, {}],
+    ["missing-identity", { workspace_roots: undefined }, {}],
+  ];
+  for (const [session, patch, env] of rejected) {
+    assert.equal(cursor("sessionStart", session, patch, START, { env }), null, `${session} sessionStart`);
+    assert.equal(
+      cursor(
+        "afterAgentResponse",
+        session,
+        { text: fence("fossel-memory", { note: `Rejected identity ${session} REJECTED_MARKER.` }), ...patch },
+        START + 10,
+        { env },
+      ),
+      null,
+      `${session} afterAgentResponse`,
+    );
+    assert.equal(
+      cursor("stop", session, { workspace_roots: undefined, cwd: undefined, ...patch }, START + 20, { env }),
+      null,
+      `${session} stop`,
+    );
+  }
+  assert.equal(readdirSync(stateDir).length, stateCount, "rejected identities write no state");
+  assert.equal(proposals().length, 1, "rejected identities capture nothing");
+});
+
 test("Cursor afterAgentResponse captures a pending proposal from text only, with replay protection and no raw state", () => {
   writeConfig(repo, { captureProposals: true });
   cursor("sessionStart", "capture-prop-1");
@@ -665,7 +746,7 @@ test("Cursor capture and Stop reminders obey direct, reviewed and read-only writ
   assert.equal(proposals().length, 1);
 });
 
-test("Cursor capture-enabled Stop reminders require completed status, loop_count 0, baseline and capture opt-in", () => {
+test("Cursor capture-enabled Stop reminders follow substantive tasks across conversation-scoped loop_count increments", () => {
   writeConfig(repo, { captureProposals: true });
   cursor("sessionStart", "stop-1");
   assert.equal(typeof findState(stateDir, "stop-1").state.gitBaseline, "object");
@@ -677,32 +758,71 @@ test("Cursor capture-enabled Stop reminders require completed status, loop_count
 
   for (const patch of [
     { status: "aborted" },
+    { status: "cancelled" },
     { status: "error" },
+    { status: "" },
     { status: undefined },
-    { loop_count: 1 },
+    { loop_count: -1 },
+    { loop_count: 1.5 },
     { loop_count: "1" },
     { loop_count: null },
+    { loop_count: undefined },
     { stop_hook_active: true },
   ]) {
     assert.equal(cursor("stop", "stop-1", patch, START + 60), null, JSON.stringify(patch));
   }
   assert.equal(readReminderCount(stateOf("stop-1")), 0);
 
-  const first = cursor("stop", "stop-1", {}, START + 60);
+  // Task 1: first Stop of the conversation has loop_count 0.
+  const first = cursor("stop", "stop-1", { loop_count: 0 }, START + 60);
   const firstText = followup(first);
   assert.match(firstText, /repository changes/);
   assert.match(firstText, /fossel-memory/);
   assert.equal(readReminderCount(stateOf("stop-1")), 1);
-  assert.equal(cursor("stop", "stop-1", {}, START + 70), null, "same task is not reminded twice");
+  assert.equal(stateOf("stop-1").cursorFollowupPending, true);
+  assert.equal(stateOf("stop-1").cursorFollowupLoopCount, 0);
+  assert.equal(cursor("stop", "stop-1", { loop_count: 0 }, START + 70), null, "same task is not reminded twice");
+  assert.equal(stateOf("stop-1").cursorFollowupPending, true, "a same-loop replayed Stop does not settle the marker");
 
+  // Cursor submits the followup_message as an automatic user turn before the
+  // resulting Stop. It must not advance the substantive task counter or queue
+  // a recall prompt, and the conversation-scoped loop_count increments to 1.
+  assert.equal(cursor("beforeSubmitPrompt", "stop-1", { prompt: firstText }, START + 80), null);
+  assert.equal(readTaskSeq(stateOf("stop-1")), 1, "automatic follow-up is not a new user task");
+  assert.equal("pendingPrompt" in stateOf("stop-1"), false);
+  assert.equal(cursor("stop", "stop-1", { loop_count: 1 }, START + 90), null);
+  assert.equal(readReminderCount(stateOf("stop-1")), 1);
+  assert.equal("cursorFollowupPending" in stateOf("stop-1"), false, "valid Stop clears the follow-up marker");
+
+  // Tasks 2 and 3 run with the conversation-scoped loop_count already non-zero
+  // and each receives its own reminder; each automatic follow-up increments
+  // loop_count again and stays silent for the same task.
   for (let task = 2; task <= MAX_CAPTURE_STOP_REMINDERS; task += 1) {
-    cursor("beforeSubmitPrompt", "stop-1", { prompt: `${AUTH_PROMPT} task ${task}` }, START + task * 100);
-    cursor("postToolUse", "stop-1", {}, START + task * 100 + 10);
-    assert.match(followup(cursor("stop", "stop-1", {}, START + task * 100 + 50)), /repository changes/);
+    const promptAt = START + task * 100;
+    cursor("beforeSubmitPrompt", "stop-1", { prompt: `${AUTH_PROMPT} task ${task}` }, promptAt);
+    cursor("postToolUse", "stop-1", {}, promptAt + 10);
+    assert.equal(readTaskSeq(stateOf("stop-1")), task);
+    const reminderText = followup(
+      cursor("stop", "stop-1", { loop_count: task - 1 }, promptAt + 50),
+    );
+    assert.match(reminderText, /repository changes/);
+    assert.equal(readReminderCount(stateOf("stop-1")), task);
+    assert.equal(
+      cursor("beforeSubmitPrompt", "stop-1", { prompt: reminderText }, promptAt + 60),
+      null,
+    );
+    assert.equal(readTaskSeq(stateOf("stop-1")), task);
+    assert.equal(
+      cursor("stop", "stop-1", { loop_count: task }, promptAt + 70),
+      null,
+      "automatic follow-up Stop stays silent for the same task",
+    );
   }
+
+  // Task 4 is capped even though its conversation loop_count keeps incrementing.
   cursor("beforeSubmitPrompt", "stop-1", { prompt: `${AUTH_PROMPT} task 4` }, START + 400);
   cursor("postToolUse", "stop-1", {}, START + 410);
-  assert.equal(cursor("stop", "stop-1", {}, START + 450), null, "hard cap of three reminders per session");
+  assert.equal(cursor("stop", "stop-1", { loop_count: MAX_CAPTURE_STOP_REMINDERS }, START + 450), null, "hard cap of three reminders per session");
   const capped = stateOf("stop-1");
   assert.equal(readReminderCount(capped), MAX_CAPTURE_STOP_REMINDERS);
 
@@ -722,6 +842,24 @@ test("Cursor capture-enabled Stop reminders require completed status, loop_count
   cursor("postToolUse", "stop-nobase", {}, START + 20);
   assert.equal(cursor("stop", "stop-nobase", {}, START + 60), null, "no saved baseline means no reminder");
   assert.equal("gitBaseline" in findState(stateDir, "stop-nobase").state, false);
+});
+
+test("Cursor cancelled Stop clears an automatic follow-up marker without emitting a reminder", () => {
+  writeConfig(repo, { captureProposals: true });
+  cursor("sessionStart", "stop-cancel");
+  cursor("beforeSubmitPrompt", "stop-cancel", { prompt: AUTH_PROMPT }, START + 10);
+  cursor("postToolUse", "stop-cancel", {}, START + 20);
+  writeFileSync(join(repo, "a.ts"), "export const a = 'cancel follow-up change';\n");
+  assert.match(followup(cursor("stop", "stop-cancel", { loop_count: 0 }, START + 30)), /repository changes/);
+  assert.equal(stateOf("stop-cancel").cursorFollowupPending, true);
+  assert.equal(cursor("beforeSubmitPrompt", "stop-cancel", { prompt: "automatic follow-up" }, START + 40), null);
+  assert.equal(readTaskSeq(stateOf("stop-cancel")), 1);
+  assert.equal(cursor("stop", "stop-cancel", { status: "cancelled", loop_count: 1 }, START + 50), null);
+  assert.equal("cursorFollowupPending" in stateOf("stop-cancel"), false);
+  assert.equal(readReminderCount(stateOf("stop-cancel")), 1, "cancelled Stop emits nothing and consumes no extra reminder");
+
+  cursor("beforeSubmitPrompt", "stop-cancel", { prompt: `${AUTH_PROMPT} next task` }, START + 60);
+  assert.equal(readTaskSeq(stateOf("stop-cancel")), 2, "next real user prompt advances after the cancelled Stop");
 });
 
 test("Cursor Stop reminders suppress after assistant capture and after repository memory activity", () => {
@@ -873,6 +1011,66 @@ test("real CLI Cursor fixtures skip afterAgentResponse before storage, capture c
   assert.equal(existsSync(unopenable), false);
 });
 
+test("real CLI default-off Cursor Stop stays silent without initializing storage", { timeout: 180_000 }, () => {
+  const freshDir = join(dir, "stop-off-cli");
+  const freshDb = join(freshDir, "memory.db");
+  const cliState = join(dir, "stop-off-state");
+  const env = { FOSSEL_DB_PATH: freshDb, FOSSEL_HOOK_STATE_DIR: cliState };
+  writeConfig(repo, {});
+  const off = runCursorCli("stop", "cli-stop-off", {}, { env });
+  assert.equal(off.status, 0, String(off.stderr));
+  assert.equal(off.stdout, "");
+  assert.equal(existsSync(freshDir), false, "default-off Cursor Stop opens no storage");
+  assert.equal(existsSync(cliState), false, "default-off Cursor Stop writes no state");
+
+  writeConfig(repo, { captureProposals: true });
+  const start = runCursorCli("sessionStart", "cli-stop-on", {}, { env });
+  assert.equal(start.status, 0, String(start.stderr));
+  const prompt = runCursorCli("beforeSubmitPrompt", "cli-stop-on", { prompt: AUTH_PROMPT }, { env });
+  assert.equal(prompt.status, 0, String(prompt.stderr));
+  const tool = runCursorCli("postToolUse", "cli-stop-on", {}, { env });
+  assert.equal(tool.status, 0, String(tool.stderr));
+  writeFileSync(join(repo, "a.ts"), "export const a = 'cli stop change';\n");
+  const reminder = runCursorCli("stop", "cli-stop-on", {}, { env });
+  assert.equal(reminder.status, 0, String(reminder.stderr));
+  assert.match(followup(reminder.stdout.trim()), /repository changes/);
+  assert.ok(existsSync(freshDb), "capture-enabled Cursor Stop initializes storage");
+});
+
+test("concurrent Cursor afterAgentResponse captures queue exactly one proposal", { timeout: 180_000 }, async () => {
+  writeConfig(repo, { captureProposals: true });
+  const concurrentState = join(dir, "concurrent-capture-state");
+  assert.ok(saveHookState(createHookState("concurrent-capture", repo, START), concurrentState));
+  const response = fence("fossel-memory", { note: "Concurrent proposal CONCURRENT_CAPTURE_MARKER." });
+  const payload = JSON.stringify(cursorPayload("afterAgentResponse", "concurrent-capture", { text: response }));
+  const child = () =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+      const proc = spawn(process.execPath, [tsxCli, CLI, "hook", "cursor:afterAgentResponse"], {
+        cwd: repo,
+        env: cliEnv({ FOSSEL_DB_PATH: db.path, FOSSEL_HOOK_STATE_DIR: concurrentState }, db.path, concurrentState),
+      });
+      let stdout = "";
+      let stderr = "";
+      proc.stdout.on("data", (chunk) => { stdout += chunk; });
+      proc.stderr.on("data", (chunk) => { stderr += chunk; });
+      proc.on("close", (code) => resolve({ status: code, stdout, stderr }));
+      proc.stdin.end(payload);
+    });
+
+  const results = await Promise.all([child(), child()]);
+  for (const result of results) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.equal(result.stdout, "");
+  }
+  const rows = proposals();
+  assert.equal(rows.length, 1, "only one concurrent capture queues the proposal");
+  assert.equal(rows[0].note, "Concurrent proposal CONCURRENT_CAPTURE_MARKER.");
+  const after = findState(concurrentState, "concurrent-capture");
+  assert.equal((after.state.proposalCaptureKeys as string[]).length, 1);
+  assert.doesNotMatch(after.raw, /CONCURRENT_CAPTURE_MARKER|Concurrent proposal/);
+});
+
 test("concurrent Cursor postToolUse/postToolUseFailure events consume a queued prompt exactly once", { timeout: 180_000 }, async () => {
   writeConfig(repo, { topicRecall: true });
   const now = Math.floor(Date.now() / 1000);
@@ -930,16 +1128,16 @@ test("Cursor doctor, init and capability lines describe lifecycle support and li
   assert.equal(doctor.status, 0, String(doctor.stderr));
   const output = String(doctor.stdout);
   assert.match(output, /\[project\] Cursor: .*\.cursor[\\/]hooks\.json \(complete 6\/6\)/);
-  assert.match(output, /Topic recall: enabled \(repository configuration only; Claude Code, Codex, Pi and Cursor hook execution and delivery are not verified\)\./);
-  assert.match(output, /Proposal capture: enabled \(repository configuration only; Claude Code, Codex and Pi Stop hook and Cursor afterAgentResponse hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`\)\./);
+  assert.match(output, /Topic recall: enabled \(repository configuration only; Claude Code, Codex, Pi, Kiro and Cursor hook execution and delivery are not verified\)\./);
+  assert.match(output, /Proposal capture: enabled \(repository configuration only; Claude Code, Codex and Pi Stop hook and Cursor afterAgentResponse hook trust, execution and capture are not verified; Kiro receives bounded MCP-fallback reminders; review pending proposals in `fossel inspect`\)\./);
   assert.match(output, /Handoff capture: enabled \(repository configuration only; Claude Code and Codex Stop hooks, the Cursor afterAgentResponse hook configured in project scope; trust, execution and capture remain unverified\)\./);
   assert.match(output, /Cursor beforeSubmitPrompt \(queued recall\) hook configured in project standalone scope; trust, execution and delivery remain unverified\./);
   assert.match(output, /Cursor sessionStart hook configured in project standalone scope; trust, execution and delivery remain unverified\./);
-  assert.match(output, /eligible for a fresh Codex SessionStart, Claude Code SessionStart, Pi session_start or Cursor sessionStart/);
+  assert.match(output, /eligible for a fresh Codex SessionStart, Claude Code SessionStart, Pi session_start, Kiro SessionStart or Cursor sessionStart/);
   assert.match(output, /Cursor lifecycle capabilities: sessionStart \(.*additional_context/);
   assert.match(output, /beforeSubmitPrompt \(cannot inject context; queues the first substantive prompt, and later substantive prompts when topicRecall is enabled, bounded to 30 minutes\)/);
   assert.match(output, /afterAgentResponse \(opt-in fenced proposal\/handoff capture from the assistant final text; no output and no transcript reads\)/);
-  assert.match(output, /stop \(only with captureProposals\/captureHandoffs opt-in: .*default-off Stops remain silent and take no Git baseline\)/);
+  assert.match(output, /stop \(only with captureProposals\/captureHandoffs opt-in and a well-formed completed payload with non-negative integer loop_count: .*default-off Stops remain silent, open no storage and take no Git baseline\)/);
   assert.match(output, /MCP tools remain the fallback for remember\/propose_memory\/save_handoff\/get_handoff/);
   assert.match(output, /trust\/execution are not verified by doctor/);
   assert.doesNotMatch(output, /Cursor.*live accepted/);
@@ -947,8 +1145,8 @@ test("Cursor doctor, init and capability lines describe lifecycle support and li
   const init = runCli(["init", "--agentic", "--no-dedupe", "--no-mcp"]);
   assert.equal(init.status, 0, String(init.stderr));
   assert.match(String(init.stdout), /captureProposals: Claude Code, Codex and Pi Stop hooks and Cursor afterAgentResponse hooks/);
-  assert.match(String(init.stdout), /topicRecall: Claude Code, Codex and Pi later substantive prompts.*Cursor queues later prompts on beforeSubmitPrompt and recalls on the next postToolUse\/postToolUseFailure/);
-  assert.match(String(init.stdout), /startupHandoff: a fresh Claude Code\/Codex SessionStart, Pi session_start or Cursor sessionStart/);
+  assert.match(String(init.stdout), /topicRecall: Claude Code, Codex, Pi, Kiro and Cursor later substantive prompts.*Cursor queues later prompts on beforeSubmitPrompt and recalls on the next postToolUse\/postToolUseFailure/);
+  assert.match(String(init.stdout), /startupHandoff: a fresh Claude Code\/Codex SessionStart, Pi session_start, Kiro SessionStart or Cursor sessionStart/);
   assert.match(String(init.stdout), /Cursor uses documented \.cursor\/hooks\.json events/);
   assert.match(String(init.stdout), /No hooks were installed or trusted by this command/);
 });

@@ -46,7 +46,9 @@ import {
   hasCapturableAssistantResponse,
   hasCapturableStopHandoff,
   hasCapturableStopProposal,
+  hasCursorStopCapture,
   isCursorAssistantResponseHook,
+  isCursorStopHook,
   isStopHookActive,
   isSupportedHookEvent,
   parseHookPayload,
@@ -927,6 +929,12 @@ async function runHookCommand(eventArg: string): Promise<void> {
       !hasCapturableStopProposal(eventArg, payload) &&
       !hasCapturableStopHandoff(eventArg, payload)
     ) {
+      return;
+    }
+    if (isCursorStopHook(eventArg, payload) && !hasCursorStopCapture(eventArg, payload)) {
+      // Default-off and non-reminder Cursor Stops may still settle a pending
+      // follow-up marker, but never need the database.
+      output = runHook({ eventArg, payload });
       return;
     }
     initDb(resolveDbPath());

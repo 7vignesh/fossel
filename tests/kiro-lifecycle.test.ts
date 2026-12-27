@@ -471,7 +471,7 @@ test("Kiro doctor reports MCP/hook status, topic recall and actual capability li
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /\[project\] Kiro: .*\.kiro[\\/]settings[\\/]mcp\.json \(fossel registered\)/);
   assert.match(result.stdout, /\[project\] Kiro: .*\.kiro[\\/]hooks[\\/]fossel\.json \(complete 3\/3\)/);
-  assert.match(result.stdout, /Topic recall: enabled .*Claude Code, Codex, Pi and Kiro/);
+  assert.match(result.stdout, /Topic recall: enabled .*Claude Code, Codex, Pi, Kiro and Cursor/);
   assert.match(result.stdout, /Kiro UserPromptSubmit hook configured in project standalone scope/);
   assert.match(result.stdout, /Kiro SessionStart hook configured in project standalone scope/);
   assert.match(result.stdout, /Kiro CLI lifecycle capabilities: SessionStart .*Stop .*automatic fenced proposal\/handoff capture is unavailable/);

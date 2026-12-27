@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPayload } from "./codex-hook.js";
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
@@ -355,6 +355,68 @@ function payloadCwd(
   return undefined;
 }
 
+function isWithinDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
+/**
+ * Resolve Cursor's workspace identity from its three sources: the payload
+ * `cwd`, `workspace_roots`, and `CURSOR_PROJECT_DIR`. A unique declared root
+ * normalizes subdirectory working directories to that checkout. Multi-root
+ * workspaces require an unambiguous cwd/env anchor inside exactly one root;
+ * missing, inconsistent, malformed or ambiguous identities fail closed.
+ */
+function resolveCursorWorkspace(
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const rootsDeclared = payload.workspace_roots !== undefined;
+  let roots: string[] = [];
+  if (rootsDeclared) {
+    const rawRoots = payload.workspace_roots;
+    if (
+      !Array.isArray(rawRoots) ||
+      rawRoots.length === 0 ||
+      !rawRoots.every((root) => typeof root === "string" && root.trim().length > 0)
+    ) {
+      return undefined;
+    }
+    roots = [...new Set(rawRoots.map((root) => resolve((root as string).trim())))];
+  }
+
+  const direct = new Set<string>();
+  for (const key of ["cwd", "workspace", "workspace_root", "workspaceRoot"]) {
+    const value = payload[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || value.trim().length === 0) return undefined;
+    direct.add(resolve(value.trim()));
+  }
+  if (direct.size > 1) return undefined;
+  const envProjectDir = env.CURSOR_PROJECT_DIR?.trim();
+  const envDir = envProjectDir ? resolve(envProjectDir) : undefined;
+  const anchors = [...new Set([...direct, ...(envDir ? [envDir] : [])])];
+
+  if (rootsDeclared) {
+    if (anchors.length === 0) return roots.length === 1 ? roots[0] : undefined;
+    const matched = new Set<string>();
+    for (const anchor of anchors) {
+      const containing = roots.filter((root) => isWithinDirectory(root, anchor));
+      if (containing.length !== 1) return undefined;
+      matched.add(containing[0]);
+    }
+    return matched.size === 1 ? [...matched][0] : undefined;
+  }
+
+  if (anchors.length === 0) return undefined;
+  if (anchors.length === 1) return anchors[0];
+  if (anchors.length === 2 && envDir && direct.size === 1) {
+    const cwd = [...direct][0];
+    if (isWithinDirectory(envDir, cwd)) return envDir;
+  }
+  return undefined;
+}
+
 function payloadSessionId(payload: Record<string, unknown>): string | undefined {
   return (
     stringField(payload, "session_id") ??
@@ -482,6 +544,8 @@ export function claimStopReminder(
   stateDir: string | undefined,
   origin: TaskOrigin,
   captureMode: boolean,
+  cursorFollowup = false,
+  cursorFollowupLoopCount?: number,
 ): boolean {
   const claimed = updateHookState(sessionId, cwd, stateDir, (current) => {
     if (!taskOriginMatches(current, origin)) return { state: null, result: false };
@@ -490,12 +554,19 @@ export function claimStopReminder(
       if (readLastReminderTaskSeq(current) === origin.taskSeq) return { state: null, result: false };
       const count = readReminderCount(current);
       if (count >= MAX_CAPTURE_STOP_REMINDERS) return { state: null, result: false };
+      const followup =
+        cursorFollowup && cursorFollowupLoopCount !== undefined
+          ? { cursorFollowupPending: true, cursorFollowupLoopCount }
+          : cursorFollowup
+            ? { cursorFollowupPending: true }
+            : {};
       return {
         state: {
           ...current,
           stopNudgeFired: true,
           reminderCount: count + 1,
           lastReminderTaskSeq: origin.taskSeq,
+          ...followup,
         },
         result: true,
       };
@@ -538,13 +609,63 @@ function startupHandoffContext(
   }
 }
 
-/** True when a Cursor Stop payload says a previous follow-up already ran. */
-function cursorStopActive(payload: Record<string, unknown>): boolean {
-  if (isStopHookActive(payload)) return true;
-  // Cursor documents loop_count as the number of stop-hook follow-ups already
-  // issued (starts at 0). Any present value other than 0 means a follow-up is
-  // active or malformed, so never emit another.
-  return "loop_count" in payload && payload.loop_count !== 0;
+/**
+ * Validate Cursor's documented Stop fields. `loop_count` is conversation-scoped
+ * (the number of automatic Stop-hook follow-ups already triggered in the
+ * conversation), so a non-zero value does not mean the current task was
+ * already reminded. Malformed or incomplete Stops stay silent.
+ */
+function parseCursorStopPayload(
+  payload: Record<string, unknown>,
+): { status: string; loopCount: number } | null {
+  const status = payload.status;
+  if (typeof status !== "string" || status.length === 0) return null;
+  const loopCount = payload.loop_count;
+  if (
+    typeof loopCount !== "number" ||
+    !Number.isSafeInteger(loopCount) ||
+    loopCount < 0
+  ) {
+    return null;
+  }
+  return { status, loopCount };
+}
+
+/** Clear the automatic-follow-up marker after a valid Stop settles that turn. */
+function clearCursorFollowupPending(
+  sessionId: string,
+  cwd: string,
+  stateDir: string | undefined,
+  origin: TaskOrigin | null,
+  loopCount: number,
+): void {
+  if (!origin) return;
+  try {
+    updateHookState(sessionId, cwd, stateDir, (current) => {
+      if (
+        current.cursorFollowupPending !== true ||
+        !taskOriginMatches(current, origin)
+      ) {
+        return { state: null, result: false };
+      }
+      const pendingLoop = current.cursorFollowupLoopCount;
+      if (
+        typeof pendingLoop === "number" &&
+        Number.isSafeInteger(pendingLoop) &&
+        pendingLoop >= 0 &&
+        loopCount <= pendingLoop
+      ) {
+        // A replayed/same-loop Stop cannot settle the automatic follow-up.
+        return { state: null, result: false };
+      }
+      const next: HookSessionState = { ...current };
+      delete next.cursorFollowupPending;
+      delete next.cursorFollowupLoopCount;
+      return { state: next, result: true };
+    });
+  } catch {
+    // Fail open; the marker is cleared on a later valid Stop or session reset.
+  }
 }
 
 /**
@@ -718,6 +839,48 @@ export function isCursorAssistantResponseHook(
   }
 }
 
+/** True for a Cursor Stop hook event. */
+export function isCursorStopHook(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    return client === "cursor" && resolveHookEventKind(client, eventName) === "stop";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when a Cursor Stop needs storage for a capture-enabled reminder.
+ * Default-off, malformed, incomplete or active Stops return false so the CLI
+ * can settle follow-up markers without initializing the database.
+ */
+export function hasCursorStopCapture(
+  eventArg: string,
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  try {
+    if (isCodexHookArg(eventArg)) return false;
+    const { client, eventName } = resolveHookInvocation(eventArg, payload, env);
+    if (client !== "cursor" || resolveHookEventKind(client, eventName) !== "stop") return false;
+    const parsed = parseCursorStopPayload(payload);
+    if (!parsed || parsed.status !== "completed" || isStopHookActive(payload)) return false;
+    const cwd = resolveCursorWorkspace(payload, env);
+    if (!cwd) return false;
+    const policy = resolveWritePolicy(cwd);
+    return (
+      (policyAllowsProposals(policy) && proposalCaptureEnabled(cwd)) ||
+      (policyAllowsHandoffWrites(policy) && handoffCaptureEnabled(cwd))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * True when a Cursor afterAgentResponse payload has an opt-in, well-scoped
  * proposal or handoff candidate. Lets the CLI avoid opening the database on
@@ -734,7 +897,7 @@ export function hasCapturableAssistantResponse(
     if (client !== "cursor" || resolveHookEventKind(client, eventName) !== "assistant_response") {
       return false;
     }
-    const cwd = payloadCwd(payload, env);
+    const cwd = resolveCursorWorkspace(payload, env);
     if (!cwd) return false;
     const normalized = normalizeCursorCapturePayload(payload, cwd);
     if (!normalized) return false;
@@ -777,12 +940,6 @@ function runHookEvent(options: RunHookOptions): string | null {
     const codex = isCodexHookArg(options.eventArg);
     const env = options.env ?? process.env;
     const now = options.now ?? Math.floor(Date.now() / 1000);
-    const cwd = codex ? payload.cwd as string : options.cwd ?? payloadCwd(payload, env) ?? getWorkspaceRoot();
-    const policy = resolveWritePolicy(cwd);
-    const policyState = writePolicyState(policy);
-    const proposalsAllowed = policyAllowsProposals(policy);
-    const handoffAllowed = policyAllowsHandoffWrites(policy);
-    const bookkeeping = policyAllowsBookkeeping(policy);
     const { client, eventName } = resolveHookInvocation(
       options.eventArg,
       payload,
@@ -790,7 +947,24 @@ function runHookEvent(options: RunHookOptions): string | null {
     );
     const kind = resolveHookEventKind(client, eventName);
     const cursor = client === "cursor";
-    const stopActive = kind === "stop" && (cursor ? cursorStopActive(payload) : isStopHookActive(payload));
+    let cwd: string;
+    if (codex) {
+      cwd = payload.cwd as string;
+    } else if (options.cwd !== undefined) {
+      cwd = options.cwd;
+    } else if (cursor) {
+      const resolved = resolveCursorWorkspace(payload, env);
+      if (!resolved) return null;
+      cwd = resolved;
+    } else {
+      cwd = payloadCwd(payload, env) ?? getWorkspaceRoot();
+    }
+    const policy = resolveWritePolicy(cwd);
+    const policyState = writePolicyState(policy);
+    const proposalsAllowed = policyAllowsProposals(policy);
+    const handoffAllowed = policyAllowsHandoffWrites(policy);
+    const bookkeeping = policyAllowsBookkeeping(policy);
+    const stopActive = kind === "stop" && isStopHookActive(payload);
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
     const capturing = client === "claude" || client === "codex" || client === "pi";
     const reminderClient = capturing || client === "kiro" || cursor;
@@ -815,6 +989,7 @@ function runHookEvent(options: RunHookOptions): string | null {
     let captureRequest: StopProposalCaptureRequest | null = null;
     let handoffRequest: StopHandoffCaptureRequest | null = null;
     let cursorResponsePayload: Record<string, unknown> | null = null;
+    let cursorStop: { status: string; loopCount: number } | null = null;
     if (kind === "stop" && !cursor) {
       captureRequest = proposalsAllowed
         ? prepareStopProposalCapture({
@@ -852,9 +1027,20 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
     if (kind === "stop" && cursor) {
       // Default-off Cursor Stops stay silent and run no Git work. Capture-
-      // enabled Cursor reminders require a completed, non-continuation Stop.
-      if (!captureReminders || stopActive) return null;
-      if (payload.status !== "completed") return null;
+      // enabled Cursor reminders require well-formed fields and a completed
+      // Stop. A valid Stop settles any automatic follow-up we requested.
+      const parsed = parseCursorStopPayload(payload);
+      if (!parsed) return null;
+      cursorStop = parsed;
+      if (!captureReminders && originState?.cursorFollowupPending !== true) {
+        return null;
+      }
+      if (originState?.cursorFollowupPending === true) {
+        clearCursorFollowupPending(sessionId, cwd, options.stateDir, origin, parsed.loopCount);
+      }
+      if (!captureReminders || stopActive || parsed.status !== "completed") {
+        return null;
+      }
     }
 
     // Claude/Codex set stop_hook_active when a Stop hook already forced another
@@ -905,6 +1091,7 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "stop") {
       if (client === "cursor") {
+        if (!cursorStop) return null;
         if (capturedThisStop || !origin) return null;
         const state = loadHookState(sessionId, cwd, options.stateDir);
         if (!state || !taskOriginMatches(state, origin)) return null;
@@ -919,7 +1106,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
         const since = taskSeq > 0 ? (readTaskStartedAt(state) ?? state.startedAt) : state.startedAt;
         if (hasMemoryActivitySince(db, repo, since)) return null;
-        if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, true)) {
+        if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, true, true, cursorStop.loopCount)) {
           return null;
         }
         const guidance = [
@@ -933,8 +1120,10 @@ function runHookEvent(options: RunHookOptions): string | null {
         const reason = change === "unchanged"
           ? `Fossel observed a substantive task in ${repo} without observed repository changes or memory activity for that task. Consider whether the work established a reusable convention, discovery, decision or root cause; if it did not, no action is needed.${guidance}`
           : `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`;
-        // Cursor's Stop output is a follow-up user message; loop_count > 0 on
-        // the resulting Stop stays silent, and the session cap bounds retries.
+        // Cursor submits this as an automatic follow-up turn. The pending
+        // marker keeps its beforeSubmitPrompt from starting a new task, the
+        // per-task claim keeps the resulting Stop silent, and the session cap
+        // bounds retries.
         return JSON.stringify({ followup_message: capHookText(reason) });
       }
       if (client !== "claude" && client !== "kiro" && client !== "codex" && client !== "pi") {
@@ -1145,6 +1334,12 @@ function runHookEvent(options: RunHookOptions): string | null {
       // topicRecall enabled, later substantive prompts are queued the same way
       // (bounded by PENDING_PROMPT_TTL_SECONDS) for later-prompt topic recall.
       if (client !== "cursor") {
+        return null;
+      }
+      if (state.cursorFollowupPending === true) {
+        // Cursor's beforeSubmitPrompt payload has no source marker, so the
+        // automatic turn triggered by Fossel's stop followup_message is not a
+        // new substantive user task. The next valid Stop clears the marker.
         return null;
       }
       const prompt = payloadPrompt(payload, env);
