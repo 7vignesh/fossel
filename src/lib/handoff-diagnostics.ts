@@ -85,7 +85,7 @@ export function gatherHandoffDiagnostics(
             ? "Startup handoff eligibility: missing (no handoff for this physical scope)."
             : limit.status === "valid" && isHandoffStale(handoff, limit.hours, now)
               ? "Startup handoff eligibility: stale (not delivered automatically; inspect with `fossel handoff show`, then save --replace if the task is still current)."
-              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart, Claude Code SessionStart or Pi session_start (not proof of delivery). Resume/compact/reload with saved session state do not inject again.");
+              : "Startup handoff eligibility: eligible for a fresh Codex SessionStart, Claude Code SessionStart, Pi session_start or Kiro SessionStart (not proof of delivery). Resume/compact/reload with saved session state do not inject again; Kiro resume does not fire SessionStart in verified CLI 3.14.");
     } catch {
       lines.push("Handoff in current scope: unavailable (saved handoff could not be inspected). Check `fossel handoff show` and the DB path above.");
       lines.push("Startup handoff eligibility: unavailable (saved handoff lookup failed).");
@@ -120,6 +120,7 @@ export function gatherHandoffDiagnostics(
     ["codex", "Codex", "SessionStart", "Inline TOML, plugin and system hooks are not inventoried."],
     ["claude", "Claude Code", "SessionStart", "`.claude/settings.local.json`, plugin, managed policy and system hooks are not inventoried."],
     ["pi", "Pi", "session_start", "Project `.pi/extensions` load only after Pi project trust (/trust or --approve)."],
+    ["kiro", "Kiro", "SessionStart", "Kiro CLI V3 loads workspace `.kiro/hooks/*.json` after workspace trust or global `~/.kiro/hooks/`."],
   ] as const) {
     const hooks = hookConfigs.filter((config) => {
       const platform = config.eventPlatforms?.[event] ?? "all";
@@ -129,8 +130,8 @@ export function gatherHandoffDiagnostics(
     });
     const handlerLabel = client === "pi" ? "Pi session_start extension handler" : `${label} SessionStart hook`;
     lines.push(hooks.length
-      ? `${handlerLabel} configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check ${client === "pi" ? "the generated extension and Pi project trust" : "/hooks and client event output"}; doctor does not run handlers.`
-      : `No usable ${handlerLabel} confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust ${client === "pi" ? "the generated extension and Pi project trust" : "/hooks"}. ${missingNote}`);
+      ? `${handlerLabel} configured in ${[...new Set(hooks.map((config) => config.scope))].join(" and ")} standalone scope; trust, execution and delivery remain unverified. Check ${client === "pi" ? "the generated extension and Pi project trust" : client === "kiro" ? "Kiro /hooks and workspace trust" : "/hooks and client event output"}; doctor does not run handlers.`
+      : `No usable ${handlerLabel} confirmed for this platform in inspected standalone files. From the repository root run \`fossel init --hooks --${client}\` if needed, then review and trust ${client === "pi" ? "the generated extension and Pi project trust" : client === "kiro" ? "the handlers in /hooks and Kiro workspace trust" : "/hooks"}. ${missingNote}`);
   }
   return lines;
 }

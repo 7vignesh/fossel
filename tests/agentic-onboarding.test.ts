@@ -94,15 +94,15 @@ test("init --agentic enables all supported capabilities atomically, preserves ke
     for (const text of [
       /captureProposals: Claude Code, Codex and Pi Stop hooks/,
       /captureHandoffs: Claude Code, Codex and Pi Stop hooks/,
-      /topicRecall: Claude Code, Codex and Pi/,
-      /startupHandoff: a fresh Claude Code\/Codex SessionStart or Pi session_start/,
+      /topicRecall: Claude Code, Codex, Pi and Kiro/,
+      /startupHandoff: a fresh Claude Code\/Codex SessionStart, Pi session_start or Kiro SessionStart/,
       /No hooks were installed or trusted by this command/,
       /--agentic` flag does not trust hooks, change the MCP tool surface or add MCP permissions/,
       /Normal init MCP configuration is separate/,
       /five core tools remain the default/,
       /fossel init --hooks/,
       /fossel init --hooks --codex/,
-      /Cursor and Kiro keep their existing behavior/,
+      /Cursor keeps its existing behavior/,
       /FOSSEL_TOOLS=core,propose_memory/,
       /supersedes_id/,
       /fossel doctor.*configuration separately from hook trust and execution/,
@@ -167,8 +167,8 @@ test("doctor reports agentic repository configuration separately from hook trust
     assert.equal(init.status, 0, init.stderr);
     const doctor = s.run(["doctor"]);
     assert.equal(doctor.status, 0, doctor.stderr);
-    assert.match(doctor.stdout, /Topic recall: enabled \(repository configuration only; Claude Code, Codex and Pi hook execution and delivery are not verified\)\./);
-    assert.match(doctor.stdout, /Proposal capture: enabled \(repository configuration only; Claude Code, Codex and Pi Stop hook trust, execution and capture are not verified; review pending proposals in `fossel inspect`\)\./);
+    assert.match(doctor.stdout, /Topic recall: enabled \(repository configuration only; Claude Code, Codex, Pi and Kiro hook execution and delivery are not verified\)\./);
+    assert.match(doctor.stdout, /Proposal capture: enabled \(repository configuration only; Claude Code, Codex and Pi Stop hook trust, execution and capture are not verified; Kiro receives bounded MCP-fallback reminders; review pending proposals in `fossel inspect`\)\./);
     assert.match(doctor.stdout, /Startup handoff: enabled \(repository configuration only\)\./);
     assert.match(doctor.stdout, /Startup handoff freshness: 48 hours/);
     assert.match(doctor.stdout, /Handoff capture: enabled \(repository configuration only\)/);

@@ -269,7 +269,7 @@ test("init --topic-recall enables the repo-root setting from a subdirectory and 
     const enabled = runCli(s.subdir, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"], s.env);
     assert.equal(enabled.status, 0, enabled.stderr);
     assert.match(enabled.stdout, /Enabled topic recall/);
-    assert.match(enabled.stdout, /Claude Code and Codex UserPromptSubmit hooks and the Pi before_agent_start extension event/);
+    assert.match(enabled.stdout, /Claude Code and Codex UserPromptSubmit hooks, the Pi before_agent_start extension event and the Kiro UserPromptSubmit hook/);
     assert.match(enabled.stdout, /Configuration does not verify execution or delivery/);
     assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), { topicRecall: true });
     assert.equal(topicRecallEnabled(s.subdir), true);
@@ -422,7 +422,7 @@ test("doctor reports enabled, disabled and missing Codex prompt hooks without ch
     for (const args of [["doctor"], ["doctor", "--fix"]]) {
       const noHooks = runCli(s.subdir, args, s.env);
       assert.equal(noHooks.status, 0, noHooks.stderr);
-      assert.match(noHooks.stdout, /Topic recall: enabled \(repository configuration only; Claude Code, Codex and Pi hook execution and delivery are not verified\)/);
+      assert.match(noHooks.stdout, /Topic recall: enabled \(repository configuration only; Claude Code, Codex, Pi and Kiro hook execution and delivery are not verified\)/);
       assert.match(noHooks.stdout, /No usable Codex UserPromptSubmit hook confirmed/);
       assert.match(noHooks.stdout, /fossel init --hooks --codex/);
       assert.match(noHooks.stdout, /No usable Claude Code UserPromptSubmit hook confirmed/);

@@ -18,6 +18,7 @@ import {
   handoffCaptureEnabled,
   prepareStopHandoffCapture,
   stopHandoffGuidance,
+  stopKiroHandoffGuidance,
   type StopHandoffCaptureRequest,
 } from "./handoff-capture.js";
 import {
@@ -46,6 +47,7 @@ import {
   commitStopProposalCapture,
   prepareStopProposalCapture,
   proposalCaptureEnabled,
+  stopKiroProposalGuidance,
   stopProposalGuidance,
   type StopProposalCaptureRequest,
 } from "./proposal-capture.js";
@@ -486,7 +488,7 @@ export function claimStopReminder(
 }
 
 /**
- * Claude Code, Codex and Pi startup delivery for repositories opted into
+ * Claude Code, Codex, Pi and Kiro startup delivery for repositories opted into
  * startupHandoff. Returns the bounded, untrusted-framed handoff, or null when
  * disabled, missing, unresolvable or on error, so startup output stays exactly
  * as before.
@@ -518,15 +520,13 @@ function startupHandoffContext(
 }
 
 /**
- * Later-prompt topic recall for opted-in Claude Code, Codex and Pi sessions. Runs
- * only after the first-prompt recall, delivers a small bounded set of fresh,
- * clearly related memories, and saves state before recording access. The
- * strict deployment rollback anchor stays Codex-only: Claude's documented
- * UserPromptSubmit also fires on automatic turns and carries no equivalent
- * human-turn marker.
+ * Later-prompt topic recall for opted-in Claude Code, Codex, Pi and Kiro
+ * sessions. Runs only after the first-prompt recall, delivers a small bounded
+ * set of fresh, clearly related memories, and saves state before recording
+ * access. The strict deployment rollback anchor stays Codex-only.
  */
 function topicRecallForPrompt(
-  client: "claude" | "codex" | "pi",
+  client: "claude" | "codex" | "pi" | "kiro",
   db: Database.Database,
   state: HookSessionState,
   cwd: string,
@@ -650,7 +650,8 @@ function runHookEvent(options: RunHookOptions): string | null {
     const stopActive = kind === "stop" && client !== "cursor" && isStopHookActive(payload);
     const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
     const capturing = client === "claude" || client === "codex" || client === "pi";
-    const captureRelevant = capturing && (kind === "stop" || kind === "prompt_submit");
+    const reminderClient = capturing || client === "kiro";
+    const captureRelevant = reminderClient && (kind === "stop" || kind === "prompt_submit");
     const captureProposalsOn = captureRelevant && proposalsAllowed && proposalCaptureEnabled(cwd);
     const captureHandoffsOn = captureRelevant && handoffAllowed && handoffCaptureEnabled(cwd);
     const captureReminders = captureProposalsOn || captureHandoffsOn;
@@ -781,11 +782,17 @@ function runHookEvent(options: RunHookOptions): string | null {
       }
       const guidance = [
         captureProposalsOn
-          ? stopProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
+          ? capturing
+            ? stopProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
+            : stopKiroProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
           : policyState === "reviewed"
             ? 'Repository write policy is "reviewed": direct MCP writes are refused; queue durable facts with `propose_memory` (when available) for review in `fossel inspect`.'
             : "",
-        captureHandoffsOn ? stopHandoffGuidance(db, cwd, env) : "",
+        captureHandoffsOn
+          ? capturing
+            ? stopHandoffGuidance(db, cwd, env)
+            : stopKiroHandoffGuidance(db, cwd, env)
+          : "",
       ].filter(Boolean).map((text) => `\n\n${text}`).join("");
       const reason = change === "unchanged"
         ? `Fossel observed a substantive task in ${repo} without observed repository changes or memory activity for that task. Consider whether the work established a reusable convention, discovery, decision or root cause; if it did not, no action is needed.${guidance}`
@@ -794,6 +801,29 @@ function runHookEvent(options: RunHookOptions): string | null {
     }
 
     let state = loadHookState(sessionId, cwd, options.stateDir);
+    if (kind === "session_start" && client === "kiro" && state) {
+      // Kiro CLI V3 headless may fire UserPromptSubmit before SessionStart for
+      // the first prompt, and resume does not fire SessionStart. Preserve the
+      // existing session state; only backfill the Git baseline and deliver an
+      // opted-in startup handoff when the first prompt already ran.
+      const promptFirst = state.promptRecallDone && !isGitSnapshot(state.gitBaseline);
+      if (!isGitSnapshot(state.gitBaseline)) {
+        const baseline = gitSnapshot(cwd);
+        if (baseline) {
+          state.gitBaseline = baseline;
+          if (!saveHookState(state, options.stateDir)) return null;
+        }
+      }
+      if (!promptFirst) return null;
+      if (startupHandoffEnabled(cwd)) {
+        const handoff = startupHandoffContext(db, cwd, env, now);
+        const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
+        const text = [handoff.text, handoff.warning, notice].filter(Boolean).join("\n\n");
+        return text ? contextOutput(client, text, eventName) : null;
+      }
+      const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
+      return notice ? contextOutput(client, notice, eventName) : null;
+    }
     // Claude keeps resume/compact state only where an opt-in relies on it
     // (later-prompt dedupe, one startup handoff); default-off projects keep
     // the original reset-and-reload behavior.
@@ -806,7 +836,7 @@ function runHookEvent(options: RunHookOptions): string | null {
 
     if (kind === "session_start") {
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
-      const boundedStartup = (client === "claude" || client === "pi") && startupHandoffEnabled(cwd);
+      const boundedStartup = (client === "claude" || client === "pi" || client === "kiro") && startupHandoffEnabled(cwd);
       const rows = fetchRepoContext(db, repo, 5, undefined, {
         recordAccess: bookkeeping && !codex && !boundedStartup,
         backfillEmbeddings: bookkeeping,
@@ -909,6 +939,9 @@ function runHookEvent(options: RunHookOptions): string | null {
         if (client === "pi") {
           return topicRecallForPrompt("pi", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
         }
+        if (client === "kiro") {
+          return topicRecallForPrompt("kiro", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
+        }
         return null;
       }
       if (!isSubstantivePrompt(prompt)) {
@@ -934,7 +967,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         (row) => !state.shownMemoryIds.includes(row.row_id),
       );
       const enabled = topicRecallEnabled(cwd);
-      if (codex || ((client === "claude" || client === "pi") && enabled)) {
+      if (codex || ((client === "claude" || client === "pi" || client === "kiro") && enabled)) {
         // topicRecall projects also gate the first prompt, so common-word
         // matches are neither injected nor marked shown for later prompts.
         const candidates = enabled ? selectFirstPromptRows(prompt, fresh) : fresh;

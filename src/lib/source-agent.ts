@@ -15,6 +15,7 @@ const CLIENT_NAME_RULES: Array<[RegExp, string]> = [
   [/codex/i, "codex"],
   [/cursor/i, "cursor"],
   [/^pi(?:$|[-_ ])/i, "pi"],
+  [/^kiro(?:$|[-_ ])/i, "kiro"],
 ];
 
 /** Lowercase slug, at most 32 chars; null when nothing usable is left. */

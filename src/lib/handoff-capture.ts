@@ -204,6 +204,34 @@ export function commitStopHandoffCapture(
 }
 
 /**
+ * Kiro CLI cannot automatically capture handoffs from Stop: the documented
+ * Stop payload carries no assistant message, and Fossel never reads transcripts.
+ * Guide the agent to the explicit MCP/CLI fallback without fence markers.
+ */
+export function stopKiroHandoffGuidance(
+  db: Database.Database,
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  try {
+    if (!handoffCaptureEnabled(cwd)) return "";
+    const located = handoffScope(cwd, gitDiscoveryEnv(env));
+    if (!located.ok) return "";
+    if (getHandoff(db, located.scope.key)) {
+      return "Handoff capture is enabled for this repository, but it already has a saved handoff. Fossel never replaces or clears a handoff automatically; if the MCP `save_handoff` tool is available it will refuse to replace it. Tell the user they can update it with `fossel handoff save --replace` or remove it with `fossel handoff clear`.";
+    }
+    return [
+      "Handoff capture is enabled for this repository, but Kiro CLI Stop hooks cannot automatically capture fenced handoff blocks because the Stop event payload has no assistant final message; Fossel does not read transcripts.",
+      "- If the task is unfinished and meaningful work remains and the MCP `save_handoff` tool is available (direct write policy), use it to save the handoff. It is create-only and never replaces or clears an existing handoff.",
+      "- Otherwise tell the user they can save it with `fossel handoff save --goal \"<text>\" --state \"<text>\" --next \"<text>\"`.",
+      "- Do not emit an uncaptured fenced handoff block. Each field is at most 500 characters; never include secrets. If the task is complete or trivial one-shot work, skip handoff.",
+    ].join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Handoff guidance for the one-shot Stop reminder in an opted-in repository.
  * Empty when capture is off or the scope cannot be verified; a short note when
  * a handoff already exists, since capture would not replace it.
