@@ -15,18 +15,32 @@ import {
 } from "./handoff.js";
 import {
   commitStopHandoffCapture,
+  handoffCaptureEnabled,
   prepareStopHandoffCapture,
   stopHandoffGuidance,
   type StopHandoffCaptureRequest,
 } from "./handoff-capture.js";
 import {
+  advanceTaskOnPrompt,
   clearPendingPrompt,
   createHookState,
   defaultHookStateDir,
   freshPendingPrompt,
   loadHookState,
+  markCapturedTask,
+  MAX_CAPTURE_STOP_REMINDERS,
+  readCapturedTaskSeq,
+  readLastReminderTaskSeq,
+  readReminderCount,
+  readTaskSeq,
+  readTaskStartedAt,
+  recordSubstantiveTask,
   saveHookState,
+  taskOriginOf,
+  taskOriginMatches,
+  updateHookState,
   type HookSessionState,
+  type TaskOrigin,
 } from "./hook-state.js";
 import {
   commitStopProposalCapture,
@@ -423,6 +437,42 @@ function hasMemoryActivitySince(
 }
 
 /**
+ * Atomically claim a Stop reminder. Legacy sessions remain one-shot per
+ * session; capture-enabled Claude/Codex sessions allow one reminder per
+ * substantive task, capped per session, and never duplicate under concurrent
+ * or replayed Stops.
+ */
+export function claimStopReminder(
+  sessionId: string,
+  cwd: string,
+  stateDir: string | undefined,
+  origin: TaskOrigin,
+  captureMode: boolean,
+): boolean {
+  const claimed = updateHookState(sessionId, cwd, stateDir, (current) => {
+    if (!taskOriginMatches(current, origin)) return { state: null, result: false };
+    if (captureMode) {
+      if (readCapturedTaskSeq(current) === origin.taskSeq) return { state: null, result: false };
+      if (readLastReminderTaskSeq(current) === origin.taskSeq) return { state: null, result: false };
+      const count = readReminderCount(current);
+      if (count >= MAX_CAPTURE_STOP_REMINDERS) return { state: null, result: false };
+      return {
+        state: {
+          ...current,
+          stopNudgeFired: true,
+          reminderCount: count + 1,
+          lastReminderTaskSeq: origin.taskSeq,
+        },
+        result: true,
+      };
+    }
+    if (current.stopNudgeFired) return { state: null, result: false };
+    return { state: { ...current, stopNudgeFired: true }, result: true };
+  });
+  return claimed === true;
+}
+
+/**
  * Claude Code and Codex startup delivery for repositories opted into
  * startupHandoff. Returns the bounded, untrusted-framed handoff, or null when
  * disabled, missing, unresolvable or on error, so startup output stays exactly
@@ -585,6 +635,16 @@ function runHookEvent(options: RunHookOptions): string | null {
     );
     const kind = resolveHookEventKind(client, eventName);
     const stopActive = kind === "stop" && client !== "cursor" && isStopHookActive(payload);
+    const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
+    const capturing = client === "claude" || client === "codex";
+    const captureRelevant = capturing && (kind === "stop" || kind === "prompt_submit");
+    const captureProposalsOn = captureRelevant && proposalsAllowed && proposalCaptureEnabled(cwd);
+    const captureHandoffsOn = captureRelevant && handoffAllowed && handoffCaptureEnabled(cwd);
+    const captureReminders = captureProposalsOn || captureHandoffsOn;
+    // Bind capture bookkeeping and reminder evaluation to the task/generation
+    // that produced this Stop.
+    const originState = kind === "stop" ? loadHookState(sessionId, cwd, options.stateDir) : null;
+    const origin = originState ? taskOriginOf(originState) : null;
 
     // Prepare capture before opening storage: no-candidate/off Stops keep
     // their original early-exit behavior, including active Stops.
@@ -620,6 +680,7 @@ function runHookEvent(options: RunHookOptions): string | null {
       return null;
     }
 
+    let capturedThisStop = false;
     if (captureRequest) {
       // Re-resolve with storage open so numeric and stable correction target
       // ids share one replay key; a canonical replay already recorded is skipped.
@@ -630,58 +691,93 @@ function runHookEvent(options: RunHookOptions): string | null {
         stateDir: options.stateDir,
         db,
       });
-      if (captureRequest) commitStopProposalCapture(db, captureRequest);
+      if (captureRequest) {
+        const outcome = commitStopProposalCapture(db, captureRequest);
+        if (outcome.status === "stored" || outcome.status === "existing") capturedThisStop = true;
+      }
     }
     if (handoffRequest) {
-      commitStopHandoffCapture(db, handoffRequest, env);
+      const outcome = commitStopHandoffCapture(db, handoffRequest, env);
+      if (outcome.status === "saved") capturedThisStop = true;
+    }
+    if (capturedThisStop && origin) {
+      markCapturedTask(sessionId, cwd, options.stateDir, origin);
     }
     if (stopActive) {
       return null;
     }
 
-    const sessionId = payloadSessionId(payload) ?? `cwd:${cwd}`;
-
     if (kind === "stop") {
       if (client !== "claude" && client !== "kiro" && client !== "codex") {
         return null;
       }
+      if (captureReminders && capturedThisStop) return null;
+      if (!origin) return null;
       const state = loadHookState(sessionId, cwd, options.stateDir);
-      // Only a baseline from a real SessionStart defines the session window;
-      // without one, do not guess that the current diff belongs to it.
-      if (!state || state.stopNudgeFired || !isGitSnapshot(state.gitBaseline)) {
-        return null;
+      if (!state || !taskOriginMatches(state, origin)) return null;
+
+      if (!captureReminders) {
+        // Default-off repositories keep the original one-shot Git-change
+        // reminder; only the claim is now atomic under concurrent Stops.
+        if (state.stopNudgeFired || !isGitSnapshot(state.gitBaseline)) {
+          return null;
+        }
+        if (gitChangeSince(cwd, state.gitBaseline, state.startedAt) !== "changed") {
+          return null;
+        }
+        // Repo-wide: a note saved by any agent in this repo counts.
+        const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
+        if (hasMemoryActivitySince(db, repo, state.startedAt)) {
+          return null;
+        }
+        if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, false)) {
+          return null;
+        }
+        const reviewedNote =
+          policyState === "reviewed"
+            ? 'Repository write policy is "reviewed": direct MCP writes are refused; queue durable facts with `propose_memory` (when available) for review in `fossel inspect`.'
+            : "";
+        const guidance = [
+          capturing && proposalCaptureEnabled(cwd) && proposalsAllowed
+            ? stopProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
+            : reviewedNote,
+          capturing && handoffAllowed ? stopHandoffGuidance(db, cwd, env) : "",
+        ].filter(Boolean).map((text) => `\n\n${text}`).join("");
+        return JSON.stringify({
+          decision: "block",
+          reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`,
+        });
       }
-      if (gitChangeSince(cwd, state.gitBaseline, state.startedAt) !== "changed") {
-        return null;
-      }
-      // Repo-wide: a note saved by any agent in this repo counts.
+
+      // Capture-enabled tasks get one bounded reminder per substantive task,
+      // capped per session. A task that already captured or saved memory stays
+      // silent; a captured Stop suppresses its own reminder.
+      const taskSeq = readTaskSeq(state);
+      if (readCapturedTaskSeq(state) === taskSeq) return null;
+      if (readLastReminderTaskSeq(state) === taskSeq) return null;
+      if (readReminderCount(state) >= MAX_CAPTURE_STOP_REMINDERS) return null;
+      if (!isGitSnapshot(state.gitBaseline)) return null;
+      const change = gitChangeSince(cwd, state.gitBaseline, state.startedAt);
+      if (change === "unknown") return null;
+      if (change === "unchanged" && taskSeq === 0) return null;
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
-      if (hasMemoryActivitySince(db, repo, state.startedAt)) {
+      const since = taskSeq > 0 ? (readTaskStartedAt(state) ?? state.startedAt) : state.startedAt;
+      if (hasMemoryActivitySince(db, repo, since)) return null;
+      if (!claimStopReminder(sessionId, cwd, options.stateDir, origin, true)) {
         return null;
       }
-      // Claim the one reminder before emitting it: if the flag cannot be
-      // saved, every later Stop would remind again.
-      state.stopNudgeFired = true;
-      if (!saveHookState(state, options.stateDir)) {
-        return null;
-      }
-      // Observed facts only: Git cannot say which agent made a change. Claude
-      // continues the turn with this reason; Kiro uses the same shape.
-      const capturing = client === "claude" || client === "codex";
-      const reviewedNote =
-        policyState === "reviewed"
-          ? 'Repository write policy is "reviewed": direct MCP writes are refused; queue durable facts with `propose_memory` (when available) for review in `fossel inspect`.'
-          : "";
       const guidance = [
-        capturing && proposalCaptureEnabled(cwd) && proposalsAllowed
+        captureProposalsOn
           ? stopProposalGuidance(policyState === "reviewed" ? "reviewed" : "direct")
-          : reviewedNote,
-        capturing && handoffAllowed ? stopHandoffGuidance(db, cwd, env) : "",
+          : policyState === "reviewed"
+            ? 'Repository write policy is "reviewed": direct MCP writes are refused; queue durable facts with `propose_memory` (when available) for review in `fossel inspect`.'
+            : "",
+        captureHandoffsOn ? stopHandoffGuidance(db, cwd, env) : "",
       ].filter(Boolean).map((text) => `\n\n${text}`).join("");
-      return JSON.stringify({
-        decision: "block",
-        reason: `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`,
-      });
+      const reason = change === "unchanged"
+        ? `Fossel observed a substantive task in ${repo} without observed repository changes or memory activity for that task. Consider whether the work established a reusable convention, discovery, decision or root cause; if it did not, no action is needed.${guidance}`
+        : `Fossel detected repository changes in ${repo} since this session started. No memory activity was observed for this repository during that period. Consider whether the work established a reusable convention, decision or root cause; if it did not, no action is needed.${guidance}`;
+      return JSON.stringify({ decision: "block", reason });
     }
 
     let state = loadHookState(sessionId, cwd, options.stateDir);
@@ -779,20 +875,38 @@ function runHookEvent(options: RunHookOptions): string | null {
       if (client === "cursor") {
         return null;
       }
+      const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (state.promptRecallDone) {
+        if (captureReminders && isSubstantivePrompt(prompt)) {
+          const advanced = advanceTaskOnPrompt(sessionId, cwd, options.stateDir, now);
+          if (advanced === null) {
+            recordSubstantiveTask(state, now);
+            if (!saveHookState(state, options.stateDir)) return null;
+          } else {
+            state.taskSeq = advanced;
+            state.taskStartedAt = now;
+          }
+        }
         if (codex) {
-          return topicRecallForPrompt("codex", db, state, cwd, payload.prompt as string, eventName, options.stateDir, now, bookkeeping);
+          return topicRecallForPrompt("codex", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
         }
         if (client === "claude") {
-          return topicRecallForPrompt("claude", db, state, cwd, payloadPrompt(payload, env), eventName, options.stateDir, now, bookkeeping);
+          return topicRecallForPrompt("claude", db, state, cwd, prompt, eventName, options.stateDir, now, bookkeeping);
         }
         return null;
       }
-      const prompt = codex ? payload.prompt as string : payloadPrompt(payload, env);
       if (!isSubstantivePrompt(prompt)) {
         return null;
       }
       state.promptRecallDone = true;
+      if (captureReminders) {
+        const advanced = advanceTaskOnPrompt(sessionId, cwd, options.stateDir, now);
+        if (advanced === null) recordSubstantiveTask(state, now);
+        else {
+          state.taskSeq = advanced;
+          state.taskStartedAt = now;
+        }
+      }
       const repo = resolveRepo(cwd, db, { persistAliases: bookkeeping }).canonical;
       const rows = fetchRepoContext(db, repo, 8, prompt, {
         cwd,

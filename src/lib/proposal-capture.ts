@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { dirname, isAbsolute, join } from "node:path";
 import { MAX_CONFIG_FILE_BYTES, readConfigFile } from "./config-inspection.js";
 import { validCheckoutDirectory } from "./git-discovery.js";
-import { loadHookState, saveHookState, type HookSessionState } from "./hook-state.js";
+import { loadHookState, updateHookState, MAX_SESSION_PROPOSAL_KEYS, type HookSessionState } from "./hook-state.js";
 import { proposalContentKey, submitPendingProposal } from "./proposals.js";
 import { getMemoryLifecycleRecord, type MemoryIdInput } from "./memory.js";
 import { resolveRepo } from "./repo.js";
@@ -20,7 +20,7 @@ export { validCheckoutDirectory } from "./git-discovery.js";
 export const PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH = ".fossel/config.json";
 export const MAX_STOP_MESSAGE_LENGTH = 128 * 1024;
 export const MAX_PROPOSAL_BLOCK_LENGTH = 16 * 1024;
-export const MAX_SESSION_CAPTURE_KEYS = 64;
+export const MAX_SESSION_CAPTURE_KEYS = MAX_SESSION_PROPOSAL_KEYS;
 
 export interface StopProposalCaptureRequest {
   candidate: Record<string, unknown>;
@@ -367,13 +367,13 @@ export function prepareStopProposalCapture(options: {
  */
 function rollbackCaptureClaim(request: StopProposalCaptureRequest): void {
   try {
-    const current = loadHookState(request.sessionId, request.checkoutCwd, request.stateDir);
-    if (!current) return;
-    const keys = captureKeys(current).filter((key) => key !== request.captureKey);
-    const restored: HookSessionState = { ...current };
-    if (keys.length > 0) restored.proposalCaptureKeys = keys;
-    else delete restored.proposalCaptureKeys;
-    saveHookState(restored, request.stateDir);
+    updateHookState(request.sessionId, request.checkoutCwd, request.stateDir, (current) => {
+      const keys = captureKeys(current).filter((key) => key !== request.captureKey);
+      const restored: HookSessionState = { ...current };
+      if (keys.length > 0) restored.proposalCaptureKeys = keys;
+      else delete restored.proposalCaptureKeys;
+      return { state: restored, result: true };
+    });
   } catch {
     // Best-effort rollback only; storage failure already fails open.
   }
@@ -387,15 +387,16 @@ export function commitStopProposalCapture(
   if (!policyAllowsProposals(policy)) return { status: "skipped" };
   let claimed = false;
   try {
-    const current = loadHookState(request.sessionId, request.checkoutCwd, request.stateDir);
-    if (!current) return { status: "failed" };
-    const keys = captureKeys(current);
-    if (keys.includes(request.captureKey)) return { status: "skipped" };
-    const next: HookSessionState = {
-      ...current,
-      proposalCaptureKeys: [...keys, request.captureKey].slice(-MAX_SESSION_CAPTURE_KEYS),
-    };
-    if (!saveHookState(next, request.stateDir)) return { status: "failed" };
+    const claim = updateHookState(request.sessionId, request.checkoutCwd, request.stateDir, (current) => {
+      const keys = captureKeys(current);
+      if (keys.includes(request.captureKey)) return { state: null, result: "skipped" as const };
+      return {
+        state: { ...current, proposalCaptureKeys: [...keys, request.captureKey].slice(-MAX_SESSION_CAPTURE_KEYS) },
+        result: "claimed" as const,
+      };
+    });
+    if (claim === null) return { status: "failed" };
+    if (claim === "skipped") return { status: "skipped" };
     claimed = true;
 
     const repo = resolveRepo(request.checkoutCwd, db, {

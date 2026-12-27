@@ -14,6 +14,8 @@ export interface HookSessionState {
   sessionId: string;
   cwd: string;
   startedAt: number;
+  /** Opaque per-session generation so stale snapshots cannot overwrite a reset. */
+  generation?: string;
   promptRecallDone: boolean;
   shownMemoryIds: number[];
   stopNudgeFired: boolean;
@@ -30,6 +32,16 @@ export interface HookSessionState {
   /** SHA-256 keys of handoffs already captured from Stop in this session, so a
    * replayed Stop cannot recreate a handoff the user has since cleared. */
   handoffCaptureKeys?: string[];
+  /** Monotonic count of substantive user prompts; no prompt text is stored. */
+  taskSeq?: number;
+  /** Unix seconds of the latest substantive prompt, for task-scoped activity. */
+  taskStartedAt?: number;
+  /** Task sequence that already delivered a Stop reminder. */
+  lastReminderTaskSeq?: number;
+  /** Bounded number of Stop reminders emitted in a capture-enabled session. */
+  reminderCount?: number;
+  /** Task sequence that already produced a successful capture. */
+  capturedTaskSeq?: number;
   deploymentAnchor?: DeploymentRecallAnchor;
 }
 
@@ -84,20 +96,25 @@ function statePath(sessionId: string, cwd: string, dir: string): string {
   return join(dir, `${hash}.json`);
 }
 
+const freshStates = new WeakSet<HookSessionState>();
+
 export function createHookState(
   sessionId: string,
   cwd: string,
   now: number,
 ): HookSessionState {
-  return {
+  const state: HookSessionState = {
     version: 1,
     sessionId,
     cwd,
     startedAt: now,
+    generation: randomUUID(),
     promptRecallDone: false,
     shownMemoryIds: [],
     stopNudgeFired: false,
   };
+  freshStates.add(state);
+  return state;
 }
 
 function isState(value: unknown): value is HookSessionState {
@@ -119,6 +136,112 @@ function isState(value: unknown): value is HookSessionState {
 
 /** Most recent handoff replay keys kept per session; see handoff-capture.ts. */
 export const MAX_SESSION_HANDOFF_KEYS = 32;
+/** Most recent proposal replay keys kept per session; see proposal-capture.ts. */
+export const MAX_SESSION_PROPOSAL_KEYS = 64;
+/** Total Stop reminders a capture-enabled session may receive across tasks. */
+export const MAX_CAPTURE_STOP_REMINDERS = 3;
+const MAX_TASK_SEQUENCE = 10_000;
+
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+export function readTaskSeq(state: HookSessionState): number {
+  return Math.min(nonNegativeInt(state.taskSeq) ?? 0, MAX_TASK_SEQUENCE);
+}
+
+export function readTaskStartedAt(state: HookSessionState): number | undefined {
+  return nonNegativeInt(state.taskStartedAt);
+}
+
+export function readLastReminderTaskSeq(state: HookSessionState): number | undefined {
+  const value = nonNegativeInt(state.lastReminderTaskSeq);
+  return value === undefined ? undefined : Math.min(value, MAX_TASK_SEQUENCE);
+}
+
+export function readReminderCount(state: HookSessionState): number {
+  return Math.min(nonNegativeInt(state.reminderCount) ?? 0, MAX_CAPTURE_STOP_REMINDERS);
+}
+
+export function readCapturedTaskSeq(state: HookSessionState): number | undefined {
+  const value = nonNegativeInt(state.capturedTaskSeq);
+  return value === undefined ? undefined : Math.min(value, MAX_TASK_SEQUENCE);
+}
+
+/** Advance the content-free task counter on a substantive user prompt. */
+export function recordSubstantiveTask(state: HookSessionState, now: number): number {
+  const next = Math.min(readTaskSeq(state) + 1, MAX_TASK_SEQUENCE);
+  state.taskSeq = next;
+  state.taskStartedAt = now;
+  return next;
+}
+
+/** Atomically advance task progress against the latest on-disk state. */
+export function advanceTaskOnPrompt(
+  sessionId: string,
+  cwd: string,
+  dir: string | undefined,
+  now: number,
+): number | null {
+  const result = updateHookState(sessionId, cwd, dir, (current) => {
+    const seq = recordSubstantiveTask(current, now);
+    return { state: current, result: seq };
+  });
+  return typeof result === "number" ? result : null;
+}
+
+export interface TaskOrigin {
+  taskSeq: number;
+  startedAt: number;
+  generation?: string;
+}
+
+function stateGeneration(state: HookSessionState): string | undefined {
+  return typeof state.generation === "string" && state.generation.length > 0
+    ? state.generation
+    : undefined;
+}
+
+export function taskOriginOf(state: HookSessionState): TaskOrigin {
+  const generation = stateGeneration(state);
+  return {
+    taskSeq: readTaskSeq(state),
+    startedAt: state.startedAt,
+    ...(generation ? { generation } : {}),
+  };
+}
+
+/** Full task identity: same session generation, start time and task sequence. */
+export function taskOriginMatches(state: HookSessionState, origin: TaskOrigin): boolean {
+  if (state.startedAt !== origin.startedAt) return false;
+  if (readTaskSeq(state) !== origin.taskSeq) return false;
+  const currentGeneration = stateGeneration(state);
+  if (origin.generation !== undefined || currentGeneration !== undefined) {
+    return origin.generation === currentGeneration;
+  }
+  return true;
+}
+
+/**
+ * Mark the originating task captured only if the session still has the same
+ * generation and task sequence. Delayed capture completion must not mark a
+ * newer task or a reset session as captured.
+ */
+export function markCapturedTask(
+  sessionId: string,
+  cwd: string,
+  dir: string | undefined,
+  origin: TaskOrigin,
+): boolean {
+  const result = updateHookState(sessionId, cwd, dir, (current) => {
+    if (!taskOriginMatches(current, origin)) return { state: null, result: false };
+    if (readCapturedTaskSeq(current) === origin.taskSeq) return { state: null, result: true };
+    return { state: { ...current, capturedTaskSeq: origin.taskSeq }, result: true };
+  });
+  return result === true;
+}
 
 // A writer holds the lock only for one small read and rename, so a lock older
 // than this belongs to a crashed process and may be broken.
@@ -207,11 +330,68 @@ function writeAtomically(path: string, text: string): void {
   }
 }
 
+type SnapshotRelation = "reset" | "stale" | "same";
+
+function classifySnapshot(
+  state: HookSessionState,
+  onDisk: HookSessionState,
+  fresh: boolean,
+): SnapshotRelation {
+  if (fresh) return "reset";
+  const stateGen = stateGeneration(state);
+  const diskGen = stateGeneration(onDisk);
+  if (stateGen && diskGen) {
+    return stateGen === diskGen ? "same" : "stale";
+  }
+  if (stateGen && !diskGen) return "reset";
+  if (!stateGen && diskGen) {
+    return state.startedAt > onDisk.startedAt ? "reset" : "stale";
+  }
+  if (state.startedAt < onDisk.startedAt) return "stale";
+  if (state.startedAt > onDisk.startedAt) return "reset";
+  return "same";
+}
+
+function mergeTaskProgress(
+  state: HookSessionState,
+  onDisk: HookSessionState,
+): HookSessionState {
+  const next: HookSessionState = { ...state };
+  const stateSeq = readTaskSeq(state);
+  const diskSeq = readTaskSeq(onDisk);
+  const stateStarted = readTaskStartedAt(state);
+  const diskStarted = readTaskStartedAt(onDisk);
+  if (diskSeq > stateSeq) {
+    next.taskSeq = diskSeq;
+    if (diskStarted !== undefined) next.taskStartedAt = diskStarted;
+    else delete next.taskStartedAt;
+  } else if (diskSeq === stateSeq && diskStarted !== undefined && (stateStarted === undefined || diskStarted > stateStarted)) {
+    next.taskStartedAt = diskStarted;
+  }
+  const diskReminders = readReminderCount(onDisk);
+  if (diskReminders > readReminderCount(state)) next.reminderCount = diskReminders;
+  const diskLast = readLastReminderTaskSeq(onDisk);
+  const stateLast = readLastReminderTaskSeq(state);
+  if (diskLast !== undefined && (stateLast === undefined || diskLast > stateLast)) {
+    next.lastReminderTaskSeq = diskLast;
+  }
+  const diskCaptured = readCapturedTaskSeq(onDisk);
+  const stateCaptured = readCapturedTaskSeq(state);
+  if (diskCaptured !== undefined && (stateCaptured === undefined || diskCaptured > stateCaptured)) {
+    next.capturedTaskSeq = diskCaptured;
+  }
+  if (onDisk.stopNudgeFired) next.stopNudgeFired = true;
+  return next;
+}
+
 /**
- * Persist state. Failure is non-fatal: hooks always fail open. Handoff replay
- * keys already on disk are kept, so a writer holding an older copy of the
- * state (another hook process, or a session reset) cannot drop a key that a
- * concurrent Stop recorded.
+ * Persist state. Failure is non-fatal: hooks always fail open. A fresh
+ * `createHookState` is an intentional session reset and clears task/reminder
+ * progress while retaining replay ledgers. A same-generation snapshot merges
+ * newer task progress and reminder claims from disk, while a stale snapshot
+ * from an older session generation leaves the newer session intact. Replay
+ * ledgers are owned by the locked claim/rollback path, so the on-disk ledger is
+ * authoritative and a stale snapshot cannot resurrect a rolled-back claim.
  */
 export function saveHookState(
   state: HookSessionState,
@@ -221,12 +401,43 @@ export function saveHookState(
     mkdirSync(dir, { recursive: true });
     const path = statePath(state.sessionId, state.cwd, dir);
     return withStateLock(path, () => {
-      const onDisk = validKeys(parseState(path, state.sessionId, state.cwd)?.handoffCaptureKeys);
-      const merged = [...new Set([...onDisk, ...validKeys(state.handoffCaptureKeys)])].slice(-MAX_SESSION_HANDOFF_KEYS);
-      const next: HookSessionState = { ...state };
-      if (merged.length > 0) next.handoffCaptureKeys = merged;
+      const fresh = freshStates.has(state);
+      const onDiskState = parseState(path, state.sessionId, state.cwd);
+      let next: HookSessionState;
+      if (!onDiskState) {
+        next = { ...state };
+      } else {
+        const relation = classifySnapshot(state, onDiskState, fresh);
+        if (relation === "stale") next = { ...onDiskState };
+        else if (relation === "reset") next = { ...state };
+        else next = mergeTaskProgress(state, onDiskState);
+      }
+      const handoffKeys = onDiskState
+        ? validKeys(onDiskState.handoffCaptureKeys)
+        : validKeys(next.handoffCaptureKeys);
+      const proposalKeys = onDiskState
+        ? validKeys(onDiskState.proposalCaptureKeys)
+        : validKeys(next.proposalCaptureKeys);
+      const mergedHandoff = [...new Set(handoffKeys)].slice(-MAX_SESSION_HANDOFF_KEYS);
+      const mergedProposal = [...new Set(proposalKeys)].slice(-MAX_SESSION_PROPOSAL_KEYS);
+      if (mergedHandoff.length > 0) next.handoffCaptureKeys = mergedHandoff;
       else delete next.handoffCaptureKeys;
+      if (mergedProposal.length > 0) next.proposalCaptureKeys = mergedProposal;
+      else delete next.proposalCaptureKeys;
+      if (next.taskSeq !== undefined) next.taskSeq = readTaskSeq(next);
+      if (next.reminderCount !== undefined) next.reminderCount = readReminderCount(next);
+      if (next.lastReminderTaskSeq !== undefined) {
+        const value = readLastReminderTaskSeq(next);
+        if (value === undefined) delete next.lastReminderTaskSeq;
+        else next.lastReminderTaskSeq = value;
+      }
+      if (next.capturedTaskSeq !== undefined) {
+        const value = readCapturedTaskSeq(next);
+        if (value === undefined) delete next.capturedTaskSeq;
+        else next.capturedTaskSeq = value;
+      }
       writeAtomically(path, JSON.stringify(next));
+      if (fresh) freshStates.delete(state);
       return true;
     }) ?? false;
   } catch {
