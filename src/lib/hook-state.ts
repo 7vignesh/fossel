@@ -23,6 +23,9 @@ export interface HookSessionState {
    * postToolUse, because beforeSubmitPrompt cannot add context. */
   pendingPrompt?: string;
   pendingPromptAt?: number;
+  /** Short-lived decision-trace correlation for the queued Cursor prompt, only
+   * present while opt-in decision traces are enabled. */
+  pendingTraceCorrelationId?: string;
   /** Taken only on a real SessionStart, for clients with a Stop reminder.
    * States without one (legacy, prompt-created, Cursor) never remind. */
   gitBaseline?: GitSnapshot;
@@ -85,6 +88,7 @@ export function clearPendingPrompt(state: HookSessionState): boolean {
   const had = "pendingPrompt" in state || "pendingPromptAt" in state;
   delete state.pendingPrompt;
   delete state.pendingPromptAt;
+  delete state.pendingTraceCorrelationId;
   return had;
 }
 
@@ -462,6 +466,16 @@ export function saveHookState(
         const value = readCapturedTaskSeq(next);
         if (value === undefined) delete next.capturedTaskSeq;
         else next.capturedTaskSeq = value;
+      }
+      if (
+        next.pendingTraceCorrelationId !== undefined &&
+        (typeof next.pendingTraceCorrelationId !== "string" ||
+          !/^[0-9a-f]{12}$/.test(next.pendingTraceCorrelationId))
+      ) {
+        delete next.pendingTraceCorrelationId;
+      }
+      if (!("pendingPrompt" in next) && !("pendingPromptAt" in next)) {
+        delete next.pendingTraceCorrelationId;
       }
       writeAtomically(path, JSON.stringify(next));
       if (fresh) freshStates.delete(state);

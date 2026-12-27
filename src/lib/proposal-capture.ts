@@ -56,7 +56,10 @@ export function repositoryRoot(cwd: string): string {
 }
 
 export type RepositoryConfigOptIns = Partial<
-  Record<"captureProposals" | "topicRecall" | "startupHandoff" | "captureHandoffs", true>
+  Record<
+    "captureProposals" | "topicRecall" | "startupHandoff" | "captureHandoffs" | "decisionTraces",
+    true
+  >
 >;
 
 /** All existing supported repository-level agentic capabilities, enabled by `fossel init --agentic`. */

@@ -501,12 +501,14 @@ npx -y fossel init     # onboarding + canonical key + safe alias merge
 # add --hooks to install Claude/Cursor/Kiro hooks; --global for ~/
 # add --hooks --pi to install the opt-in Pi native extension; --uninstall removes it
 # add --capture-proposals to opt this repo into Codex/Claude/Pi proposal capture
+# add --decision-traces to opt this repo into bounded local structured traces
 # or --agentic to safely enable all repository agentic capabilities below
 npx -y fossel doctor   # diagnose repo sprawl, duplicates, MCP config
 npx -y fossel stats    # read-only summary of what Fossel holds for this repo
 npx -y fossel compact  # remove exact duplicates, optimize the FTS index, VACUUM
 npx -y fossel explain "how do we deploy"  # why a query matched, or missed
 npx -y fossel handoff show  # the unfinished-task handoff for this repo (also save, clear)
+npx -y fossel traces show  # bounded local decision traces for this repo (also clear)
 npx -y fossel hook SessionStart  # client hook entry point (JSON on stdin)
 npx -y fossel inspect  # browse, search, review proposals and delete memories in the terminal
 ```
@@ -524,6 +526,7 @@ fossel init --hooks --codex --no-mcp         # hooks only, no MCP registration
 fossel init --hooks --claude --codex         # additive hook-client filters
 fossel init --capture-proposals              # opt this repo into pending proposal capture
 fossel init --topic-recall                   # enable Claude Code/Codex topic recall in this repo
+fossel init --decision-traces                # opt this repo into bounded local decision traces
 fossel init --hooks --claude --topic-recall  # Claude Code hooks plus topic recall
 fossel init --hooks --codex --topic-recall --capture-proposals  # Codex hooks, both opt-ins
 fossel init --hooks --pi                     # opt-in Pi native extension (.pi/extensions/fossel.js)
@@ -564,6 +567,18 @@ Payloads were verified against installed Kiro CLI 3.14.0: `SessionStart` carries
 - **Topic recall.** Opt-in `topicRecall: true` applies the shared first-prompt relevance gate and later-prompt topic recall through `UserPromptSubmit` stdout, with session dedupe, repository isolation and bounded output. Default-off projects keep one-shot first-prompt recall.
 - **Stop reminders and MCP fallback.** Default-off repositories keep the original one-shot Git-change reminder. With `captureProposals`/`captureHandoffs` enabled (and allowed by the write policy), Kiro gets content-free task tracking and the same bounded reminder schedule (one per substantive task, max three per session); atomic state claims prevent repeats without relying on `stop_hook_active`. Because Kiro's Stop payload lacks assistant text, **automatic fenced proposal/handoff capture is unsupported**: Fossel never reads transcripts, never invents assistant text, and never asks Kiro to emit blocks it cannot capture. The bounded reminder instead directs durable facts to the MCP `propose_memory`/`remember` tools and unfinished work to `save_handoff` when those optional MCP tools are available, or to the local `fossel` CLI; it explains an existing handoff is never replaced. Write policies, human review of proposals, create-only handoffs, repository isolation and fail-open behavior match the other clients. Kiro MCP registration (`.kiro/settings/mcp.json` / `~/.kiro/settings/mcp.json`) is the explicit fallback for recall, `propose_memory`, `save_handoff`, `get_handoff` and other MCP tools.
 - **Limitations.** No automatic Stop fence capture, no `stop_hook_active`, no rollback anchor, and no transcript reads. Kiro CLI V3 loads workspace hooks/MCP config after trust; IDE surfaces share the standalone hook schema but were not separately live-tested in this round.
+
+#### Opt-in local decision traces (`fossel init --decision-traces`)
+
+```bash
+fossel init --decision-traces
+fossel traces show
+fossel traces show --all --limit 100
+fossel traces show --correlation 0123456789ab
+fossel traces clear
+```
+
+`--decision-traces` explicitly opts this repository into bounded local structured diagnostics by writing `decisionTraces: true` in the repository-root `.fossel/config.json` with the same safe, atomic writer as the other opt-ins. It is **not** enabled by `--agentic`, plain `init` stays default-off, and rerunning is an idempotent no-op. Traces are local JSONL at `~/.fossel/traces/events.jsonl` (override the directory with `FOSSEL_TRACE_DIR`; override nothing to use the default). No hooks are required for traces, and nothing is sent over the network or to any telemetry/external service. Events carry only stage/outcome/reason codes, source and candidate counts, latency, short-lived correlation ids, hashed repository ids and safe local identifiers: raw prompts, memory content, transcripts, filesystem paths and credentials are never persisted. Retention is 7 days, bounded to 500 events, 256 KiB per file and 4 KiB per event; writes fail open silently, and concurrent writers serialize on a short lock. A recall event distinguishes selected context (`selectedIds`) and emitted output (`emittedIds`) from client delivery: `delivery` is `emitted_unverified` or `not_emitted` with `clientDeliveryObserved: false`, because Fossel cannot observe whether a client displayed the output. Capture and policy decisions are recorded with reason codes (for example `already_queued`, `write_policy_denied`). `fossel traces show` is read-only, repository-scoped by default, and supports `--all`, `--limit` (1–500, default 50) and `--correlation`; `fossel traces clear` removes this repository's traces and `--all` clears every repository. `fossel doctor` reports whether decision traces are enabled or default-off.
 
 #### Agentic onboarding (`fossel init --agentic`)
 
@@ -646,6 +661,7 @@ Reports on:
 - startup handoff opt-in, physical scope, saved update time and freshness: eligible, stale, missing, disabled or unavailable (invalid/unreadable setting or unverifiable scope). Only metadata is shown; use `fossel handoff show` for the saved text. Eligibility uses the same opt-in, scope and freshness rules as Claude Code, Codex, Pi, Kiro and Cursor startup, not the canonical repo label. If no usable `SessionStart`/`session_start`/Cursor `sessionStart` handler is confirmed in repo-root project/user standalone files for this platform, doctor gives `fossel init --hooks --claude`, `--hooks --codex`, `--hooks --pi`, `--hooks --kiro` or `--hooks --cursor` and review/trust guidance (`/hooks`, Pi project trust, Kiro workspace trust or Cursor project hooks). A configured hook is not proof of runtime delivery; resume/compact with existing state do not inject again.
 - potential duplicate hook events for the same client across distinct files. Disjoint events, different clients, complementary platform-only registrations and aliases of one physical file are not duplicates; a Windows-only overlap is labeled.
 - the repository-root `writePolicy` setting as `direct` (default or configured), `reviewed`, `read-only` or `unavailable` when the configuration is invalid, and flags enabled Stop proposal or handoff capture that the active policy blocks. This is configuration reporting, not proof of hook execution or delivery.
+- the repository-root `decisionTraces` opt-in as enabled or default-off (configuration only). Enabling traces writes only bounded local structured metadata; it never sends data over the network and does not prove hook execution or client delivery.
 
 A healthy project-only setup no longer recommends a global installation. Client configuration results are informational: optional missing, partial or malformed setup does not independently change doctor’s exit status. The new inspection is read-only even with `--fix`; it never runs configured commands, changes trust or repairs client files. Doctor still initializes/resolves its memory database. Pass `--fix` for the existing database repairs: repo-key merges, stale mentions and exact duplicates; without it, database issues still exit nonzero.
 
@@ -1144,6 +1160,22 @@ Only the literal boolean `true` enables capture; a missing, false, string, numbe
 - **Replay and lifecycle.** Session state records only SHA-256 keys (most recent 32) of captured handoffs, never message text. Session-state writes are atomic and serialized by a short per-session lock (a lock left by a crashed process is broken after 2 seconds), and every write keeps the keys already on disk, so concurrent Stops or a session reset for the same session and checkout cannot drop a recorded key. A replayed Stop in that session does not recreate a handoff the user cleared, and a new session may save the same content again. If the lock cannot be taken, nothing is captured. When a handoff already exists the reminder says not to emit a block and points to `fossel handoff save --replace` and `fossel handoff clear`. The reminder bounds are described under [Capture-aware Stop reminder bounds](#capture-aware-stop-reminder-bounds-captureproposals--capturehandoffs): default-off repositories keep the original one-shot Git-change reminder, while capture-enabled repositories allow one reminder per substantive task (at most three per session). A newly saved handoff suppresses that Stop's continuation, an active Stop captures silently without a continuation, and the saved next step is never executed. Cursor capture is event-driven from `afterAgentResponse` with no continuation: the opt-in Stop reminder is a separate bounded `followup_message`.
 - **Separate from memory.** Capture writes only `repo_handoffs`; durable recall, search, FTS, embeddings, proposals and exports are untouched. Combine with `"startupHandoff": true` to deliver an automatically captured handoff at the next Claude Code, Codex, Pi, Kiro or Cursor startup. Fixture runs (`fossel hook` payloads and tests) prove parsing, scope and storage only; they are not live authenticated client acceptance.
 
+### `fossel traces`
+
+```bash
+fossel traces show                              # this repository, last 50 events in the retention window
+fossel traces show --all --limit 100            # every repository, up to 500 events
+fossel traces show --correlation 0123456789ab   # follow one short-lived correlation id
+fossel traces clear                             # clear this repository's events
+fossel traces clear --all                       # clear every repository's events
+```
+
+Decision traces are an explicit, repository-scoped opt-in (`fossel init --decision-traces` or `"decisionTraces": true` in `.fossel/config.json`). When enabled, recall selection, rejection and deduplication reasons (`duplicate_row_id`, `tag_filter`, `duplicate_note`, `selection_limit`, `already_shown`, `below_relevance_gate`, `insufficient_prompt_terms`, `no_candidates`), candidate counts, retrieval source counts, latency, capture outcomes and policy decisions are appended to a bounded local JSONL file at `~/.fossel/traces/events.jsonl` (directory override: `FOSSEL_TRACE_DIR`). `fossel traces show` and `clear` never open the memory database.
+
+**Privacy and bounds.** Only allowlisted diagnostic codes, counts, latency and safe local identifiers (21-character nanoid memory ids, 12-hex hashed repository ids and short-lived correlation ids) are accepted; events are rebuilt from the schema on write and validated again on read. Explicit cross-repository `get_context` reads are not traced under the workspace repository. Raw prompts, memory content, transcripts, filesystem paths and credentials are never stored, and nothing is sent over the network or to external telemetry. Old events (7 days), event count (500), file size (256 KiB) and per-event size (4 KiB) are bounded; storage, permission, symlink or lock failures fail open silently and never interrupt hooks, MCP tools or CLI commands.
+
+**Selection is not confirmed client delivery.** Recall events record what Fossel selected (`selectedIds`) and what it emitted in its own output (`emittedIds`); `delivery` is `emitted_unverified` or `not_emitted` with `clientDeliveryObserved: false`. Fossel cannot observe whether a client displayed that output, so these traces never claim verified client delivery. Capture events record `stored`, `existing`, `skipped` or `rejected` outcomes with reason codes, and policy events record decisions such as `write_policy_denied`.
+
 ### `fossel hook <event>`
 
 The entry point used by client hooks. It reads one JSON payload on stdin, writes the client-specific response, and fails open (exit 0, no action) on any error. `SessionStart` loads a small context; the first substantive prompt performs query-relevant recall; `Stop` can remind when Git shows repository changes since `SessionStart` and no memory activity was observed, and in capture-enabled repositories it also provides bounded per-task guidance for read-only work and later tasks. It supports Claude Code, Kiro and explicitly prefixed Codex (`SessionStart`, `UserPromptSubmit`, `Stop`), Cursor (`sessionStart`, `beforeSubmitPrompt`, `postToolUse`, `postToolUseFailure`, `afterAgentResponse`, `stop`) and Pi (`pi:session_start`, `pi:before_agent_start`, `pi:agent_before_settle`).
@@ -1475,6 +1507,7 @@ npm run ci           # typecheck + tests + build + smoke
 - **Tools:** five core tools by default; `FOSSEL_TOOLS=core,propose_memory` or `FOSSEL_TOOLS=core,get_handoff` adds just that tool (lists such as `core,get_handoff,save_handoff` combine them), and `FOSSEL_TOOLS=all` exposes all 20.
 - **Node.js:** 20 or newer.
 - **`FOSSEL_DB_PATH`:** optional override for DB location (e.g. tests).
+- **`FOSSEL_TRACE_DIR`:** optional override for the opt-in decision trace directory (default `~/.fossel/traces`).
 - **Schema:** migrations live in `src/db/migrate.ts`; reference shape in `src/db/schema.sql`.
 
 ## Security

@@ -2,8 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { fetchRepoContextWithRefs, formatContext } from "../lib/context.js";
+import {
+  createContextTraceStats,
+  createDecisionTraceRecorder,
+  type DecisionTraceRecorder,
+} from "../lib/decision-traces.js";
 import { findUnverifiedFileRefs } from "../lib/file-refs.js";
-import { resolveRepoArg } from "../lib/repo.js";
+import { resolveRepo, resolveRepoArg } from "../lib/repo.js";
 import { fetchSourceAgents } from "../lib/source-agent.js";
 import { takeUpdateNotice } from "../lib/update-notice.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -36,6 +41,8 @@ export function registerGetContextTool(server: McpServer): void {
       },
     },
     async ({ repo, query, limit, format, tags, tagMatch }) => {
+      let trace: DecisionTraceRecorder | undefined;
+      const traceStarted = Date.now();
       try {
         const db = getDb();
         const workspace = getWorkspaceRoot();
@@ -44,12 +51,25 @@ export function registerGetContextTool(server: McpServer): void {
         const resolved = resolveRepoArg(repo, workspace, db, {
           persistAliases: bookkeeping,
         });
+        // Explicit cross-repository reads stay untraced: the workspace opt-in
+        // must never misattribute the target repository's trace or persist its
+        // stable memory ids under the workspace repository id.
+        const workspaceCanonical =
+          repo === undefined
+            ? resolved.canonical
+            : resolveRepo(workspace, db, { persistAliases: false }).canonical;
+        trace =
+          resolved.canonical === workspaceCanonical
+            ? createDecisionTraceRecorder({ cwd: workspace })
+            : undefined;
+        const ctxTrace = trace ? createContextTraceStats() : undefined;
         const { rows, staleRefs } = fetchRepoContextWithRefs(db, resolved.canonical, limit, query, {
           tags,
           tagMatch,
           cwd: workspace,
           recordAccess: bookkeeping,
           backfillEmbeddings: bookkeeping,
+          trace: ctxTrace,
         });
         // Paths a note named that git could not resolve: named, never checked.
         // Reported apart from drift so the two are not read as the same thing.
@@ -72,6 +92,46 @@ export function registerGetContextTool(server: McpServer): void {
         // Shown once per upgrade across every client and pane, never again.
         const notice = takeUpdateNotice();
 
+        if (trace) {
+          const selectedIds = rows.map((row) => row.id);
+          const sent = rows.length > 0 && Boolean(text);
+          trace.record({
+            kind: "recall",
+            stage: "get_context",
+            outcome: sent ? "emitted" : rows.length === 0 ? "no_candidates" : "not_emitted",
+            reason: sent
+              ? undefined
+              : rows.length === 0
+                ? ctxTrace && ctxTrace.rejectedIds.length > 0
+                  ? "all_rejected"
+                  : "no_candidates"
+                : "bounded_empty",
+            client: "mcp",
+            event: "get_context",
+            latencyMs: Date.now() - traceStarted,
+            counts: {
+              ...(ctxTrace?.sourceCounts ?? {}),
+              candidates: ctxTrace?.candidateCount ?? rows.length,
+              result_count: rows.length,
+              limit,
+              query: ctxTrace?.query ? 1 : 0,
+              search_only: ctxTrace?.searchOnly ? 1 : 0,
+              tag_filter: ctxTrace?.tagFilter ? 1 : 0,
+              tags: tags?.length ?? 0,
+              tag_match_and: tagMatch === "and" ? 1 : 0,
+              retrieval_latency_ms: ctxTrace?.latencyMs ?? 0,
+            },
+            selectedIds,
+            emittedIds: sent ? selectedIds : [],
+            rejectedIds: ctxTrace?.rejectedIds,
+            rejectionReasons: ctxTrace?.rejectionReasons,
+            delivery: {
+              status: sent ? "emitted_unverified" : "not_emitted",
+              clientDeliveryObserved: false,
+            },
+          });
+        }
+
         return {
           content: [
             {
@@ -81,6 +141,20 @@ export function registerGetContextTool(server: McpServer): void {
           ],
         };
       } catch (error) {
+        try {
+          trace?.record({
+            kind: "recall",
+            stage: "get_context",
+            outcome: "tool_error",
+            reason: "tool_error",
+            client: "mcp",
+            event: "get_context",
+            latencyMs: Date.now() - traceStarted,
+            delivery: { status: "not_applicable", clientDeliveryObserved: false },
+          });
+        } catch {
+          // Diagnostics must never interfere with the tool error response.
+        }
         const message =
           error instanceof Error ? error.message : "Unknown error while fetching context.";
         return {
