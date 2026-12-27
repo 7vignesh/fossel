@@ -52,6 +52,7 @@
     "bench": "tsx bench/run.ts",
     "bench:check": "tsx bench/run.ts --check",
     "bench:neural": "tsx bench/neural-compare.ts",
+    "bench:neural-hybrid": "tsx bench/neural-hybrid.ts",
     "bench:drift": "tsx bench/drift.ts",
     "bench:drift:check": "tsx bench/drift.ts --check",
     "bench:topic": "tsx bench/topic-recall.ts",

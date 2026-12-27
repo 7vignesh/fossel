@@ -1,0 +1,738 @@
+{
+  "version": 1,
+  "name": "neural-hybrid",
+  "description": "Versioned synthetic held-out retrieval evaluation for lexical, built-in hashed hybrid and optional local neural hybrid retrieval. Queries are split into a fixed train/calibration half per category and a held-out eval split; decoys are labelled as hard negatives. Synthetic fixture evidence only, no generative model calls or token/cost claims.",
+  "repo": "bench/neural-hybrid",
+  "memories": [
+    {
+      "key": "p01",
+      "note": "The invoicing worker retries failed card charges with exponential backoff, starting at two seconds and stopping after six attempts.",
+      "type": "convention",
+      "tags": ["billing", "retries"]
+    },
+    {
+      "key": "p02",
+      "note": "Lead replica failover promotes the standby database automatically after three missed heartbeats.",
+      "type": "decision",
+      "tags": ["database", "failover"]
+    },
+    {
+      "key": "p03",
+      "note": "The session middleware rotates refresh cookies every fifteen minutes and revokes the previous token immediately after rotation.",
+      "type": "convention",
+      "tags": ["auth", "sessions"]
+    },
+    {
+      "key": "p04",
+      "note": "The static asset bundle is uploaded to object storage with a content hash in the filename, then served through the edge cache.",
+      "type": "convention",
+      "tags": ["frontend", "assets"]
+    },
+    {
+      "key": "p05",
+      "note": "Nightly reconciliation compares settled ledger totals against processor reports and opens a finance ticket when the difference exceeds one cent.",
+      "type": "bug_fix",
+      "tags": ["billing", "reconciliation"]
+    },
+    {
+      "key": "p06",
+      "note": "The search service rebuilds its inverted index whenever a release tag is published, using a blue-green swap to keep queries online.",
+      "type": "decision",
+      "tags": ["search", "deploy"]
+    },
+    {
+      "key": "p07",
+      "note": "The background mailer drains outgoing notifications from the queue in batches of fifty and moves poison messages to a dead-letter table after five rejections.",
+      "type": "convention",
+      "tags": ["email", "queue"]
+    },
+    {
+      "key": "p08",
+      "note": "The API gateway enforces a token bucket of one hundred requests per minute per tenant and returns HTTP 429 with a Retry-After header.",
+      "type": "convention",
+      "tags": ["api", "rate-limit"]
+    },
+    {
+      "key": "i01",
+      "note": "INV_SYNC_409 is returned when an invoice sync batch contains a duplicate idempotency key; reject the batch and retry with fresh keys.",
+      "type": "bug_fix",
+      "tags": ["ledger", "sync"]
+    },
+    {
+      "key": "i02",
+      "note": "Run ledgerReconcilePending after posting settlements to rebuild pending invoice totals; it skips rows already marked complete.",
+      "type": "convention",
+      "tags": ["ledger", "reconciliation"]
+    },
+    {
+      "key": "i03",
+      "note": "Payment webhooks require the PAY_WEBHOOK_SIG_V2 secret when validating signatures after the quarterly rotation.",
+      "type": "convention",
+      "tags": ["payments", "webhooks"]
+    },
+    {
+      "key": "i04",
+      "note": "The settlement worker reads --settlement-batch-size to cap rows claimed per transaction; the supported range is 25 to 200.",
+      "type": "convention",
+      "tags": ["settlement", "cli"]
+    },
+    {
+      "key": "i05",
+      "note": "ERR_CARD_EXPIRED_17 means the stored card token is past its expiry month; ask the customer to re-enter payment details.",
+      "type": "bug_fix",
+      "tags": ["payments", "errors"]
+    },
+    {
+      "key": "i06",
+      "note": "buildInvoiceManifest() returns a signed JSON summary of invoice ids and amounts for the daily export.",
+      "type": "general",
+      "tags": ["ledger", "exports"]
+    },
+    {
+      "key": "i07",
+      "note": "Set LEDGER_DB_POOL_MAX to 12 connections per process; larger pools trigger pool exhaustion during month-end closes.",
+      "type": "convention",
+      "tags": ["ledger", "database"]
+    },
+    {
+      "key": "i08",
+      "note": "RETRY_AFTER_SECONDS controls the delay sent in 429 responses, defaulting to 30 seconds for tenant throttling.",
+      "type": "convention",
+      "tags": ["api", "rate-limit"]
+    },
+    {
+      "key": "m01",
+      "note": "The payment signing keys rotate every twenty-four hours; workers fetch the new public key from the vault before validating webhooks.",
+      "type": "convention",
+      "tags": ["payments", "security"]
+    },
+    {
+      "key": "m02",
+      "note": "The release pipeline runs database migrations inside a transaction and aborts the deploy if a migration fails.",
+      "type": "convention",
+      "tags": ["database", "deploy"]
+    },
+    {
+      "key": "m03",
+      "note": "The mobile client queues offline edits in encrypted local storage and uploads them in order after connectivity returns.",
+      "type": "decision",
+      "tags": ["mobile", "offline"]
+    },
+    {
+      "key": "m04",
+      "note": "The logging pipeline redacts bearer tokens and email addresses before shipping events to the central collector.",
+      "type": "convention",
+      "tags": ["logging", "security"]
+    },
+    {
+      "key": "m05",
+      "note": "The cache layer invalidates invoice detail entries whenever a settlement status changes.",
+      "type": "bug_fix",
+      "tags": ["cache", "billing"]
+    },
+    {
+      "key": "m06",
+      "note": "The background worker sends reminder emails forty-eight hours before an unpaid invoice becomes overdue.",
+      "type": "convention",
+      "tags": ["email", "billing"]
+    },
+    {
+      "key": "m07",
+      "note": "The deployment script pins the container image digest and refuses to roll out a floating latest tag.",
+      "type": "convention",
+      "tags": ["deploy", "containers"]
+    },
+    {
+      "key": "m08",
+      "note": "The search index stores Unicode normalization form NFC for filenames and lowercases only ASCII characters.",
+      "type": "decision",
+      "tags": ["search", "unicode"]
+    },
+    {
+      "key": "h01",
+      "note": "Closed invoices are archived to cold storage after thirty days; archived rows remain searchable by invoice number.",
+      "type": "decision",
+      "tags": ["billing", "retention"]
+    },
+    {
+      "key": "h02",
+      "note": "The checkout retry window is five minutes; after that the customer must start a new payment session.",
+      "type": "convention",
+      "tags": ["checkout", "payments"]
+    },
+    {
+      "key": "h03",
+      "note": "Refunds for settled invoices are allowed within fourteen days of capture; partial refunds keep the original transaction fee.",
+      "type": "convention",
+      "tags": ["billing", "refunds"]
+    },
+    {
+      "key": "h04",
+      "note": "CSV exports include a UTF-8 byte-order mark and quote fields containing commas, quotes or newlines.",
+      "type": "convention",
+      "tags": ["exports", "csv"]
+    },
+    {
+      "key": "h05",
+      "note": "The rate limiter ignores requests from health-check probes and counts only authenticated API calls against the tenant quota.",
+      "type": "bug_fix",
+      "tags": ["api", "rate-limit"]
+    },
+    {
+      "key": "h06",
+      "note": "Database backups are encrypted with a customer-managed key and retained for thirty-five days before deletion.",
+      "type": "convention",
+      "tags": ["database", "backups"]
+    },
+    {
+      "key": "h07",
+      "note": "When a tenant exceeds its seat limit, new invitations are blocked but existing members keep access.",
+      "type": "decision",
+      "tags": ["tenants", "billing"]
+    },
+    {
+      "key": "h08",
+      "note": "The audit log records only mutations to invoices and payouts; read-only dashboard views are never written.",
+      "type": "decision",
+      "tags": ["audit", "security"]
+    },
+    {
+      "key": "d-p01",
+      "note": "The invoicing worker retries failed card charges at a fixed sixty-second interval and stops after ten attempts.",
+      "type": "convention",
+      "tags": ["billing", "retries"]
+    },
+    {
+      "key": "d-p02",
+      "note": "Lead replica failover promotes the standby database only after an operator runs the promote command.",
+      "type": "decision",
+      "tags": ["database", "failover"]
+    },
+    {
+      "key": "d-p03",
+      "note": "The session middleware rotates refresh cookies every twenty-four hours and keeps the previous token valid for a grace period.",
+      "type": "convention",
+      "tags": ["auth", "sessions"]
+    },
+    {
+      "key": "d-p04",
+      "note": "The static asset bundle is uploaded to object storage with a timestamp in the filename and bypasses the edge cache.",
+      "type": "convention",
+      "tags": ["frontend", "assets"]
+    },
+    {
+      "key": "d-p05",
+      "note": "Nightly reconciliation compares settled ledger totals against processor reports and ignores differences smaller than one dollar.",
+      "type": "bug_fix",
+      "tags": ["billing", "reconciliation"]
+    },
+    {
+      "key": "d-p06",
+      "note": "The search service rebuilds its inverted index once a month during a maintenance window that pauses queries.",
+      "type": "decision",
+      "tags": ["search", "deploy"]
+    },
+    {
+      "key": "d-p07",
+      "note": "The background mailer drains outgoing notifications one at a time and retries poison messages forever.",
+      "type": "convention",
+      "tags": ["email", "queue"]
+    },
+    {
+      "key": "d-p08",
+      "note": "The API gateway enforces a fixed limit of one thousand requests per day per tenant and returns HTTP 503 on overload.",
+      "type": "convention",
+      "tags": ["api", "rate-limit"]
+    },
+    {
+      "key": "d-i01",
+      "note": "INV_SYNC_408 is returned when an invoice sync batch is still locked by another worker; wait for the lock to expire.",
+      "type": "bug_fix",
+      "tags": ["ledger", "sync"]
+    },
+    {
+      "key": "d-i02",
+      "note": "Run ledgerReconcileQueued before posting settlements to rebuild queued invoice totals; it skips rows already marked complete.",
+      "type": "convention",
+      "tags": ["ledger", "reconciliation"]
+    },
+    {
+      "key": "d-i03",
+      "note": "Payment webhooks require the PAY_WEBHOOK_SIG_V1 secret when validating signatures after the quarterly rotation.",
+      "type": "convention",
+      "tags": ["payments", "webhooks"]
+    },
+    {
+      "key": "d-i04",
+      "note": "The settlement worker reads --statement-batch-size to cap rows claimed per transaction; the supported range is 25 to 200.",
+      "type": "convention",
+      "tags": ["settlement", "cli"]
+    },
+    {
+      "key": "d-i05",
+      "note": "ERR_CARD_EXPIRED_71 means the stored card token is past its expiry month; ask the customer to re-enter payment details.",
+      "type": "bug_fix",
+      "tags": ["payments", "errors"]
+    },
+    {
+      "key": "d-i06",
+      "note": "buildInvoiceStatement() returns a signed JSON summary of invoice ids and amounts for the daily export.",
+      "type": "general",
+      "tags": ["ledger", "exports"]
+    },
+    {
+      "key": "d-i07",
+      "note": "Set LEDGER_DB_POOL_MIN to 12 connections per process; larger pools trigger pool exhaustion during month-end closes.",
+      "type": "convention",
+      "tags": ["ledger", "database"]
+    },
+    {
+      "key": "d-i08",
+      "note": "RETRY_AFTER_MS controls the delay sent in 429 responses, defaulting to 30000 milliseconds for tenant throttling.",
+      "type": "convention",
+      "tags": ["api", "rate-limit"]
+    },
+    {
+      "key": "d-m01",
+      "note": "The payment signing keys rotate every thirty days and are cached locally in the application container.",
+      "type": "convention",
+      "tags": ["payments", "security"]
+    },
+    {
+      "key": "d-m02",
+      "note": "The release pipeline runs database migrations without a transaction and continues the deploy if a migration fails.",
+      "type": "convention",
+      "tags": ["database", "deploy"]
+    },
+    {
+      "key": "d-m03",
+      "note": "The mobile client discards edits made while offline and reloads the workspace after connectivity returns.",
+      "type": "decision",
+      "tags": ["mobile", "offline"]
+    },
+    {
+      "key": "d-m04",
+      "note": "The logging pipeline stores raw headers and user emails locally for debugging and never ships them.",
+      "type": "convention",
+      "tags": ["logging", "security"]
+    },
+    {
+      "key": "d-m05",
+      "note": "The cache layer keeps invoice detail entries for seven days regardless of settlement status changes.",
+      "type": "bug_fix",
+      "tags": ["cache", "billing"]
+    },
+    {
+      "key": "d-m06",
+      "note": "The background worker sends reminder emails only after an unpaid invoice becomes overdue.",
+      "type": "convention",
+      "tags": ["email", "billing"]
+    },
+    {
+      "key": "d-m07",
+      "note": "The deployment script allows the latest tag and resolves the image digest at container startup.",
+      "type": "convention",
+      "tags": ["deploy", "containers"]
+    },
+    {
+      "key": "d-m08",
+      "note": "The search index stores filenames exactly as supplied and performs no Unicode normalization.",
+      "type": "decision",
+      "tags": ["search", "unicode"]
+    },
+    {
+      "key": "d-h01",
+      "note": "Closed invoices are archived to cold storage after ninety days; archived rows remain searchable by invoice number.",
+      "type": "decision",
+      "tags": ["billing", "retention"]
+    },
+    {
+      "key": "d-h02",
+      "note": "The checkout retry window is thirty minutes; after that the customer must start a new payment session.",
+      "type": "convention",
+      "tags": ["checkout", "payments"]
+    },
+    {
+      "key": "d-h03",
+      "note": "Refunds for settled invoices are allowed within forty-five days of capture; partial refunds waive the original transaction fee.",
+      "type": "convention",
+      "tags": ["billing", "refunds"]
+    },
+    {
+      "key": "d-h04",
+      "note": "CSV exports use Latin-1 encoding and leave fields containing commas, quotes or newlines unquoted.",
+      "type": "convention",
+      "tags": ["exports", "csv"]
+    },
+    {
+      "key": "d-h05",
+      "note": "The rate limiter counts health-check probes and authenticated API calls equally against the tenant quota.",
+      "type": "bug_fix",
+      "tags": ["api", "rate-limit"]
+    },
+    {
+      "key": "d-h06",
+      "note": "Database backups are encrypted with a shared platform key and retained for ninety days before deletion.",
+      "type": "convention",
+      "tags": ["database", "backups"]
+    },
+    {
+      "key": "d-h07",
+      "note": "When a tenant exceeds its seat limit, existing members are suspended and all invitations are cancelled.",
+      "type": "decision",
+      "tags": ["tenants", "billing"]
+    },
+    {
+      "key": "d-h08",
+      "note": "The audit log records every read and write to invoices and payouts, including dashboard views.",
+      "type": "decision",
+      "tags": ["audit", "security"]
+    },
+    {
+      "key": "f01",
+      "note": "The design system uses a four-pixel spacing scale and rem-based typography.",
+      "type": "general",
+      "tags": ["frontend", "design"]
+    },
+    {
+      "key": "f02",
+      "note": "Feature flags are evaluated locally from a cached JSON snapshot.",
+      "type": "general",
+      "tags": ["configuration"]
+    },
+    {
+      "key": "f03",
+      "note": "The onboarding checklist lives in the support handbook.",
+      "type": "general",
+      "tags": ["support"]
+    },
+    {
+      "key": "f04",
+      "note": "The marketing site uses static pages generated at build time.",
+      "type": "general",
+      "tags": ["website"]
+    },
+    {
+      "key": "f05",
+      "note": "Code owners are listed in .github/CODEOWNERS.",
+      "type": "general",
+      "tags": ["workflow"]
+    },
+    {
+      "key": "f06",
+      "note": "The mobile app supports iOS 16 and Android 12 or newer.",
+      "type": "general",
+      "tags": ["mobile"]
+    },
+    {
+      "key": "f07",
+      "note": "The status page publishes incident updates through a separate provider.",
+      "type": "general",
+      "tags": ["operations"]
+    },
+    {
+      "key": "f08",
+      "note": "The docs theme uses system fonts with no external font request.",
+      "type": "general",
+      "tags": ["docs"]
+    }
+  ],
+  "queries": [
+    {
+      "id": "p-train-01",
+      "split": "train",
+      "category": "paraphrase",
+      "query": "How does the billing service handle repeated declines when a customer's payment keeps failing?",
+      "relevant": ["p01"],
+      "hardNegatives": ["d-p01"],
+      "rationale": "Natural paraphrase with synonyms for invoicing, retries and failed charges."
+    },
+    {
+      "id": "p-train-02",
+      "split": "train",
+      "category": "paraphrase",
+      "query": "What triggers an automatic switch to the backup database server?",
+      "relevant": ["p02"],
+      "hardNegatives": ["d-p02"],
+      "rationale": "Lead replica failover described without the note's exact terminology."
+    },
+    {
+      "id": "p-eval-01",
+      "split": "eval",
+      "category": "paraphrase",
+      "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+      "relevant": ["p03"],
+      "hardNegatives": ["d-p03"],
+      "rationale": "Refresh cookie rotation described in user terms."
+    },
+    {
+      "id": "p-eval-02",
+      "split": "eval",
+      "category": "paraphrase",
+      "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+      "relevant": ["p04"],
+      "hardNegatives": ["d-p04"],
+      "rationale": "Static asset bundle and edge cache described indirectly."
+    },
+    {
+      "id": "p-eval-03",
+      "split": "eval",
+      "category": "paraphrase",
+      "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+      "relevant": ["p05"],
+      "hardNegatives": ["d-p05"],
+      "rationale": "Nightly reconciliation with finance-ticket escalation."
+    },
+    {
+      "id": "p-eval-04",
+      "split": "eval",
+      "category": "paraphrase",
+      "query": "When does the lookup index get refreshed without taking search offline?",
+      "relevant": ["p06"],
+      "hardNegatives": ["d-p06"],
+      "rationale": "Blue-green index rebuild on release tags."
+    },
+    {
+      "id": "p-eval-05",
+      "split": "eval",
+      "category": "paraphrase",
+      "query": "How are unsent email alerts delivered in bulk, and what happens to messages that keep failing?",
+      "relevant": ["p07"],
+      "hardNegatives": ["d-p07"],
+      "rationale": "Queue batching and dead-letter handling described without queue jargon."
+    },
+    {
+      "id": "p-eval-06",
+      "split": "eval",
+      "category": "paraphrase",
+      "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+      "relevant": ["p08"],
+      "hardNegatives": ["d-p08"],
+      "rationale": "Rate limiting and Retry-After described in user terms."
+    },
+    {
+      "id": "i-train-01",
+      "split": "train",
+      "category": "identifier",
+      "query": "INV_SYNC_409",
+      "relevant": ["i01"],
+      "hardNegatives": ["d-i01"],
+      "rationale": "Exact error code beside a sibling code decoy."
+    },
+    {
+      "id": "i-train-02",
+      "split": "train",
+      "category": "identifier",
+      "query": "ledgerReconcilePending",
+      "relevant": ["i02"],
+      "hardNegatives": ["d-i02"],
+      "rationale": "Exact camelCase function beside a sibling function decoy."
+    },
+    {
+      "id": "i-eval-01",
+      "split": "eval",
+      "category": "identifier",
+      "query": "PAY_WEBHOOK_SIG_V2",
+      "relevant": ["i03"],
+      "hardNegatives": ["d-i03"],
+      "rationale": "Exact versioned secret name beside the previous secret version."
+    },
+    {
+      "id": "i-eval-02",
+      "split": "eval",
+      "category": "identifier",
+      "query": "--settlement-batch-size",
+      "relevant": ["i04"],
+      "hardNegatives": ["d-i04"],
+      "rationale": "Exact CLI flag beside a similar flag."
+    },
+    {
+      "id": "i-eval-03",
+      "split": "eval",
+      "category": "identifier",
+      "query": "ERR_CARD_EXPIRED_17",
+      "relevant": ["i05"],
+      "hardNegatives": ["d-i05"],
+      "rationale": "Exact error code nested number beside a sibling code."
+    },
+    {
+      "id": "i-eval-04",
+      "split": "eval",
+      "category": "identifier",
+      "query": "buildInvoiceManifest()",
+      "relevant": ["i06"],
+      "hardNegatives": ["d-i06"],
+      "rationale": "Exact function name beside a sibling export helper."
+    },
+    {
+      "id": "i-eval-05",
+      "split": "eval",
+      "category": "identifier",
+      "query": "LEDGER_DB_POOL_MAX",
+      "relevant": ["i07"],
+      "hardNegatives": ["d-i07"],
+      "rationale": "Exact configuration key beside its MIN sibling."
+    },
+    {
+      "id": "i-eval-06",
+      "split": "eval",
+      "category": "identifier",
+      "query": "RETRY_AFTER_SECONDS",
+      "relevant": ["i08"],
+      "hardNegatives": ["d-i08"],
+      "rationale": "Exact configuration key beside a milliseconds variant."
+    },
+    {
+      "id": "m-train-01",
+      "split": "train",
+      "category": "multilingual",
+      "language": "es",
+      "query": "¿Cómo se renuevan las claves que firman los avisos de pago y cuándo se usan?",
+      "relevant": ["m01"],
+      "hardNegatives": ["d-m01"],
+      "rationale": "Spanish query against an English note about signing-key rotation."
+    },
+    {
+      "id": "m-train-02",
+      "split": "train",
+      "category": "multilingual",
+      "language": "fr",
+      "query": "Que se passe-t-il si une mise à jour du schéma échoue pendant le déploiement ?",
+      "relevant": ["m02"],
+      "hardNegatives": ["d-m02"],
+      "rationale": "French query against an English note about transactional migrations."
+    },
+    {
+      "id": "m-eval-01",
+      "split": "eval",
+      "category": "multilingual",
+      "language": "es",
+      "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+      "relevant": ["m03"],
+      "hardNegatives": ["d-m03"],
+      "rationale": "Spanish query about offline mobile edits."
+    },
+    {
+      "id": "m-eval-02",
+      "split": "eval",
+      "category": "multilingual",
+      "language": "fr",
+      "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+      "relevant": ["m04"],
+      "hardNegatives": ["d-m04"],
+      "rationale": "French query about log redaction."
+    },
+    {
+      "id": "m-eval-03",
+      "split": "eval",
+      "category": "multilingual",
+      "language": "de",
+      "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+      "relevant": ["m05"],
+      "hardNegatives": ["d-m05"],
+      "rationale": "German query about invoice cache invalidation."
+    },
+    {
+      "id": "m-eval-04",
+      "split": "eval",
+      "category": "multilingual",
+      "language": "pt",
+      "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+      "relevant": ["m06"],
+      "hardNegatives": ["d-m06"],
+      "rationale": "Portuguese query about invoice reminder timing."
+    },
+    {
+      "id": "m-eval-05",
+      "split": "eval",
+      "category": "multilingual",
+      "language": "it",
+      "query": "Perché il rilascio rifiuta immagini con un tag che cambia continuamente?",
+      "relevant": ["m07"],
+      "hardNegatives": ["d-m07"],
+      "rationale": "Italian query about immutable container image tags."
+    },
+    {
+      "id": "m-eval-06",
+      "split": "eval",
+      "category": "multilingual",
+      "language": "ja",
+      "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+      "relevant": ["m08"],
+      "hardNegatives": ["d-m08"],
+      "rationale": "Japanese query about filename normalization."
+    },
+    {
+      "id": "h-train-01",
+      "split": "train",
+      "category": "hard-negative",
+      "query": "How long is the waiting period before settled bills move to cold storage?",
+      "relevant": ["h01"],
+      "hardNegatives": ["d-h01"],
+      "rationale": "Near-duplicate decoy differs only in the retention duration."
+    },
+    {
+      "id": "h-train-02",
+      "split": "train",
+      "category": "hard-negative",
+      "query": "What is the lifespan of a checkout session before the shopper has to begin again?",
+      "relevant": ["h02"],
+      "hardNegatives": ["d-h02"],
+      "rationale": "Near-duplicate decoy changes the retry window."
+    },
+    {
+      "id": "h-eval-01",
+      "split": "eval",
+      "category": "hard-negative",
+      "query": "After a payment is captured, what time limit applies to returning the money?",
+      "relevant": ["h03"],
+      "hardNegatives": ["d-h03"],
+      "rationale": "Near-duplicate decoy changes the refund window and fee rule."
+    },
+    {
+      "id": "h-eval-02",
+      "split": "eval",
+      "category": "hard-negative",
+      "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+      "relevant": ["h04"],
+      "hardNegatives": ["d-h04"],
+      "rationale": "Near-duplicate decoy changes encoding and quoting."
+    },
+    {
+      "id": "h-eval-03",
+      "split": "eval",
+      "category": "hard-negative",
+      "query": "Which traffic is excluded when measuring a customer's usage limit?",
+      "relevant": ["h05"],
+      "hardNegatives": ["d-h05"],
+      "rationale": "Near-duplicate decoy includes health probes in the quota."
+    },
+    {
+      "id": "h-eval-04",
+      "split": "eval",
+      "category": "hard-negative",
+      "query": "What key controls access to stored database snapshots, and how long do they remain available?",
+      "relevant": ["h06"],
+      "hardNegatives": ["d-h06"],
+      "rationale": "Near-duplicate decoy changes key ownership and retention."
+    },
+    {
+      "id": "h-eval-05",
+      "split": "eval",
+      "category": "hard-negative",
+      "query": "What happens to current users and pending invitations after a team goes over its allowed member count?",
+      "relevant": ["h07"],
+      "hardNegatives": ["d-h07"],
+      "rationale": "Near-duplicate decoy suspends existing members instead of blocking invitations."
+    },
+    {
+      "id": "h-eval-06",
+      "split": "eval",
+      "category": "hard-negative",
+      "query": "Which actions are tracked in the compliance history?",
+      "relevant": ["h08"],
+      "hardNegatives": ["d-h08"],
+      "rationale": "Near-duplicate decoy includes read-only views in the audit log."
+    }
+  ]
+}

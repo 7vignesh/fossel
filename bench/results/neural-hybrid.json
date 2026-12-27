@@ -1,0 +1,2181 @@
+{
+  "generatedBy": "npm run bench:neural-hybrid",
+  "generatedAt": "2026-12-27T21:56:31.610Z",
+  "dataset": {
+    "name": "neural-hybrid",
+    "version": 1,
+    "synthetic": true,
+    "memories": 72,
+    "queries": 32,
+    "trainQueries": 8,
+    "evalQueries": 24,
+    "categories": [
+      "hard-negative",
+      "identifier",
+      "multilingual",
+      "paraphrase"
+    ],
+    "splitPolicy": "Fixed train/eval split in the dataset; weights are selected on train only and eval is never read during calibration."
+  },
+  "method": {
+    "limit": 10,
+    "warmupQueries": 2,
+    "timedQueries": 24,
+    "weightCandidates": [
+      0.8,
+      1.5,
+      2
+    ],
+    "calibrationMetric": "train MRR, then top-1 hit rate, precision@3, decoy top-1, closeness to 0.8",
+    "externalEmbedder": "examples/embedder-transformers.mjs",
+    "dtype": "q8",
+    "modelDim": 384,
+    "tokenSavingsEstimated": false,
+    "liveGenerativeModelCalled": false,
+    "defaultRetrievalChanged": false,
+    "baselineSnapshotsModified": false
+  },
+  "environment": {
+    "node": "v22.23.2",
+    "os": "linux 5.10.134-18.0.15.lifsea8.x86_64 x64",
+    "cpu": "Intel(R) Xeon(R) Platinum 8163 CPU @ 2.50GHz",
+    "logicalCores": 4,
+    "memoryGb": 7.7,
+    "sqlite": "3.53.0"
+  },
+  "decision": {
+    "decision": "no-go",
+    "scope": "no production retrieval or UX change",
+    "rationale": [
+      "best held-out MRR baseline 0.3764; best neural 0.5272 (neural-hybrid-multilingual, delta 0.1508)",
+      "neural hard-negative top-1 rate 0.1667 vs best baseline 0.0417",
+      "default retrieval remains dependency-free and unchanged; no mandatory model download"
+    ]
+  },
+  "results": [
+    {
+      "id": "lexical",
+      "label": "Fossel lexical (FTS5 + entity/edge, no vectors)",
+      "embedder": {
+        "kind": "lexical",
+        "model": null,
+        "license": null,
+        "licenseSource": null,
+        "vectorDim": null,
+        "vectorWeight": null,
+        "calibratedOn": null
+      },
+      "coldStartMs": 36,
+      "indexBuildMs": 7.3,
+      "storage": {
+        "dbSizeKb": 248,
+        "modelCacheBytes": 0,
+        "modelCacheMb": 0,
+        "vectorRows": 0,
+        "vectorDim": null
+      },
+      "latencyMs": {
+        "retrieval": {
+          "n": 24,
+          "p50": 1.905,
+          "p95": 2.675,
+          "mean": 2.037,
+          "min": 1.451,
+          "max": 2.908
+        }
+      },
+      "eval": {
+        "overall": {
+          "queries": 24,
+          "hitRate": {
+            "1": 0.2917,
+            "3": 0.4167,
+            "5": 0.4583,
+            "10": 0.4583
+          },
+          "recall": {
+            "1": 0.2917,
+            "3": 0.4167,
+            "5": 0.4583,
+            "10": 0.4583
+          },
+          "mrr": 0.3576,
+          "ndcg": {
+            "1": 0.2917,
+            "3": 0.3651,
+            "5": 0.383,
+            "10": 0.383
+          },
+          "precision": {
+            "1": 0.2917,
+            "3": 0.1389,
+            "10": 0.0458
+          }
+        },
+        "byCategory": {
+          "hard-negative": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.1389,
+            "ndcg": {
+              "1": 0,
+              "3": 0.1885,
+              "5": 0.1885,
+              "10": 0.1885
+            },
+            "precision": {
+              "1": 0,
+              "3": 0.1111,
+              "10": 0.0333
+            }
+          },
+          "identifier": {
+            "queries": 6,
+            "hitRate": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "recall": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "mrr": 1,
+            "ndcg": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "precision": {
+              "1": 1,
+              "3": 0.3333,
+              "10": 0.1
+            }
+          },
+          "multilingual": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0,
+              "3": 0.1667,
+              "5": 0.1667,
+              "10": 0.1667
+            },
+            "recall": {
+              "1": 0,
+              "3": 0.1667,
+              "5": 0.1667,
+              "10": 0.1667
+            },
+            "mrr": 0.0833,
+            "ndcg": {
+              "1": 0,
+              "3": 0.1052,
+              "5": 0.1052,
+              "10": 0.1052
+            },
+            "precision": {
+              "1": 0,
+              "3": 0.0556,
+              "10": 0.0167
+            }
+          },
+          "paraphrase": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.2083,
+            "ndcg": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "5": 0.2384,
+              "10": 0.2384
+            },
+            "precision": {
+              "1": 0.1667,
+              "3": 0.0556,
+              "10": 0.0333
+            }
+          }
+        },
+        "hardNegatives": {
+          "queries": 24,
+          "decoyTop1Rate": 0.0833,
+          "decoyTop3Rate": 0.375,
+          "targetAboveDecoyAt3": 0.2917
+        }
+      },
+      "trainCalibration": null,
+      "failures": [
+        {
+          "id": "p-eval-01",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "category": "paraphrase",
+          "expected": [
+            "p03"
+          ],
+          "got": [
+            "f05",
+            "d-m03",
+            "d-m01",
+            "i06",
+            "d-i06"
+          ]
+        },
+        {
+          "id": "p-eval-02",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "category": "paraphrase",
+          "expected": [
+            "p04"
+          ],
+          "got": [
+            "p06",
+            "d-m04",
+            "m03",
+            "m06",
+            "m04"
+          ]
+        },
+        {
+          "id": "p-eval-03",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "category": "paraphrase",
+          "expected": [
+            "p05"
+          ],
+          "got": [
+            "d-p08",
+            "p08",
+            "d-h08",
+            "h08",
+            "i03"
+          ]
+        },
+        {
+          "id": "p-eval-06",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "category": "paraphrase",
+          "expected": [
+            "p08"
+          ],
+          "got": [
+            "m01",
+            "h05",
+            "i02",
+            "d-i02",
+            "f02"
+          ]
+        },
+        {
+          "id": "m-eval-01",
+          "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+          "category": "multilingual",
+          "expected": [
+            "m03"
+          ],
+          "got": []
+        },
+        {
+          "id": "m-eval-02",
+          "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+          "category": "multilingual",
+          "expected": [
+            "m04"
+          ],
+          "got": []
+        },
+        {
+          "id": "m-eval-03",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "category": "multilingual",
+          "expected": [
+            "m05"
+          ],
+          "got": []
+        },
+        {
+          "id": "m-eval-04",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "category": "multilingual",
+          "expected": [
+            "m06"
+          ],
+          "got": [
+            "d-m03",
+            "m03"
+          ]
+        },
+        {
+          "id": "m-eval-06",
+          "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+          "category": "multilingual",
+          "expected": [
+            "m08"
+          ],
+          "got": []
+        },
+        {
+          "id": "h-eval-01",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "category": "hard-negative",
+          "expected": [
+            "h03"
+          ],
+          "got": [
+            "h02",
+            "d-h02",
+            "i05",
+            "d-i05",
+            "f04"
+          ]
+        },
+        {
+          "id": "h-eval-02",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "category": "hard-negative",
+          "expected": [
+            "h04"
+          ],
+          "got": [
+            "m08",
+            "d-m07",
+            "d-p04",
+            "d-m03",
+            "d-h08"
+          ]
+        },
+        {
+          "id": "h-eval-03",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "category": "hard-negative",
+          "expected": [
+            "h05"
+          ],
+          "got": [
+            "h07",
+            "d-h07",
+            "d-i01",
+            "i01",
+            "d-p08"
+          ]
+        },
+        {
+          "id": "h-eval-06",
+          "query": "Which actions are tracked in the compliance history?",
+          "category": "hard-negative",
+          "expected": [
+            "h08"
+          ],
+          "got": [
+            "f05",
+            "d-m01",
+            "m03",
+            "f03",
+            "d-h07"
+          ]
+        }
+      ],
+      "ranks": [
+        {
+          "id": "p-eval-01",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "f05"
+        },
+        {
+          "id": "p-eval-02",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "p06"
+        },
+        {
+          "id": "p-eval-03",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-p08"
+        },
+        {
+          "id": "p-eval-04",
+          "category": "paraphrase",
+          "rank": 4,
+          "top1": "d-m08"
+        },
+        {
+          "id": "p-eval-05",
+          "category": "paraphrase",
+          "rank": 1,
+          "top1": "p07"
+        },
+        {
+          "id": "p-eval-06",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "m01"
+        },
+        {
+          "id": "i-eval-01",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i03"
+        },
+        {
+          "id": "i-eval-02",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i04"
+        },
+        {
+          "id": "i-eval-03",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i05"
+        },
+        {
+          "id": "i-eval-04",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i06"
+        },
+        {
+          "id": "i-eval-05",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i07"
+        },
+        {
+          "id": "i-eval-06",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i08"
+        },
+        {
+          "id": "m-eval-01",
+          "category": "multilingual",
+          "rank": null,
+          "top1": null
+        },
+        {
+          "id": "m-eval-02",
+          "category": "multilingual",
+          "rank": null,
+          "top1": null
+        },
+        {
+          "id": "m-eval-03",
+          "category": "multilingual",
+          "rank": null,
+          "top1": null
+        },
+        {
+          "id": "m-eval-04",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "d-m03"
+        },
+        {
+          "id": "m-eval-05",
+          "category": "multilingual",
+          "rank": 2,
+          "top1": "d-m07"
+        },
+        {
+          "id": "m-eval-06",
+          "category": "multilingual",
+          "rank": null,
+          "top1": null
+        },
+        {
+          "id": "h-eval-01",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "h02"
+        },
+        {
+          "id": "h-eval-02",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "m08"
+        },
+        {
+          "id": "h-eval-03",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "h07"
+        },
+        {
+          "id": "h-eval-04",
+          "category": "hard-negative",
+          "rank": 2,
+          "top1": "d-h06"
+        },
+        {
+          "id": "h-eval-05",
+          "category": "hard-negative",
+          "rank": 3,
+          "top1": "i02"
+        },
+        {
+          "id": "h-eval-06",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "f05"
+        }
+      ],
+      "detailMs": {
+        "dbOpenAndMigrate": 36,
+        "insertAndFtsTriggers": 7.3,
+        "embeddingBackfill": 0,
+        "modelColdStart": 0
+      },
+      "notes": [
+        "Baseline: fetchRepoContext with FOSSEL_EMBEDDINGS off (FTS5 + entity/edge fusion, no vectors)."
+      ]
+    },
+    {
+      "id": "hashed-hybrid",
+      "label": "Fossel hybrid (FTS5 + hashed vectors, weight 0.8)",
+      "embedder": {
+        "kind": "hashed",
+        "model": null,
+        "license": null,
+        "licenseSource": null,
+        "vectorDim": 256,
+        "vectorWeight": 0.8,
+        "calibratedOn": null
+      },
+      "coldStartMs": 14.4,
+      "indexBuildMs": 14.5,
+      "storage": {
+        "dbSizeKb": 344,
+        "modelCacheBytes": 0,
+        "modelCacheMb": 0,
+        "vectorRows": 72,
+        "vectorDim": 256
+      },
+      "latencyMs": {
+        "retrieval": {
+          "n": 24,
+          "p50": 2.782,
+          "p95": 4.387,
+          "mean": 2.967,
+          "min": 1.448,
+          "max": 4.991
+        }
+      },
+      "eval": {
+        "overall": {
+          "queries": 24,
+          "hitRate": {
+            "1": 0.3333,
+            "3": 0.375,
+            "5": 0.5,
+            "10": 0.5
+          },
+          "recall": {
+            "1": 0.3333,
+            "3": 0.375,
+            "5": 0.5,
+            "10": 0.5
+          },
+          "mrr": 0.3764,
+          "ndcg": {
+            "1": 0.3333,
+            "3": 0.3542,
+            "5": 0.4062,
+            "10": 0.4062
+          },
+          "precision": {
+            "1": 0.3333,
+            "3": 0.125,
+            "10": 0.05
+          }
+        },
+        "byCategory": {
+          "hard-negative": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0,
+              "3": 0,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0,
+              "3": 0,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.0833,
+            "ndcg": {
+              "1": 0,
+              "3": 0,
+              "5": 0.1436,
+              "10": 0.1436
+            },
+            "precision": {
+              "1": 0,
+              "3": 0,
+              "10": 0.0333
+            }
+          },
+          "identifier": {
+            "queries": 6,
+            "hitRate": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "recall": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "mrr": 1,
+            "ndcg": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "precision": {
+              "1": 1,
+              "3": 0.3333,
+              "10": 0.1
+            }
+          },
+          "multilingual": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.1667,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0.1667,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.2222,
+            "ndcg": {
+              "1": 0.1667,
+              "3": 0.25,
+              "5": 0.25,
+              "10": 0.25
+            },
+            "precision": {
+              "1": 0.1667,
+              "3": 0.1111,
+              "10": 0.0333
+            }
+          },
+          "paraphrase": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.2,
+            "ndcg": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "5": 0.2311,
+              "10": 0.2311
+            },
+            "precision": {
+              "1": 0.1667,
+              "3": 0.0556,
+              "10": 0.0333
+            }
+          }
+        },
+        "hardNegatives": {
+          "queries": 24,
+          "decoyTop1Rate": 0.0417,
+          "decoyTop3Rate": 0.375,
+          "targetAboveDecoyAt3": 0.3333
+        }
+      },
+      "trainCalibration": null,
+      "failures": [
+        {
+          "id": "p-eval-01",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "category": "paraphrase",
+          "expected": [
+            "p03"
+          ],
+          "got": [
+            "f05",
+            "i06",
+            "d-i06",
+            "d-i08",
+            "i08"
+          ]
+        },
+        {
+          "id": "p-eval-02",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "category": "paraphrase",
+          "expected": [
+            "p04"
+          ],
+          "got": [
+            "d-m04",
+            "m04",
+            "d-h06",
+            "p06",
+            "m03"
+          ]
+        },
+        {
+          "id": "p-eval-03",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "category": "paraphrase",
+          "expected": [
+            "p05"
+          ],
+          "got": [
+            "d-p08",
+            "i03",
+            "d-m01",
+            "m01",
+            "h02"
+          ]
+        },
+        {
+          "id": "p-eval-06",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "category": "paraphrase",
+          "expected": [
+            "p08"
+          ],
+          "got": [
+            "d-i02",
+            "i02",
+            "m01",
+            "d-h07",
+            "h05"
+          ]
+        },
+        {
+          "id": "m-eval-01",
+          "query": "¿Dónde guarda la aplicación móvil los cambios hechos sin conexión antes de enviarlos?",
+          "category": "multilingual",
+          "expected": [
+            "m03"
+          ],
+          "got": [
+            "p07",
+            "d-i08",
+            "d-h07",
+            "d-m01",
+            "d-p07"
+          ]
+        },
+        {
+          "id": "m-eval-02",
+          "query": "Quelles informations sensibles sont masquées avant l'envoi des journaux ?",
+          "category": "multilingual",
+          "expected": [
+            "m04"
+          ],
+          "got": [
+            "i07",
+            "d-i07",
+            "p02",
+            "d-p08",
+            "p08"
+          ]
+        },
+        {
+          "id": "m-eval-04",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "category": "multilingual",
+          "expected": [
+            "m06"
+          ],
+          "got": [
+            "d-m03",
+            "m03",
+            "d-i08",
+            "d-i06",
+            "p05"
+          ]
+        },
+        {
+          "id": "m-eval-06",
+          "query": "ファイル名を検索用に保存するとき、どのように正規化されますか？",
+          "category": "multilingual",
+          "expected": [
+            "m08"
+          ],
+          "got": []
+        },
+        {
+          "id": "h-eval-01",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "category": "hard-negative",
+          "expected": [
+            "h03"
+          ],
+          "got": [
+            "h02",
+            "d-h02",
+            "i05",
+            "d-i05",
+            "i03"
+          ]
+        },
+        {
+          "id": "h-eval-02",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "category": "hard-negative",
+          "expected": [
+            "h04"
+          ],
+          "got": [
+            "m08",
+            "d-h08",
+            "d-m07",
+            "d-p04",
+            "d-m03"
+          ]
+        },
+        {
+          "id": "h-eval-03",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "category": "hard-negative",
+          "expected": [
+            "h05"
+          ],
+          "got": [
+            "h07",
+            "i01",
+            "d-h07",
+            "d-i01",
+            "d-p08"
+          ]
+        },
+        {
+          "id": "h-eval-06",
+          "query": "Which actions are tracked in the compliance history?",
+          "category": "hard-negative",
+          "expected": [
+            "h08"
+          ],
+          "got": [
+            "d-m01",
+            "f05",
+            "m03",
+            "f03",
+            "d-h07"
+          ]
+        }
+      ],
+      "ranks": [
+        {
+          "id": "p-eval-01",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "f05"
+        },
+        {
+          "id": "p-eval-02",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-m04"
+        },
+        {
+          "id": "p-eval-03",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-p08"
+        },
+        {
+          "id": "p-eval-04",
+          "category": "paraphrase",
+          "rank": 5,
+          "top1": "m08"
+        },
+        {
+          "id": "p-eval-05",
+          "category": "paraphrase",
+          "rank": 1,
+          "top1": "p07"
+        },
+        {
+          "id": "p-eval-06",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-i02"
+        },
+        {
+          "id": "i-eval-01",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i03"
+        },
+        {
+          "id": "i-eval-02",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i04"
+        },
+        {
+          "id": "i-eval-03",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i05"
+        },
+        {
+          "id": "i-eval-04",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i06"
+        },
+        {
+          "id": "i-eval-05",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i07"
+        },
+        {
+          "id": "i-eval-06",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i08"
+        },
+        {
+          "id": "m-eval-01",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "p07"
+        },
+        {
+          "id": "m-eval-02",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "i07"
+        },
+        {
+          "id": "m-eval-03",
+          "category": "multilingual",
+          "rank": 1,
+          "top1": "m05"
+        },
+        {
+          "id": "m-eval-04",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "d-m03"
+        },
+        {
+          "id": "m-eval-05",
+          "category": "multilingual",
+          "rank": 3,
+          "top1": "d-m07"
+        },
+        {
+          "id": "m-eval-06",
+          "category": "multilingual",
+          "rank": null,
+          "top1": null
+        },
+        {
+          "id": "h-eval-01",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "h02"
+        },
+        {
+          "id": "h-eval-02",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "m08"
+        },
+        {
+          "id": "h-eval-03",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "h07"
+        },
+        {
+          "id": "h-eval-04",
+          "category": "hard-negative",
+          "rank": 4,
+          "top1": "i08"
+        },
+        {
+          "id": "h-eval-05",
+          "category": "hard-negative",
+          "rank": 4,
+          "top1": "i02"
+        },
+        {
+          "id": "h-eval-06",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "d-m01"
+        }
+      ],
+      "detailMs": {
+        "dbOpenAndMigrate": 14.4,
+        "insertAndFtsTriggers": 3.9,
+        "embeddingBackfill": 10.6,
+        "modelColdStart": 0
+      },
+      "notes": [
+        "Built-in feature-hashed embedder, 256 dimensions, shipped default vector weight 0.8. No model, network or extra dependency."
+      ]
+    },
+    {
+      "id": "neural-hybrid-minilm",
+      "label": "Fossel hybrid + MiniLM (external embedder)",
+      "embedder": {
+        "kind": "external",
+        "model": "Xenova/all-MiniLM-L6-v2",
+        "license": "Apache-2.0",
+        "licenseSource": "https://huggingface.co/Xenova/all-MiniLM-L6-v2",
+        "vectorDim": 384,
+        "vectorWeight": 0.8,
+        "calibratedOn": "train"
+      },
+      "coldStartMs": 542.3,
+      "indexBuildMs": 1431.6,
+      "storage": {
+        "dbSizeKb": 412,
+        "modelCacheBytes": 23685047,
+        "modelCacheMb": 22.6,
+        "vectorRows": 72,
+        "vectorDim": 384
+      },
+      "latencyMs": {
+        "retrieval": {
+          "n": 24,
+          "p50": 540.5,
+          "p95": 568.86,
+          "mean": 544.373,
+          "min": 529.345,
+          "max": 569.168
+        }
+      },
+      "eval": {
+        "overall": {
+          "queries": 24,
+          "hitRate": {
+            "1": 0.2917,
+            "3": 0.5,
+            "5": 0.5833,
+            "10": 0.5833
+          },
+          "recall": {
+            "1": 0.2917,
+            "3": 0.5,
+            "5": 0.5833,
+            "10": 0.5833
+          },
+          "mrr": 0.4097,
+          "ndcg": {
+            "1": 0.2917,
+            "3": 0.4177,
+            "5": 0.4535,
+            "10": 0.4535
+          },
+          "precision": {
+            "1": 0.2917,
+            "3": 0.1667,
+            "10": 0.0583
+          }
+        },
+        "byCategory": {
+          "hard-negative": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.1667,
+            "ndcg": {
+              "1": 0,
+              "3": 0.2103,
+              "5": 0.2103,
+              "10": 0.2103
+            },
+            "precision": {
+              "1": 0,
+              "3": 0.1111,
+              "10": 0.0333
+            }
+          },
+          "identifier": {
+            "queries": 6,
+            "hitRate": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "recall": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "mrr": 1,
+            "ndcg": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "precision": {
+              "1": 1,
+              "3": 0.3333,
+              "10": 0.1
+            }
+          },
+          "multilingual": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0,
+              "3": 0.3333,
+              "5": 0.6667,
+              "10": 0.6667
+            },
+            "recall": {
+              "1": 0,
+              "3": 0.3333,
+              "5": 0.6667,
+              "10": 0.6667
+            },
+            "mrr": 0.2222,
+            "ndcg": {
+              "1": 0,
+              "3": 0.1885,
+              "5": 0.332,
+              "10": 0.332
+            },
+            "precision": {
+              "1": 0,
+              "3": 0.1111,
+              "10": 0.0667
+            }
+          },
+          "paraphrase": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.1667,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "recall": {
+              "1": 0.1667,
+              "3": 0.3333,
+              "5": 0.3333,
+              "10": 0.3333
+            },
+            "mrr": 0.25,
+            "ndcg": {
+              "1": 0.1667,
+              "3": 0.2718,
+              "5": 0.2718,
+              "10": 0.2718
+            },
+            "precision": {
+              "1": 0.1667,
+              "3": 0.1111,
+              "10": 0.0333
+            }
+          }
+        },
+        "hardNegatives": {
+          "queries": 24,
+          "decoyTop1Rate": 0.1667,
+          "decoyTop3Rate": 0.5,
+          "targetAboveDecoyAt3": 0.3333
+        }
+      },
+      "trainCalibration": {
+        "splitSize": 8,
+        "candidates": [
+          {
+            "weight": 0.8,
+            "metrics": {
+              "queries": 8,
+              "hitRate": {
+                "1": 0.5,
+                "3": 0.625,
+                "5": 0.625,
+                "10": 0.625
+              },
+              "recall": {
+                "1": 0.5,
+                "3": 0.625,
+                "5": 0.625,
+                "10": 0.625
+              },
+              "mrr": 0.5417,
+              "ndcg": {
+                "1": 0.5,
+                "3": 0.5625,
+                "5": 0.5625,
+                "10": 0.5625
+              },
+              "precision": {
+                "1": 0.5,
+                "3": 0.2083,
+                "10": 0.0625
+              }
+            },
+            "hardNegatives": {
+              "queries": 8,
+              "decoyTop1Rate": 0.125,
+              "decoyTop3Rate": 0.5,
+              "targetAboveDecoyAt3": 0.5
+            }
+          },
+          {
+            "weight": 1.5,
+            "metrics": {
+              "queries": 8,
+              "hitRate": {
+                "1": 0.375,
+                "3": 0.75,
+                "5": 0.75,
+                "10": 0.75
+              },
+              "recall": {
+                "1": 0.375,
+                "3": 0.75,
+                "5": 0.75,
+                "10": 0.75
+              },
+              "mrr": 0.5417,
+              "ndcg": {
+                "1": 0.375,
+                "3": 0.5952,
+                "5": 0.5952,
+                "10": 0.5952
+              },
+              "precision": {
+                "1": 0.375,
+                "3": 0.25,
+                "10": 0.075
+              }
+            },
+            "hardNegatives": {
+              "queries": 8,
+              "decoyTop1Rate": 0.25,
+              "decoyTop3Rate": 0.625,
+              "targetAboveDecoyAt3": 0.375
+            }
+          },
+          {
+            "weight": 2,
+            "metrics": {
+              "queries": 8,
+              "hitRate": {
+                "1": 0.375,
+                "3": 0.75,
+                "5": 0.75,
+                "10": 0.75
+              },
+              "recall": {
+                "1": 0.375,
+                "3": 0.75,
+                "5": 0.75,
+                "10": 0.75
+              },
+              "mrr": 0.5417,
+              "ndcg": {
+                "1": 0.375,
+                "3": 0.5952,
+                "5": 0.5952,
+                "10": 0.5952
+              },
+              "precision": {
+                "1": 0.375,
+                "3": 0.25,
+                "10": 0.075
+              }
+            },
+            "hardNegatives": {
+              "queries": 8,
+              "decoyTop1Rate": 0.25,
+              "decoyTop3Rate": 0.625,
+              "targetAboveDecoyAt3": 0.375
+            }
+          }
+        ],
+        "selectedWeight": 0.8
+      },
+      "failures": [
+        {
+          "id": "p-eval-01",
+          "query": "How are long-lived login credentials refreshed and invalidated while someone stays signed in?",
+          "category": "paraphrase",
+          "expected": [
+            "p03"
+          ],
+          "got": [
+            "d-m01",
+            "f05",
+            "d-m03",
+            "i06",
+            "d-i06"
+          ]
+        },
+        {
+          "id": "p-eval-02",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "category": "paraphrase",
+          "expected": [
+            "p04"
+          ],
+          "got": [
+            "d-m04",
+            "p06",
+            "m03",
+            "m06",
+            "m04"
+          ]
+        },
+        {
+          "id": "p-eval-03",
+          "query": "What detects mismatches between the accounting records and the payment gateway after closing the day?",
+          "category": "paraphrase",
+          "expected": [
+            "p05"
+          ],
+          "got": [
+            "d-h08",
+            "d-h02",
+            "d-p08",
+            "p08",
+            "h08"
+          ]
+        },
+        {
+          "id": "p-eval-06",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "category": "paraphrase",
+          "expected": [
+            "p08"
+          ],
+          "got": [
+            "h05",
+            "d-p08",
+            "p07",
+            "i08",
+            "d-i08"
+          ]
+        },
+        {
+          "id": "m-eval-03",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "category": "multilingual",
+          "expected": [
+            "m05"
+          ],
+          "got": [
+            "d-p01",
+            "p01",
+            "p03",
+            "h03",
+            "h02"
+          ]
+        },
+        {
+          "id": "m-eval-04",
+          "query": "Quando os clientes recebem um lembrete antes do vencimento de uma fatura?",
+          "category": "multilingual",
+          "expected": [
+            "m06"
+          ],
+          "got": [
+            "d-m03",
+            "m03",
+            "d-h05",
+            "d-i08",
+            "f08"
+          ]
+        },
+        {
+          "id": "h-eval-01",
+          "query": "After a payment is captured, what time limit applies to returning the money?",
+          "category": "hard-negative",
+          "expected": [
+            "h03"
+          ],
+          "got": [
+            "h02",
+            "d-h02",
+            "i08",
+            "d-i08",
+            "i05"
+          ]
+        },
+        {
+          "id": "h-eval-02",
+          "query": "How does the downloadable spreadsheet format handle non-English characters and tricky separators?",
+          "category": "hard-negative",
+          "expected": [
+            "h04"
+          ],
+          "got": [
+            "m08",
+            "d-m04",
+            "d-m07",
+            "d-p04",
+            "d-m03"
+          ]
+        },
+        {
+          "id": "h-eval-03",
+          "query": "Which traffic is excluded when measuring a customer's usage limit?",
+          "category": "hard-negative",
+          "expected": [
+            "h05"
+          ],
+          "got": [
+            "d-p08",
+            "h07",
+            "d-h05",
+            "d-h07",
+            "d-i01"
+          ]
+        },
+        {
+          "id": "h-eval-06",
+          "query": "Which actions are tracked in the compliance history?",
+          "category": "hard-negative",
+          "expected": [
+            "h08"
+          ],
+          "got": [
+            "f03",
+            "f02",
+            "f05",
+            "d-m01",
+            "m03"
+          ]
+        }
+      ],
+      "ranks": [
+        {
+          "id": "p-eval-01",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-m01"
+        },
+        {
+          "id": "p-eval-02",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-m04"
+        },
+        {
+          "id": "p-eval-03",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-h08"
+        },
+        {
+          "id": "p-eval-04",
+          "category": "paraphrase",
+          "rank": 2,
+          "top1": "d-p06"
+        },
+        {
+          "id": "p-eval-05",
+          "category": "paraphrase",
+          "rank": 1,
+          "top1": "p07"
+        },
+        {
+          "id": "p-eval-06",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "h05"
+        },
+        {
+          "id": "i-eval-01",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i03"
+        },
+        {
+          "id": "i-eval-02",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i04"
+        },
+        {
+          "id": "i-eval-03",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i05"
+        },
+        {
+          "id": "i-eval-04",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i06"
+        },
+        {
+          "id": "i-eval-05",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i07"
+        },
+        {
+          "id": "i-eval-06",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i08"
+        },
+        {
+          "id": "m-eval-01",
+          "category": "multilingual",
+          "rank": 3,
+          "top1": "d-h08"
+        },
+        {
+          "id": "m-eval-02",
+          "category": "multilingual",
+          "rank": 4,
+          "top1": "d-h08"
+        },
+        {
+          "id": "m-eval-03",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "d-p01"
+        },
+        {
+          "id": "m-eval-04",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "d-m03"
+        },
+        {
+          "id": "m-eval-05",
+          "category": "multilingual",
+          "rank": 2,
+          "top1": "d-m07"
+        },
+        {
+          "id": "m-eval-06",
+          "category": "multilingual",
+          "rank": 4,
+          "top1": "d-h03"
+        },
+        {
+          "id": "h-eval-01",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "h02"
+        },
+        {
+          "id": "h-eval-02",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "m08"
+        },
+        {
+          "id": "h-eval-03",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "d-p08"
+        },
+        {
+          "id": "h-eval-04",
+          "category": "hard-negative",
+          "rank": 2,
+          "top1": "d-h06"
+        },
+        {
+          "id": "h-eval-05",
+          "category": "hard-negative",
+          "rank": 2,
+          "top1": "d-h07"
+        },
+        {
+          "id": "h-eval-06",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "f03"
+        }
+      ],
+      "detailMs": {
+        "dbOpenAndMigrate": 16.3,
+        "insertAndFtsTriggers": 3.8,
+        "embeddingBackfill": 1427.8,
+        "modelColdStart": 526
+      },
+      "notes": [
+        "Model Xenova/all-MiniLM-L6-v2, q8 via examples/embedder-transformers.mjs; 384 dimensions; license Apache-2.0.",
+        "Query latency includes one external embedder process spawn per query (Node start + model load + inference), matching the production FOSSEL_EMBEDDER_CMD path.",
+        "Cold start measures one fresh embedder process probe plus database open/migrate; it is not the neural index build.",
+        "The external version marker is derived from the command string, so changing the model inside the same script requires a manual re-index; each system here uses a fresh database."
+      ]
+    },
+    {
+      "id": "neural-hybrid-multilingual",
+      "label": "Fossel hybrid + multilingual MiniLM (external embedder)",
+      "embedder": {
+        "kind": "external",
+        "model": "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
+        "license": "Apache-2.0 (inherited from base sentence-transformers model; Xenova conversion card omits a license field)",
+        "licenseSource": "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        "vectorDim": 384,
+        "vectorWeight": 1.5,
+        "calibratedOn": "train"
+      },
+      "coldStartMs": 2156.8,
+      "indexBuildMs": 3297.7,
+      "storage": {
+        "dbSizeKb": 400,
+        "modelCacheBytes": 135392208,
+        "modelCacheMb": 129.1,
+        "vectorRows": 72,
+        "vectorDim": 384
+      },
+      "latencyMs": {
+        "retrieval": {
+          "n": 24,
+          "p50": 2136.312,
+          "p95": 2184.591,
+          "mean": 2143.482,
+          "min": 2119.442,
+          "max": 2190.598
+        }
+      },
+      "eval": {
+        "overall": {
+          "queries": 24,
+          "hitRate": {
+            "1": 0.4167,
+            "3": 0.5417,
+            "5": 0.625,
+            "10": 0.8333
+          },
+          "recall": {
+            "1": 0.4167,
+            "3": 0.5417,
+            "5": 0.625,
+            "10": 0.8333
+          },
+          "mrr": 0.5272,
+          "ndcg": {
+            "1": 0.4167,
+            "3": 0.4955,
+            "5": 0.5314,
+            "10": 0.5982
+          },
+          "precision": {
+            "1": 0.4167,
+            "3": 0.1806,
+            "10": 0.0833
+          }
+        },
+        "byCategory": {
+          "hard-negative": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.3333,
+              "3": 0.3333,
+              "5": 0.5,
+              "10": 0.8333
+            },
+            "recall": {
+              "1": 0.3333,
+              "3": 0.3333,
+              "5": 0.5,
+              "10": 0.8333
+            },
+            "mrr": 0.4167,
+            "ndcg": {
+              "1": 0.3333,
+              "3": 0.3333,
+              "5": 0.4051,
+              "10": 0.5103
+            },
+            "precision": {
+              "1": 0.3333,
+              "3": 0.1111,
+              "10": 0.0833
+            }
+          },
+          "identifier": {
+            "queries": 6,
+            "hitRate": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "recall": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "mrr": 1,
+            "ndcg": {
+              "1": 1,
+              "3": 1,
+              "5": 1,
+              "10": 1
+            },
+            "precision": {
+              "1": 1,
+              "3": 0.3333,
+              "10": 0.1
+            }
+          },
+          "multilingual": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.1667,
+              "3": 0.5,
+              "5": 0.5,
+              "10": 0.8333
+            },
+            "recall": {
+              "1": 0.1667,
+              "3": 0.5,
+              "5": 0.5,
+              "10": 0.8333
+            },
+            "mrr": 0.3727,
+            "ndcg": {
+              "1": 0.1667,
+              "3": 0.377,
+              "5": 0.377,
+              "10": 0.4797
+            },
+            "precision": {
+              "1": 0.1667,
+              "3": 0.1667,
+              "10": 0.0833
+            }
+          },
+          "paraphrase": {
+            "queries": 6,
+            "hitRate": {
+              "1": 0.1667,
+              "3": 0.3333,
+              "5": 0.5,
+              "10": 0.6667
+            },
+            "recall": {
+              "1": 0.1667,
+              "3": 0.3333,
+              "5": 0.5,
+              "10": 0.6667
+            },
+            "mrr": 0.3194,
+            "ndcg": {
+              "1": 0.1667,
+              "3": 0.2718,
+              "5": 0.3436,
+              "10": 0.403
+            },
+            "precision": {
+              "1": 0.1667,
+              "3": 0.1111,
+              "10": 0.0667
+            }
+          }
+        },
+        "hardNegatives": {
+          "queries": 24,
+          "decoyTop1Rate": 0.1667,
+          "decoyTop3Rate": 0.625,
+          "targetAboveDecoyAt3": 0.4167
+        }
+      },
+      "trainCalibration": {
+        "splitSize": 8,
+        "candidates": [
+          {
+            "weight": 0.8,
+            "metrics": {
+              "queries": 8,
+              "hitRate": {
+                "1": 0.625,
+                "3": 0.875,
+                "5": 0.875,
+                "10": 0.875
+              },
+              "recall": {
+                "1": 0.625,
+                "3": 0.875,
+                "5": 0.875,
+                "10": 0.875
+              },
+              "mrr": 0.75,
+              "ndcg": {
+                "1": 0.625,
+                "3": 0.7827,
+                "5": 0.7827,
+                "10": 0.7827
+              },
+              "precision": {
+                "1": 0.625,
+                "3": 0.2917,
+                "10": 0.0875
+              }
+            },
+            "hardNegatives": {
+              "queries": 8,
+              "decoyTop1Rate": 0.125,
+              "decoyTop3Rate": 0.625,
+              "targetAboveDecoyAt3": 0.75
+            }
+          },
+          {
+            "weight": 1.5,
+            "metrics": {
+              "queries": 8,
+              "hitRate": {
+                "1": 0.625,
+                "3": 0.875,
+                "5": 1,
+                "10": 1
+              },
+              "recall": {
+                "1": 0.625,
+                "3": 0.875,
+                "5": 1,
+                "10": 1
+              },
+              "mrr": 0.7604,
+              "ndcg": {
+                "1": 0.625,
+                "3": 0.7664,
+                "5": 0.8202,
+                "10": 0.8202
+              },
+              "precision": {
+                "1": 0.625,
+                "3": 0.2917,
+                "10": 0.1
+              }
+            },
+            "hardNegatives": {
+              "queries": 8,
+              "decoyTop1Rate": 0,
+              "decoyTop3Rate": 0.75,
+              "targetAboveDecoyAt3": 0.75
+            }
+          },
+          {
+            "weight": 2,
+            "metrics": {
+              "queries": 8,
+              "hitRate": {
+                "1": 0.625,
+                "3": 0.875,
+                "5": 1,
+                "10": 1
+              },
+              "recall": {
+                "1": 0.625,
+                "3": 0.875,
+                "5": 1,
+                "10": 1
+              },
+              "mrr": 0.7542,
+              "ndcg": {
+                "1": 0.625,
+                "3": 0.7664,
+                "5": 0.8147,
+                "10": 0.8147
+              },
+              "precision": {
+                "1": 0.625,
+                "3": 0.2917,
+                "10": 0.1
+              }
+            },
+            "hardNegatives": {
+              "queries": 8,
+              "decoyTop1Rate": 0,
+              "decoyTop3Rate": 0.625,
+              "targetAboveDecoyAt3": 0.75
+            }
+          }
+        ],
+        "selectedWeight": 1.5
+      },
+      "failures": [
+        {
+          "id": "p-eval-02",
+          "query": "Where do compiled stylesheets and scripts get published before browsers download them?",
+          "category": "paraphrase",
+          "expected": [
+            "p04"
+          ],
+          "got": [
+            "d-h08",
+            "d-m04",
+            "f04",
+            "f08",
+            "d-m07"
+          ]
+        },
+        {
+          "id": "p-eval-06",
+          "query": "What limit protects the public interface from noisy customers, and how does it tell clients to slow down?",
+          "category": "paraphrase",
+          "expected": [
+            "p08"
+          ],
+          "got": [
+            "d-i08",
+            "i08",
+            "p07",
+            "d-p08",
+            "m03"
+          ]
+        },
+        {
+          "id": "m-eval-03",
+          "query": "Wann werden zwischengespeicherte Rechnungsdetails ungültig?",
+          "category": "multilingual",
+          "expected": [
+            "m05"
+          ],
+          "got": [
+            "i05",
+            "p05",
+            "d-i05",
+            "h03",
+            "d-h03"
+          ]
+        },
+        {
+          "id": "h-eval-06",
+          "query": "Which actions are tracked in the compliance history?",
+          "category": "hard-negative",
+          "expected": [
+            "h08"
+          ],
+          "got": [
+            "f03",
+            "i08",
+            "d-i03",
+            "i03",
+            "d-p01"
+          ]
+        }
+      ],
+      "ranks": [
+        {
+          "id": "p-eval-01",
+          "category": "paraphrase",
+          "rank": 6,
+          "top1": "d-p03"
+        },
+        {
+          "id": "p-eval-02",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-h08"
+        },
+        {
+          "id": "p-eval-03",
+          "category": "paraphrase",
+          "rank": 4,
+          "top1": "d-i03"
+        },
+        {
+          "id": "p-eval-04",
+          "category": "paraphrase",
+          "rank": 2,
+          "top1": "d-p06"
+        },
+        {
+          "id": "p-eval-05",
+          "category": "paraphrase",
+          "rank": 1,
+          "top1": "p07"
+        },
+        {
+          "id": "p-eval-06",
+          "category": "paraphrase",
+          "rank": null,
+          "top1": "d-i08"
+        },
+        {
+          "id": "i-eval-01",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i03"
+        },
+        {
+          "id": "i-eval-02",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i04"
+        },
+        {
+          "id": "i-eval-03",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i05"
+        },
+        {
+          "id": "i-eval-04",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i06"
+        },
+        {
+          "id": "i-eval-05",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i07"
+        },
+        {
+          "id": "i-eval-06",
+          "category": "identifier",
+          "rank": 1,
+          "top1": "i08"
+        },
+        {
+          "id": "m-eval-01",
+          "category": "multilingual",
+          "rank": 2,
+          "top1": "d-m03"
+        },
+        {
+          "id": "m-eval-02",
+          "category": "multilingual",
+          "rank": 9,
+          "top1": "p07"
+        },
+        {
+          "id": "m-eval-03",
+          "category": "multilingual",
+          "rank": null,
+          "top1": "i05"
+        },
+        {
+          "id": "m-eval-04",
+          "category": "multilingual",
+          "rank": 8,
+          "top1": "d-h02"
+        },
+        {
+          "id": "m-eval-05",
+          "category": "multilingual",
+          "rank": 1,
+          "top1": "m07"
+        },
+        {
+          "id": "m-eval-06",
+          "category": "multilingual",
+          "rank": 2,
+          "top1": "d-m08"
+        },
+        {
+          "id": "h-eval-01",
+          "category": "hard-negative",
+          "rank": 8,
+          "top1": "d-h02"
+        },
+        {
+          "id": "h-eval-02",
+          "category": "hard-negative",
+          "rank": 4,
+          "top1": "m08"
+        },
+        {
+          "id": "h-eval-03",
+          "category": "hard-negative",
+          "rank": 8,
+          "top1": "h07"
+        },
+        {
+          "id": "h-eval-04",
+          "category": "hard-negative",
+          "rank": 1,
+          "top1": "h06"
+        },
+        {
+          "id": "h-eval-05",
+          "category": "hard-negative",
+          "rank": 1,
+          "top1": "h07"
+        },
+        {
+          "id": "h-eval-06",
+          "category": "hard-negative",
+          "rank": null,
+          "top1": "f03"
+        }
+      ],
+      "detailMs": {
+        "dbOpenAndMigrate": 16,
+        "insertAndFtsTriggers": 4.5,
+        "embeddingBackfill": 3293.3,
+        "modelColdStart": 2140.8
+      },
+      "notes": [
+        "Model Xenova/paraphrase-multilingual-MiniLM-L12-v2, q8 via examples/embedder-transformers.mjs; 384 dimensions; license Apache-2.0 (inherited from base sentence-transformers model; Xenova conversion card omits a license field).",
+        "Query latency includes one external embedder process spawn per query (Node start + model load + inference), matching the production FOSSEL_EMBEDDER_CMD path.",
+        "Cold start measures one fresh embedder process probe plus database open/migrate; it is not the neural index build.",
+        "The external version marker is derived from the command string, so changing the model inside the same script requires a manual re-index; each system here uses a fresh database."
+      ]
+    }
+  ]
+}
