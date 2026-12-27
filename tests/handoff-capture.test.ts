@@ -652,14 +652,14 @@ test("doctor reports capture configuration and refuses a non-boolean setting", a
       assert.equal(result.status, 0, String(result.stderr));
       return String(result.stdout);
     };
-    assert.match(doctor(), /Handoff capture: enabled \(repository configuration only\), but no usable Claude Code or Codex Stop hook or Pi agent_before_settle extension handler was confirmed/);
+    assert.match(doctor(), /Handoff capture: enabled \(repository configuration only\), but no usable Claude Code or Codex Stop hook, Cursor afterAgentResponse hook or Pi agent_before_settle extension handler was confirmed/);
     assert.match(doctor(), /Startup handoff: disabled/);
 
     // Installing hooks for this project makes the configured Stop hook visible; execution stays unverified.
     const init = h.runCli(["init", "--hooks", "--no-dedupe", "--no-mcp"]);
     assert.equal(init.status, 0, String(init.stderr));
     const withHooks = doctor();
-    assert.match(withHooks, /Handoff capture: enabled \(repository configuration only; Claude Code and Codex Stop hooks configured in project scope; trust, execution and capture remain unverified\)\./);
+    assert.match(withHooks, /Handoff capture: enabled \(repository configuration only; Claude Code and Codex Stop hooks, the Cursor afterAgentResponse hook configured in project scope; trust, execution and capture remain unverified\)\./);
 
     writeConfig(h.repo, { captureHandoffs: true, startupHandoff: true });
     assert.match(doctor(), /Startup handoff: enabled/);

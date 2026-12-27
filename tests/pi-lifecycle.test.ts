@@ -737,7 +737,7 @@ test("Pi doctor reports extension status, capabilities and duplicate project/use
   const single = run();
   assert.equal(single.status, 0, single.stderr);
   assert.match(single.stdout, /\[project\] Pi: .*fossel\.js \(complete 6\/6\)/);
-  assert.match(single.stdout, /Topic recall: enabled .*Claude Code, Codex, Pi and Kiro/);
+  assert.match(single.stdout, /Topic recall: enabled .*Claude Code, Codex, Pi, Kiro and Cursor/);
   assert.match(single.stdout, /Pi before_agent_start extension handler configured in project standalone scope; trust, execution and delivery remain unverified/);
   assert.match(single.stdout, /Pi native extension capabilities: session_start .*custom-message-triggered runs are excluded/);
   assert.match(single.stdout, /MCP tools remain the fallback/);

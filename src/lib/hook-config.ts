@@ -52,6 +52,9 @@ const CURSOR_EVENTS: Array<[event: string, arg: string]> = [
   ["sessionStart", "cursor:sessionStart"],
   ["beforeSubmitPrompt", "cursor:beforeSubmitPrompt"],
   ["postToolUse", "cursor:postToolUse"],
+  ["postToolUseFailure", "cursor:postToolUseFailure"],
+  ["afterAgentResponse", "cursor:afterAgentResponse"],
+  ["stop", "cursor:stop"],
 ];
 
 const KIRO_EVENTS: Array<[name: string, trigger: string, arg: string]> = [
@@ -584,7 +587,9 @@ export function inspectHookConfigs(options: { cwd: string; homeDir?: string; env
  * Workspace installs target .claude/settings.json, .cursor/hooks.json and
  * .kiro/hooks/fossel.json. Global installs target the same paths under the
  * user's home directory. Existing unrelated hooks/settings are preserved;
- * malformed JSON is skipped with a warning. Opt-in Codex installs standalone
+ * malformed JSON is skipped with a warning. Cursor gets the documented
+ * lifecycle events (startup, prompt, tool success/failure, assistant response
+ * and stop); behavior stays opt-in or silent where documented. Opt-in Codex installs standalone
  * .codex/hooks.json (CODEX_HOME/hooks.json for global), never inline TOML.
  */
 export function installHookConfigs(

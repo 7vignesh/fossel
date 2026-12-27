@@ -109,12 +109,21 @@ test("SessionStart returns context and a broken database fails open", () => {
   assert.equal(hook("claude:SessionStart", { session_id: "s6" }), null);
 });
 
-test("installHookConfigs: Cursor gets version 1 and no Stop entry; reruns are byte-identical", () => {
+test("installHookConfigs: Cursor gets version 1 with documented lifecycle events; reruns are byte-identical", () => {
   const command = "fossel";
   installHookConfigs({ cwd: repo, command });
   const cursor = JSON.parse(readFileSync(join(repo, ".cursor", "hooks.json"), "utf8"));
   assert.equal(cursor.version, 1);
-  assert.equal(cursor.hooks.stop, undefined);
+  for (const [event, arg] of [
+    ["sessionStart", "cursor:sessionStart"],
+    ["beforeSubmitPrompt", "cursor:beforeSubmitPrompt"],
+    ["postToolUse", "cursor:postToolUse"],
+    ["postToolUseFailure", "cursor:postToolUseFailure"],
+    ["afterAgentResponse", "cursor:afterAgentResponse"],
+    ["stop", "cursor:stop"],
+  ] as const) {
+    assert.deepEqual(cursor.hooks[event], [{ command: `${command} hook ${arg}` }], event);
+  }
   const claude = JSON.parse(readFileSync(join(repo, ".claude", "settings.json"), "utf8"));
   assert.ok(claude.hooks.Stop[0].hooks[0].command.endsWith("hook claude:Stop"));
 

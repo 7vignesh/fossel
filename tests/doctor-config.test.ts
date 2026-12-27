@@ -143,7 +143,7 @@ test("doctor hook inspection preserves real client names and does not count disa
   const results = inspectHookConfigs(options());
   const cursor = results.find(r=>r.client === "cursor" && r.scope === "project")!;
   assert.notEqual(cursor.status, "complete"); assert.deepEqual(cursor.events, ["sessionStart"]);
-  assert.deepEqual(cursor.missingEvents, ["beforeSubmitPrompt", "postToolUse"]);
+  assert.deepEqual(cursor.missingEvents, ["beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "afterAgentResponse", "stop"]);
   const kiro = results.find(r=>r.client === "kiro" && r.scope === "project")!;
   assert.deepEqual(kiro.events, ["SessionStart"]);
 });
