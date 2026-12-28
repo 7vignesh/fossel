@@ -17,6 +17,7 @@
  *   { "writePolicy": "reviewed" }
  */
 
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -93,9 +94,17 @@ async function main() {
   }
 }
 
-const isMain =
-  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  const self = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(self);
+  } catch {
+    return resolve(process.argv[1]) === self;
+  }
+}
+
+if (isMainModule()) {
   main().catch((error) => {
     console.error(error?.message ?? String(error));
     process.exit(1);

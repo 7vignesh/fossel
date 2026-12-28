@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -408,17 +409,27 @@ test("missing optional framework packages exit non-zero with install instruction
     }
     const installPattern =
       /npm install --no-save @langchain\/mcp-adapters@\^2\.0\.0 @langchain\/core@\^1\.2\.6 @langchain\/langgraph@\^1\.4\.13 zod/;
+    const linkDir = join(dir, "linked");
+    let linkCreated = false;
+    try {
+      symlinkSync(dir, linkDir, process.platform === "win32" ? "junction" : "dir");
+      linkCreated = true;
+    } catch {
+      // Some Windows environments disallow directory links; the direct path still runs.
+    }
     for (const file of ["langchain-fossel-memory.mjs", "langgraph-fossel-memory.mjs"]) {
-      const result = spawnSync(process.execPath, [join(dir, file)], {
-        cwd: dir,
-        encoding: "utf8",
-        env: { ...cleanEnv(), HOME: dir, npm_config_cache: join(dir, "npm-cache") },
-      });
-      assert.notEqual(result.status, 0, `${file} should fail without optional packages`);
-      assert.equal(result.stdout, "", `${file} should not print partial output`);
-      assert.match(result.stderr, /Optional package "@langchain\/mcp-adapters" is not installed/);
-      assert.match(result.stderr, installPattern);
-      assert.doesNotMatch(result.stderr, /npx|fossel inspect/);
+      for (const cwd of linkCreated ? [dir, linkDir] : [dir]) {
+        const result = spawnSync(process.execPath, [join(cwd, file)], {
+          cwd,
+          encoding: "utf8",
+          env: { ...cleanEnv(), HOME: dir, npm_config_cache: join(dir, "npm-cache") },
+        });
+        assert.notEqual(result.status, 0, `${file} should fail without optional packages`);
+        assert.equal(result.stdout, "", `${file} should not print partial output`);
+        assert.match(result.stderr, /Optional package "@langchain\/mcp-adapters" is not installed/);
+        assert.match(result.stderr, installPattern);
+        assert.doesNotMatch(result.stderr, /npx|fossel inspect/);
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
