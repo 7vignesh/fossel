@@ -1,0 +1,124 @@
+﻿{
+    "issue":  293,
+    "liveModelEvaluated":  true,
+    "client":  "Kiro CLI 3.14.0 (V3 engine, headless --no-interactive)",
+    "model":  "claude-haiku-5.5",
+    "os":  "Windows x64",
+    "node":  "v22.21.1",
+    "fosselCommit":  "02b63202dbc9548dab950ce510fc8c0d923d062d",
+    "trustedTools":  "fs_read,fs_write,@fossel (shell denied in every run)",
+    "tokens":  "not reported by the client; not estimated",
+    "pilotExcluded":  "one earlier price/none run used a broken verifier path and is excluded",
+    "runs":  [
+                 {
+                     "order":  1,
+                     "task":  "price",
+                     "condition":  "none",
+                     "hiddenTestPassed":  false,
+                     "clientStatus":  "success/end_turn",
+                     "exitCode":  0,
+                     "durationMs":  30103,
+                     "credits":  0.0274,
+                     "deniedShellCalls":  3,
+                     "fosselToolCalls":  [
+
+                                         ],
+                     "memoryAccessCounts":  null,
+                     "hookStateFiles":  null
+                 },
+                 {
+                     "order":  2,
+                     "task":  "price",
+                     "condition":  "manual-mcp",
+                     "hiddenTestPassed":  true,
+                     "clientStatus":  "success/end_turn",
+                     "exitCode":  0,
+                     "durationMs":  33346,
+                     "credits":  0.0421,
+                     "deniedShellCalls":  3,
+                     "fosselToolCalls":  [
+                                             "default:?:Tool Call",
+                                             "default:?:Tool Load",
+                                             "default:?:@fossel/get_context"
+                                         ],
+                     "memoryAccessCounts":  {
+                                                "price":  2,
+                                                "retry":  2
+                                            },
+                     "hookStateFiles":  null
+                 },
+                 {
+                     "order":  3,
+                     "task":  "price",
+                     "condition":  "agentic",
+                     "hiddenTestPassed":  true,
+                     "clientStatus":  "success/end_turn",
+                     "exitCode":  0,
+                     "durationMs":  41621,
+                     "credits":  0.0345,
+                     "deniedShellCalls":  4,
+                     "fosselToolCalls":  [
+
+                                         ],
+                     "memoryAccessCounts":  {
+                                                "price":  1,
+                                                "retry":  1
+                                            },
+                     "hookStateFiles":  1
+                 },
+                 {
+                     "order":  4,
+                     "task":  "retry",
+                     "condition":  "agentic",
+                     "hiddenTestPassed":  true,
+                     "clientStatus":  "success/end_turn",
+                     "exitCode":  0,
+                     "durationMs":  39648,
+                     "credits":  0.0328,
+                     "deniedShellCalls":  3,
+                     "fosselToolCalls":  [
+
+                                         ],
+                     "memoryAccessCounts":  {
+                                                "price":  0,
+                                                "retry":  1
+                                            },
+                     "hookStateFiles":  1
+                 },
+                 {
+                     "order":  5,
+                     "task":  "retry",
+                     "condition":  "none",
+                     "hiddenTestPassed":  false,
+                     "clientStatus":  "success/end_turn",
+                     "exitCode":  0,
+                     "durationMs":  34811,
+                     "credits":  0.0298,
+                     "deniedShellCalls":  3,
+                     "fosselToolCalls":  [
+
+                                         ],
+                     "memoryAccessCounts":  null,
+                     "hookStateFiles":  null
+                 },
+                 {
+                     "order":  6,
+                     "task":  "retry",
+                     "condition":  "manual-mcp",
+                     "hiddenTestPassed":  false,
+                     "clientStatus":  "success/end_turn",
+                     "exitCode":  0,
+                     "durationMs":  30919,
+                     "credits":  0.0278,
+                     "deniedShellCalls":  3,
+                     "fosselToolCalls":  [
+                                             "default:?:Tool Call"
+                                         ],
+                     "memoryAccessCounts":  {
+                                                "price":  0,
+                                                "retry":  0
+                                            },
+                     "hookStateFiles":  null
+                 }
+             ]
+}
