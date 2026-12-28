@@ -59,6 +59,14 @@ Selection sources:
 - **Hooks (startup and capture):** optional repository-root `.fossel/config.json` key `handoffTask` (proposed name). When present it must be a valid task key; an invalid value emits a config warning and suppresses automatic handoff startup delivery and capture. When absent, hooks use the legacy slot. A hook never selects a non-legacy task on its own.
 - **No inference:** never select a task from a Git branch, worktree path, checkout name, client or session id, prompt text, transcript, diff, commit, remote URL or list order. If a caller wants task isolation, it must pass or configure a key.
 
+### Automatic task identity across independent sessions (rejected)
+
+Automatic task identity is not proposed, because no existing primitive provides a stable cross-client task key:
+
+- **Client session ids are not task ids.** Hooks receive a client-chosen `session_id`, and hook-state files are keyed by hashed `cwd\0sessionId`, but session ids are per-client, can reset or be reused, are not shared across Claude Code, Codex, Pi, Kiro, Cursor, MCP servers or terminals, and are not available to the CLI. Using them as task identity would make a handoff unpickable by a later session or another client; they remain suitable only for per-session replay and once-per-session gates.
+- **Branch, worktree and path inference is unsafe.** A branch can be switched or reused, one worktree can host multiple tasks, a moved checkout changes physical scope, and linked worktrees share the Git common directory. Inferring a task would risk reading or writing another task's state, which directly conflicts with the create-only and no-guess guarantees.
+- **Consequence for same-checkout parallel sessions.** Repository config (`handoffTask`) is shared by every session in a checkout, so automatic hooks cannot pick different task keys for two sessions in one checkout. The minimal design resolves this by failing closed: automatic delivery/capture is suppressed on ambiguity, while agents pass an explicit MCP `task` argument, the CLI uses `--task`, and separate worktrees can each set their own repository-root config. Per-session automatic hook selection would require a separate explicit design/decision and is not part of #298.
+
 Fail-closed ambiguity rule:
 
 | Selection | State of this scope | Behavior |
@@ -174,9 +182,26 @@ fossel handoff clear --task auth-cookies --if-id <handoff_id> --if-revision <rev
 - `writePolicy` is unchanged: MCP `save_handoff` and hook capture require `direct`; `reviewed` and `read-only` refuse them with existing truthful messages; local CLI task operations remain human-authorized and available.
 - Durable memory separation is unchanged: task handoffs never appear in `get_context`, `search_memory`, durable hook recall, embeddings, FTS, proposals, `fossel inspect`, `fossel stats`, `fossel explain` or exports. Durable facts still go to memory/proposals; task handoffs are only working state.
 
+## Smallest viable #298 implementation
+
+If approved with demonstrated demand, #298 should touch only these surfaces:
+
+1. **One additive migration**: rebuild `repo_handoffs` with composite `(scope, task_key)` key, `handoff_id`, `revision`, and `created_by`/`updated_by`; copy every existing row as the legacy slot with preserved fields/timestamps and generated lifecycle metadata; update `src/db/schema.sql`.
+2. **Core handoff storage/validation** (`src/lib/handoff.ts`): explicit task key validation; task-aware lookup, create, guarded replace/clear and ambiguity check using the existing immediate transactions and plain INSERT; legacy slot helpers; bounded metadata formatting.
+3. **CLI** (`src/cli.ts`): `--task` on save/show/clear, plus required `--if-id` and `--if-revision` for task-scoped replace/clear; legacy no-task flags and output behavior stay compatible.
+4. **MCP**: optional validated `task` argument on `get_handoff` and `save_handoff`; get stays read-only, save stays create-only and write-policy gated; no MCP replace/clear.
+5. **Hooks/lifecycle**: optional validated repository-root `handoffTask`; fail-closed startup selection and capture; capture replay hash binds scope and task; doctor reports selection/ambiguity metadata; existing lock, replay, freshness, framing, write-policy and durable-memory separation are reused unchanged.
+6. **Tests/docs** only for the acceptance matrix above; no leases, expiry, history, automatic task inference, new MCP write semantics, cloud/network or runtime dependency.
+
 ## Examples and acceptance scenarios
 
 These are the examples and scenarios required by #297. They describe expected behavior for #298 once approved; none are implemented in this slice.
+
+### Why existing primitives are insufficient: three multi-agent workflows
+
+1. **Same checkout, two independent tasks.** Terminal A finishes a work block and runs `fossel handoff save --goal "Move sessions to httpOnly cookies" ...`. Terminal B is working on billing and runs `fossel handoff save --goal "Retry failed invoices" ...` (or calls MCP `save_handoff`): both exit with the existing-handoff error because both resolve to the same `git:<common dir>` scope. B cannot preserve its task without clearing or replacing A's state, and with `startupHandoff` enabled a later session in the same checkout receives A's handoff even if it is working on B's task. Existing primitives can only hold one task here; there is no second slot.
+2. **Linked worktrees, two independent branches.** A developer creates worktree `feat-auth` and worktree `feat-billing` with `git worktree add`. Agent A saves its handoff in `feat-auth`; Agent B's `show`, `get_handoff` and hook startup in `feat-billing` resolve the same Git common directory and see A's handoff, while B's `save`/capture is refused because a handoff already exists. Separate clones would isolate them, but that breaks the normal shared-object worktree workflow; the current physical scope cannot distinguish the worktrees or their tasks.
+3. **Same task continued across sessions or a user clear.** Agent A saves task state; Agent B picks it up and an explicit `fossel handoff save --replace` (or `clear`) runs while another terminal still holds the old state. Existing replace has no expected revision or lifecycle id, so a stale agent's `--replace` silently overwrites B's newer state and `clear` removes it without conflict; ownership is not visible. Stop replay keys are per client session and hashed correctly, but they do not protect cross-session CLI replaces/clears, and hook capture can never update an existing handoff. Existing primitives protect only same-session Stop replay, not stale writers or ownership across sessions.
 
 ### Scenario 1: same repository, independent tasks
 
