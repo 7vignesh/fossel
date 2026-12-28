@@ -54,6 +54,7 @@
     "bench:neural": "tsx bench/neural-compare.ts",
     "bench:neural-hybrid": "tsx bench/neural-hybrid.ts",
     "bench:semantic-topic": "tsx bench/semantic-topic.ts",
+    "bench:vector-scaling": "tsx bench/vector-scaling.ts",
     "bench:drift": "tsx bench/drift.ts",
     "bench:drift:check": "tsx bench/drift.ts --check",
     "bench:topic": "tsx bench/topic-recall.ts",

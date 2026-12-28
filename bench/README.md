@@ -453,6 +453,88 @@ upper bound. `bench/results/semantic-topic.json` records the full metrics, and
 `tests/semantic-topic-eval.test.ts` pins the schema, safeguards, training-only
 calibration metadata and no-go evidence; wall-clock fields are not snapshot-checked.
 
+## Vector scaling, indexing and bounded rerank (`npm run bench:vector-scaling`, #296)
+
+`bench/datasets/vector-scaling.ts` rebuilds deterministic synthetic corpora of
+1,000, 10,000 and 50,000 memories from a fixed seed (`20261228`). Each corpus
+reuses the 45 hand-written needles/decoys and 30 labelled queries from
+`scale-1k` (15 exact-symbol, 15 paraphrase; one target per query) and fills the
+rest with unique template-generated inventory notes. Same seed produces
+identical notes, keys and labels on every platform.
+
+Four offline systems run per corpus, each in a fresh Node worker so memory and
+the query-side IDF cache are isolated:
+
+- **fossel-fts** — production `searchFts()` lexical baseline (the shipped
+  default when embeddings are disabled).
+- **fossel-vector-scan** — production `vectorSearch()` over built-in 256-dim
+  feature-hashed vectors with repo query-IDF weighting, brute-force cosine over
+  all stored vectors and sort.
+- **sqlite-vec-knn** — the same stored vectors copied into a benchmark-only
+  `vec0` cosine table and queried by KNN (`sqlite-vec` is already an optional
+  devDependency used by `bench:neural`; no runtime dependency is added).
+- **sqlite-vec-bounded-rerank** — `vec0` KNN top-20 fused with FTS5 top-20 via
+  the production weighted RRF (`fts=1`, `vector=0.8`), returning top 10.
+
+The runner reports cold start, index build, SQLite size, raw vector bytes, RSS
+and heap, p50/p95 query latency (5 untimed warmups, then 30 timed queries),
+MRR and per-category hit rates, plus top-10 scan-vs-vec0 ranking parity. Each
+worker/size runs in isolation; wall-clock fields vary between runs, so the
+output in `bench/results/vector-scaling.json` is committed as evidence rather
+than snapshot-gated, and the runner is outside `npm run ci`.
+
+Committed run (Linux CPU-only, Node 22, sqlite-vec 0.1.9):
+
+| Size | System | p50 (ms) | p95 (ms) | Peak RSS (MB) | DB (KB) | MRR | Symbol hit@1 | Paraphrase hit@3 | Scan parity (order / set) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | fossel-fts | 0.77 | 1.85 | 111.3 | 768 | 0.521 | 100.0% | 0.0% | n/a |
+| 1,000 | fossel-vector-scan | 7.32 | 9.92 | 132.7 | 2,104 | 0.285 | 46.7% | 0.0% | n/a |
+| 1,000 | sqlite-vec-knn | 0.84 | 0.87 | 108.5 | 3,172 | 0.285 | 46.7% | 0.0% | 29/30 (30/30) |
+| 1,000 | sqlite-vec-bounded-rerank | 1.70 | 2.86 | 114.5 | 3,172 | 0.527 | 100.0% | 0.0% | n/a |
+| 10,000 | fossel-fts | 0.77 | 9.83 | 122.1 | 6,012 | 0.520 | 100.0% | 0.0% | n/a |
+| 10,000 | fossel-vector-scan | 89.58 | 113.44 | 282.8 | 19,344 | 0.267 | 46.7% | 0.0% | n/a |
+| 10,000 | sqlite-vec-knn | 7.26 | 7.49 | 173.0 | 29,840 | 0.267 | 46.7% | 0.0% | 30/30 (30/30) |
+| 10,000 | sqlite-vec-bounded-rerank | 8.59 | 18.21 | 174.3 | 29,840 | 0.530 | 100.0% | 6.7% | n/a |
+| 50,000 | fossel-fts | 0.85 | 48.85 | 182.6 | 30,636 | 0.518 | 100.0% | 0.0% | n/a |
+| 50,000 | fossel-vector-scan | 604.99 | 643.98 | 414.9 | 96,104 | 0.217 | 40.0% | 0.0% | n/a |
+| 50,000 | sqlite-vec-knn | 36.55 | 38.23 | 297.1 | 147,456 | 0.217 | 40.0% | 0.0% | 30/30 (30/30) |
+| 50,000 | sqlite-vec-bounded-rerank | 39.99 | 90.75 | 298.9 | 147,456 | 0.530 | 100.0% | 6.7% | n/a |
+
+Cold start stays ~17-22 ms; index build grows to ~3.6 s (FTS only), ~5.6 s
+(embedding backfill + insert for scan) or ~6.5 s (vec0 build). The `vec0`
+table adds ~51 MB on disk at 50k on top of ~50 MB of stored float32 vectors;
+the FTS-only database is ~30 MB. `fossel-fts` runs with embeddings disabled
+and builds no vector table, matching the shipped default. The single 1k
+exact-order mismatch is a near-tie swap between two filler notes in the same
+top-10 set: quality is identical and top-1 is unchanged.
+
+**Decision: no-go for a production retrieval or default change.** The decision
+rule requires, at the largest corpus, same-set parity and identical quality,
+at least 2x p95 speedup over the scan, and bounded rerank improving MRR by at
+least 0.05 over the shipped FTS baseline without category regression. `sqlite-vec`
+passes parity and speed decisively (16.85x p95 speedup, 643.98 -> 38.23 ms at
+50k, same result set and quality on all 30 queries at every size), but bounded
+rerank only reaches MRR 0.5300 versus shipped FTS 0.5178 (+0.0122): lexical
+already finds 100% of symbol targets at top 1, and the vector leg adds only one
+paraphrase hit@3 (6.7%) at 10k/50k. That gain does not justify adopting a
+native-extension dependency across platforms or changing the dependency-free
+default. Default retrieval and all existing snapshots are unchanged;
+`sqlite-vec` remains a benchmark-only devDependency and no runtime dependency
+or external service is added. A future opt-in indexing path would need its own
+maintainer-reviewed proposal, cross-platform packaging verification and a
+stronger quality case.
+
+**Limits.** Corpora are synthetic and template-generated, with 30 queries (15
+exact-symbol, 15 paraphrase) and one target each; results do not predict
+real-repository corpus growth or semantic paraphrase quality. Timings come from
+one Linux host and are warm-cache wall clock over 30 queries, so p95 is coarse
+and run-to-run variance exists. `sqlite-vec` loading is verified only in this
+environment, not on Windows/macOS. Only built-in hashed vectors are compared
+(no external model; see `bench:neural` and `bench:neural-hybrid` for model
+comparisons), and rerank pool/weights were fixed from production defaults rather
+than tuned. `tests/vector-scaling-eval.test.ts` pins dataset determinism,
+validation, decision thresholds and the committed result schema.
+
 ## Adding a benchmark case
 
 A retrieval change only counts if the numbers support it, and the numbers come from the
