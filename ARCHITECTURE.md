@@ -175,6 +175,10 @@ automatically but are never written or cleared; `handoff show` and
 `get_handoff` label them stale when the limit is valid. An invalid value emits a
 startup configuration warning and suppresses automatic delivery.
 
+Task-scoped handoffs for parallel sessions are only a proposal at this point;
+see [the task-scoped working memory design](examples/task-scoped-working-memory-design.md)
+(#297). No task identity, ownership or schema change is implemented yet.
+
 ## Agent integration
 
 Fossel does not decide when to recall or save; the client's model does. Three
