@@ -476,7 +476,15 @@ function withTraceLock<T>(dir: string, fn: () => T): T | null {
       closeSync(openSync(lock, "wx", 0o600));
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      const code = (error as NodeJS.ErrnoException).code;
+      // On Windows, creating the lock while a just-removed one is still
+      // delete-pending (another process holds a handle, e.g. a contender's
+      // lstat) fails with EPERM/EACCES instead of EEXIST. That is contention,
+      // not a permission error, so it waits within the same deadline (#321).
+      // Elsewhere those codes are real permission errors and fail fast.
+      const contended =
+        code === "EEXIST" || (process.platform === "win32" && (code === "EPERM" || code === "EACCES"));
+      if (!contended) return null;
       try {
         if (Date.now() - lstatSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true });
       } catch {
