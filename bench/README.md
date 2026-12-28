@@ -608,3 +608,8 @@ queries that returned nothing relevant, with what came back instead. Aggregate
 percentages tell you whether something moved; the miss list tells you why, and it
 is what drove the largest improvement in the project (the stemmed-prefix tier was
 designed by reading it, not by guessing).
+
+## Live matched coding-task comparison (#293)
+
+An opt-in, credit-spending live check with Kiro CLI comparing no Fossel, manual MCP and agentic hooks on two coding tasks with hidden tests. It is not run in CI. See [`live-matched-eval.md`](live-matched-eval.md) for the procedure, results and limitations.
+
