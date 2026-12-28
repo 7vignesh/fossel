@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -222,7 +222,7 @@ class MockMCPAdapter {
 }
 
 test("example connection, helper and install configuration stays local, explicit and framework-free", () => {
-  const root = "/tmp/example-repo";
+  const root = resolve("/tmp/example-repo");
   const connection = fosselServerConnection(root);
   assert.equal(connection.command, "npx");
   assert.deepEqual(connection.args, ["-y", "fossel"]);
