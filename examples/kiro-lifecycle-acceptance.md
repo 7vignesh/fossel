@@ -51,7 +51,7 @@ Headless Kiro CLI 3.14.0 can execute the initial `UserPromptSubmit` hook before 
 ## Install, trust and MCP fallback
 
 - Kiro hooks: `fossel init --hooks` writes `.kiro/hooks/fossel.json` by default; `fossel init --hooks --kiro` selects Kiro only; `--global` writes `~/.kiro/hooks/fossel.json` (CLI V3 global location). The v1 schema uses `SessionStart`, `UserPromptSubmit`, `Stop` command actions calling `fossel hook kiro:<event>`, with `timeout: 60`, `enabled: true`, and preserves unrelated hooks/bytes on rerun. Remove only Fossel's `.kiro/hooks/fossel.json` file (or its entries) to uninstall; unrelated hook files are untouched.
-- MCP: `fossel init` detects `.kiro`/`~/.kiro` and registers `.kiro/settings/mcp.json` or `~/.kiro/settings/mcp.json` with the standard `mcpServers.fossel` entry (`npx -y fossel`; existing entries preserved; malformed files skipped with warning). `--no-mcp` skips MCP registration.
+- MCP: `fossel init` detects a project `.kiro` (or `~/.kiro` with `--global`; an explicit `--kiro` also counts) and registers `.kiro/settings/mcp.json` or `~/.kiro/settings/mcp.json` with the standard `mcpServers.fossel` entry (`npx -y fossel`; existing entries preserved; malformed files skipped with warning). `--no-mcp` skips MCP registration.
 - Trust: Kiro V3 loads workspace hooks and workspace MCP config only after workspace trust is granted. Fossel never changes `trust.json` or any trust decision. Live acceptance uses the per-launch `--workspace-trust trusted` flag in a disposable directory.
 
 ## Verification evidence

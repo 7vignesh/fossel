@@ -373,7 +373,7 @@ rows. There is no replace mode; to wipe, delete the database file.
 | Cursor | `.cursor/mcp.json` | `~/.cursor/mcp.json` |
 | Kiro | `.kiro/settings/mcp.json` | `~/.kiro/settings/mcp.json` |
 
-An existing `fossel` entry is never changed, other servers and settings are kept, and malformed files are skipped with a warning. On Windows, Claude Code and Codex entries use `cmd /c npx` because those clients spawn without a shell; Cursor, Pi and Kiro resolve `npx` shims themselves.
+Project-level Kiro registration needs a project `.kiro` directory or an explicit `--kiro`; a user-level `~/.kiro` alone only counts with `--global`, so plain `init` never creates `.kiro/settings/mcp.json` in a repository that does not use Kiro. An existing `fossel` entry is never changed, other servers and settings are kept, and malformed files are skipped with a warning. On Windows, Claude Code and Codex entries use `cmd /c npx` because those clients spawn without a shell; Cursor, Pi and Kiro resolve `npx` shims themselves.
 
 Re-running `init` replaces only the content between the markers. Everything outside the block is preserved, so the operation is idempotent and never clobbers your own instructions.
 

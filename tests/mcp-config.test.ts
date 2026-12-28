@@ -42,6 +42,51 @@ test("detects harnesses from their home and project footprints", () => {
   assert.deepEqual(detectMcpClients(cwd, home, {}), ["claude", "codex", "pi", "cursor", "kiro"]);
 });
 
+// Kiro: a user-level ~/.kiro must not create project config in every repo where
+// plain init runs. Project registration needs a project .kiro or an explicit
+// --kiro; --global still registers from the user-level footprint.
+test("a user-level ~/.kiro alone does not register Kiro MCP in a project", () => {
+  mkdirSync(join(home, ".kiro"));
+  assert.deepEqual(detectMcpClients(cwd, home, {}), []);
+  const result = installMcpConfigs({ cwd, homeDir: home, platform: "linux" });
+  assert.deepEqual(result.registered, []);
+  assert.equal(existsSync(join(cwd, ".kiro")), false, "no project .kiro directory is created");
+});
+
+test("a project .kiro directory registers project-level Kiro MCP", () => {
+  mkdirSync(join(home, ".kiro"));
+  mkdirSync(join(cwd, ".kiro"));
+  assert.deepEqual(detectMcpClients(cwd, home, {}), ["kiro"]);
+  installMcpConfigs({ cwd, homeDir: home, platform: "linux" });
+  assert.deepEqual(json(join(cwd, ".kiro", "settings", "mcp.json")), { mcpServers: { fossel: { command: "npx", args: ["-y", "fossel"] } } });
+  assert.equal(existsSync(join(home, ".kiro", "settings", "mcp.json")), false, "project install leaves the user config alone");
+});
+
+test("--global registers user-level Kiro MCP from ~/.kiro without touching the project", () => {
+  mkdirSync(join(home, ".kiro"));
+  assert.deepEqual(detectMcpClients(cwd, home, {}, { global: true }), ["kiro"]);
+  installMcpConfigs({ cwd, homeDir: home, global: true, platform: "linux" });
+  assert.ok(json(join(home, ".kiro", "settings", "mcp.json")).mcpServers.fossel);
+  assert.equal(existsSync(join(cwd, ".kiro")), false);
+});
+
+test("an explicitly requested Kiro client registers project MCP without a project .kiro", () => {
+  const result = installMcpConfigs({ cwd, homeDir: home, platform: "linux", explicitClients: ["kiro"] });
+  assert.equal(result.registered.length, 1);
+  assert.ok(json(join(cwd, ".kiro", "settings", "mcp.json")).mcpServers.fossel);
+});
+
+test("an existing project Kiro config is preserved byte for byte", () => {
+  mkdirSync(join(cwd, ".kiro", "settings"), { recursive: true });
+  const path = join(cwd, ".kiro", "settings", "mcp.json");
+  const original = JSON.stringify({ mcpServers: { fossel: { command: "custom", args: [] }, other: { command: "x" } } }, null, 2);
+  writeFileSync(path, original);
+  const result = installMcpConfigs({ cwd, homeDir: home, platform: "linux" });
+  assert.deepEqual(result.registered, []);
+  assert.equal(result.present.length, 1);
+  assert.equal(read(path), original);
+});
+
 test("CODEX_HOME moves Codex detection and its global config", () => {
   const codexHome = join(dir, "codex-home");
   mkdirSync(codexHome);
@@ -252,4 +297,26 @@ test("fossel init --no-mcp writes no MCP config", { timeout: 60_000 }, () => {
   const result = runInitCli(["--no-mcp"]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(join(cwd, ".cursor", "mcp.json")), false);
+});
+
+test("plain fossel init with only a user-level ~/.kiro creates no project Kiro config", { timeout: 60_000 }, () => {
+  mkdirSync(join(home, ".kiro"));
+  const out = runInitCli(["--no-dedupe"]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(existsSync(join(cwd, ".kiro")), false);
+  assert.doesNotMatch(out.stdout, /Kiro \(/);
+});
+
+test("fossel init --hooks --kiro still registers project Kiro MCP; --no-mcp still skips it", { timeout: 60_000 }, () => {
+  mkdirSync(join(home, ".kiro"));
+  const skipped = runInitCli(["--no-dedupe", "--no-mcp", "--hooks", "--kiro"]);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.equal(existsSync(join(cwd, ".kiro", "settings", "mcp.json")), false, "--no-mcp writes no MCP config");
+  assert.equal(existsSync(join(cwd, ".kiro", "hooks", "fossel.json")), true, "hooks are still installed");
+  rmSync(join(cwd, ".kiro"), { recursive: true, force: true });
+
+  const explicit = runInitCli(["--no-dedupe", "--hooks", "--kiro"]);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.ok(json(join(cwd, ".kiro", "settings", "mcp.json")).mcpServers.fossel);
+  assert.equal(existsSync(join(home, ".kiro", "settings", "mcp.json")), false);
 });

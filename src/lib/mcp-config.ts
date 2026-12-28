@@ -34,6 +34,8 @@ export interface McpInstallOptions {
   platform?: NodeJS.Platform;
   /** Skip detection and write these clients (tests). */
   clients?: McpClient[];
+  /** Clients the user named explicitly (for example `init --kiro`), added to detection. */
+  explicitClients?: McpClient[];
 }
 
 export interface McpInstallResult {
@@ -59,6 +61,7 @@ export function detectMcpClients(
   cwd: string,
   home: string,
   env: NodeJS.ProcessEnv = process.env,
+  options: { global?: boolean } = {},
 ): McpClient[] {
   const any = (...paths: string[]) => paths.some((path) => existsSync(path));
   const found: McpClient[] = [];
@@ -68,7 +71,11 @@ export function detectMcpClients(
   if (any(codexHome(home, env), join(cwd, ".codex"))) found.push("codex");
   if (any(piAgentDir(home, env), join(cwd, ".pi"))) found.push("pi");
   if (any(join(home, ".cursor"), join(cwd, ".cursor"))) found.push("cursor");
-  if (any(join(home, ".kiro"), join(cwd, ".kiro"))) found.push("kiro");
+  // A project-level Kiro config needs a project `.kiro` directory: a user-level
+  // ~/.kiro alone must not create `.kiro/settings/mcp.json` in every repository
+  // where plain `init` runs. With --global the user-level footprint counts.
+  const kiroFootprint = options.global ? [join(home, ".kiro"), join(cwd, ".kiro")] : [join(cwd, ".kiro")];
+  if (any(...kiroFootprint)) found.push("kiro");
   return found;
 }
 
@@ -498,7 +505,10 @@ export function installMcpConfigs(options: McpInstallOptions): McpInstallResult 
   const env = options.env ?? process.env;
   const home = options.homeDir ?? homedir();
   const platform = options.platform ?? process.platform;
-  const clients = options.clients ?? detectMcpClients(options.cwd, home, env);
+  const detected = options.clients ?? detectMcpClients(options.cwd, home, env, { global: options.global });
+  const clients = MCP_CLIENTS.filter(
+    (client) => detected.includes(client) || (options.explicitClients ?? []).includes(client),
+  );
   const result: McpInstallResult = { registered: [], present: [], warnings: [] };
 
   for (const client of clients) {
