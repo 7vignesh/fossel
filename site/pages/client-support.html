@@ -1,0 +1,132 @@
+<p class="lead">Which agents Fossel works with, what has actually been checked in each, and which features are in the published release versus only on the <code>main</code> branch. This page states what the repository has evidence for. Where there is none, it says so.</p>
+
+<h2>Published release and main</h2>
+<p>The newest published release is <strong>3.4.0</strong> (npm <code>latest</code>, git tag <code>v3.4.0</code>). <code>npx -y fossel</code> installs that release, not <code>main</code>. The features below are merged to <code>main</code> but are <strong>not in 3.4.0</strong>, and they are not available through <code>npx -y fossel</code> until a later release is published.</p>
+<table>
+  <thead><tr><th>In 3.4.0 (published)</th><th>On main only (unreleased)</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Five core MCP tools, optional <code>propose_memory</code>, <code>get_handoff</code>, <code>save_handoff</code> (<code>FOSSEL_TOOLS</code>)</td>
+      <td>Repository <code>writePolicy</code> (<code>reviewed</code> and <code>read-only</code>) enforced for MCP tools and hooks</td>
+    </tr>
+    <tr>
+      <td><code>fossel init --agentic</code>, <code>--topic-recall</code>, <code>--capture-proposals</code>; Codex and Claude Code hooks for startup recall, <code>topicRecall</code>, <code>startupHandoff</code>, Stop capture of proposals and handoffs</td>
+      <td>Pi native extension (<code>fossel init --hooks --pi</code>, with <code>--uninstall</code>)</td>
+    </tr>
+    <tr>
+      <td><code>fossel handoff save|show|clear</code>, <code>fossel explain</code>, <code>fossel update</code>, doctor handoff diagnostics</td>
+      <td>Kiro CLI lifecycle hooks (startup recall, topic recall, startup handoff, bounded Stop reminders) and Kiro MCP registration</td>
+    </tr>
+    <tr>
+      <td><code>fossel inspect</code> proposal review, history, retire, consolidate; correction proposals with <code>supersedes_id</code></td>
+      <td>Cursor lifecycle hooks (<code>sessionStart</code>, queued prompt recall, <code>afterAgentResponse</code> capture, bounded Stop reminders)</td>
+    </tr>
+    <tr>
+      <td>Basic Claude Code, Cursor and Kiro hooks from plain <code>init --hooks</code>. In 3.4.0, Cursor and Kiro have MCP tools only and no <code>topicRecall</code>, <code>startupHandoff</code> or capture.</td>
+      <td>Capture-aware Stop reminders for read-only work and later tasks; opt-in local decision traces (<code>fossel traces</code>, <code>--decision-traces</code>); <code>fossel doctor</code> reports for the above</td>
+    </tr>
+  </tbody>
+</table>
+<p>Source of this split: the <code>v3.4.0</code> tag, the 3.4.0 and Unreleased sections of <code>CHANGELOG.md</code>, <code>package.json</code> (3.4.0) and the 15 commits after the tag. Use <code>fossel --version</code> to see which one you have. Evaluation harnesses, research notes and integration examples also landed on <code>main</code> after 3.4.0. They do not change what the package does.</p>
+
+<h2>What the status labels mean</h2>
+<table>
+  <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Live-verified</strong></td><td>Observed in a real installed client, on the platform and client version named. Evidence is in the repository.</td></tr>
+    <tr><td><strong>Fixture-tested</strong></td><td>Covered only by automated tests and recorded client payload fixtures. Fossel's side is checked. Client trust, hook execution and what the model actually sees are not.</td></tr>
+    <tr><td><strong>Unverified</strong></td><td>No evidence in the repository beyond documentation. Setup steps follow the client's docs.</td></tr>
+  </tbody>
+</table>
+<p>No client has had model-visible hook delivery observed directly. Where a live run shows it, the evidence is indirect: the model followed a convention that only existed in the Fossel database. Configuration, a hook running and the model receiving the text are separate things, and <code>fossel doctor</code> checks only configuration.</p>
+
+<h2>Client status</h2>
+<table>
+  <thead><tr><th>Client</th><th>MCP tools</th><th>Hook lifecycle (startup recall, topic recall, startup handoff)</th><th>Automatic proposal and handoff capture</th><th>Lifecycle hooks released in</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Codex CLI</td>
+      <td>Fixture-tested</td>
+      <td><strong>Live-verified</strong>: Windows x64, Codex CLI 0.177.1. Linux and macOS: automated CI only.</td>
+      <td><strong>Live-verified</strong> on the same setup</td>
+      <td>3.4.0</td>
+    </tr>
+    <tr>
+      <td>Claude Code</td>
+      <td>Unverified</td>
+      <td>Fixture-tested only. Live acceptance has not been done (issue #287, help wanted).</td>
+      <td>Fixture-tested only</td>
+      <td>3.4.0</td>
+    </tr>
+    <tr>
+      <td>Kiro CLI</td>
+      <td>Live-verified (manual MCP in one bounded 6-run comparison; one of two attempts failed to load the tool)</td>
+      <td><strong>Live-verified</strong>: Windows x64, Kiro CLI 3.14.0, headless. Resume does not fire <code>SessionStart</code>.</td>
+      <td>Unsupported: Kiro Stop payloads carry no assistant text. Use MCP <code>propose_memory</code> or <code>save_handoff</code>.</td>
+      <td>main only</td>
+    </tr>
+    <tr>
+      <td>Pi</td>
+      <td>Fixture-tested</td>
+      <td><strong>Live-verified</strong> against installed Pi 1.12.0, but with a local loopback mock model, not a real provider</td>
+      <td><strong>Live-verified</strong> with the same mock-model setup</td>
+      <td>main only</td>
+    </tr>
+    <tr>
+      <td>Cursor</td>
+      <td>Fixture-tested</td>
+      <td>Fixture-tested only. No live Cursor run: trust, execution and delivery are unverified. Recall is delivered on the next tool call, not on the prompt.</td>
+      <td>Fixture-tested only</td>
+      <td>main only (3.4.0 has MCP tools and basic hooks only)</td>
+    </tr>
+    <tr>
+      <td>OpenCode</td>
+      <td>Connection verified only: OpenCode 1.14.48 connected to the server. MCP tool execution was not observed.</td>
+      <td>No hooks</td>
+      <td>No hooks</td>
+      <td>Not applicable (MCP only)</td>
+    </tr>
+    <tr>
+      <td>Gemini CLI, Windsurf, Claude Desktop, Zed, Continue, Cline and other stdio MCP clients</td>
+      <td>Unverified (config follows each client's docs)</td>
+      <td>No hooks</td>
+      <td>No hooks</td>
+      <td>Not applicable (MCP only)</td>
+    </tr>
+  </tbody>
+</table>
+<p>"MCP tools: fixture-tested" means the server's tool surface and the config <code>fossel init</code> writes are tested, not that the client was run. Evidence files, all in the repository: <code>examples/codex-handoff-acceptance.md</code>, <code>examples/claude-code-parity-acceptance.md</code>, <code>examples/kiro-lifecycle-acceptance.md</code> with <code>tests/kiro-live.test.ts</code>, <code>examples/pi-lifecycle-acceptance.md</code> with <code>tests/pi-live.test.ts</code>, <code>examples/cursor-lifecycle-acceptance.md</code>, <code>bench/live-matched-eval.md</code> and the 3.4.0 notes in <code>CHANGELOG.md</code>. The Kiro comparison has one run per cell and is directional only. It does not support claims about accuracy, reliability or token savings.</p>
+
+<h2>Setup and write policy</h2>
+<ol>
+  <li>Run <code>npx -y fossel init</code> in the repository root. It prints the repo key and MCP config, adds one starter memory if the database is empty, and writes a marked <code>fossel:start</code> block to <code>AGENTS.md</code> (and rule files for clients it detects). It also registers the server in detected client configs unless you pass <code>--no-mcp</code>.</li>
+  <li>Restart the client, then check with <code>get_context</code> or the steps on your client's page.</li>
+  <li>Hooks, <code>topicRecall</code>, <code>startupHandoff</code> and automatic capture are <strong>off by default</strong>. Plain <code>init</code> installs no hooks. <code>fossel init --agentic --hooks --codex</code> (or <code>--claude</code>) turns on the repository opt-ins and installs hook files. It does not trust the hooks, so review and trust them in the client yourself.</li>
+  <li>Writes by agents are allowed by default (<code>writePolicy</code> <code>direct</code>). On <code>main</code>, set <code>"writePolicy": "reviewed"</code> in the repository-root <code>.fossel/config.json</code> to queue agent-proposed notes for your approval in <code>fossel inspect</code>, or <code>"read-only"</code> to refuse all agent writes. The 3.4.0 release has no <code>writePolicy</code>. There, keep the default five tools (no <code>propose_memory</code> or <code>save_handoff</code>) and leave the capture opt-ins off to limit agent writes.</li>
+</ol>
+
+<h2>Upgrade, uninstall and diagnose</h2>
+<h3>Upgrade</h3>
+<p>With <code>npx -y fossel</code>, <code>fossel update</code> refreshes the npx cache. A global install runs <code>npm install -g fossel@latest</code> through the same command. Restart your agent afterwards. After an upgrade, rerun <code>fossel init</code> (add <code>--hooks</code> and your client flags if you use hooks) so rules and hook files pick up changes. Existing entries are preserved. The database migrates automatically on first start. <code>FOSSEL_NO_UPDATE_NOTICE=1</code> turns off the one-time notice. Fossel makes no network calls of its own; <code>fossel update</code> runs npm, which downloads the package.</p>
+<h3>Uninstall</h3>
+<ul>
+  <li>MCP entry: remove the <code>fossel</code> server from the client config (Claude Code: <code>claude mcp remove fossel</code>).</li>
+  <li>Hooks: on <code>main</code>, <code>fossel init --hooks --pi --uninstall</code> removes only the generated Pi extension. For Codex, Claude Code, Cursor and Kiro there is no uninstall command. Delete the Fossel handlers from the hook file the installer reported (for example <code>.codex/hooks.json</code>, <code>.claude/settings.json</code>, <code>.cursor/hooks.json</code> or <code>.kiro/hooks/fossel.json</code>).</li>
+  <li>Rules: delete the block between <code>&lt;!-- fossel:start --&gt;</code> and <code>&lt;!-- fossel:end --&gt;</code> in <code>AGENTS.md</code> and any rule files <code>init</code> reported.</li>
+  <li>Repository settings: delete <code>.fossel/config.json</code>.</li>
+  <li>Data: there is no uninstall command for data. Delete <code>~/.fossel/memory.db</code> (or the file <code>FOSSEL_DB_PATH</code> points to) to remove all memories. This cannot be undone.</li>
+</ul>
+<h3>Diagnose</h3>
+<p><code>fossel doctor</code> is read-only. It reports the repo key, duplicate clusters, detected MCP and hook files, the repository opt-ins, the write policy and handoff eligibility. It exits non-zero when it prints a warning, and it does not run hooks. <code>fossel doctor --fix</code> applies only the safe cleanups. <code>fossel stats</code> summarises the database. <code>fossel explain "&lt;query&gt;"</code> shows what a search would return. If the wrong repo is detected, set <code>FOSSEL_WORKSPACE</code> in the client's MCP config.</p>
+
+<h2>Using several agents on one repository</h2>
+<ol>
+  <li>Use one database and one repo key. Every agent launches the same <code>npx -y fossel</code> server, and the repo is identified from the git remote, so memories are shared across clients and linked worktrees.</li>
+  <li>Let <code>AGENTS.md</code> carry the instructions. <code>fossel init</code> writes one block that Codex, Cursor, Pi and most others read, and a one-line import in an existing <code>CLAUDE.md</code>.</li>
+  <li>Hand off unfinished work explicitly: <code>fossel handoff save --goal "..." --state "..." --next "..."</code> in the repository, then start the next agent. Hooks deliver it only where <code>startupHandoff</code> is on and the client's hook is trusted. Elsewhere, ask the agent to call <code>get_handoff</code> if that tool is enabled, or run <code>fossel handoff show</code> and paste it in. <code>fossel handoff clear</code> removes it when the work is done.</li>
+  <li>Keep durable facts reviewed. With proposal capture or <code>propose_memory</code>, approve or reject proposals in <code>fossel inspect</code> before they can be recalled.</li>
+  <li>Check each agent separately with <code>fossel doctor</code>. A passing doctor shows configuration only.</li>
+</ol>
+
+<h2>Report friction</h2>
+<p>Open a <a href="https://github.com/7vignesh/fossel/issues/new?template=setup_feedback.yml" target="_blank" rel="noopener noreferrer">setup feedback issue</a> or a bug report. The form asks for the client, Fossel version, OS and a short summary of <code>fossel doctor</code>. Fossel sends nothing itself. There is no telemetry, and the form is entirely voluntary. Do not paste memory contents, prompts, file paths, repository names or credentials.</p>
