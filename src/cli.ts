@@ -285,6 +285,9 @@ function runInit(options: {
     const mcpResult = installMcpConfigs({
       cwd: process.cwd(),
       global: options.global,
+      // An explicit --kiro is Kiro setup even before the project has a .kiro
+      // directory (hooks create it after this step).
+      explicitClients: options.clients?.includes("kiro") ? ["kiro"] : undefined,
     });
     if (mcpResult.registered.length > 0) {
       console.log("");
