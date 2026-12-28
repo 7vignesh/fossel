@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -121,6 +122,33 @@ test("recordFileRefs is a no-op outside a git repo", () => {
     .prepare("SELECT COUNT(*) AS c FROM memory_file_refs")
     .get() as { c: number };
   assert.equal(count.c, 0);
+});
+
+// #319: callers run recordFileRefs inside the remember write transaction, so a
+// git spawn here holds the database write lock. A note that names no file must
+// not spawn git at all; the positive case proves the spawn counter works.
+test("recordFileRefs spawns no git process for a note that names no file", { skip: !GIT_AVAILABLE }, (t) => {
+  initRepo();
+  writeCommit("src/auth.ts", "export const jwt = 1;", "add auth");
+  const rowId = insertMemoryRow("jwt handling lives in the auth module");
+
+  const gitCalls: string[][] = [];
+  const realSpawnSync = childProcess.spawnSync;
+  t.mock.method(childProcess, "spawnSync", ((command: string, args?: readonly string[], options?: object) => {
+    if (command === "git") gitCalls.push([...(args ?? [])]);
+    return realSpawnSync(command, args ?? [], options ?? {});
+  }) as typeof childProcess.spawnSync);
+  syncBuiltinESMExports();
+  try {
+    assert.equal(recordFileRefs(db, rowId, "jwt handling lives in the auth module", dir), 0);
+    assert.deepEqual(gitCalls, [], "no git spawn for a note without file paths");
+
+    assert.equal(recordFileRefs(db, rowId, "jwt handling is in src/auth.ts", dir), 1);
+    assert.ok(gitCalls.length > 0, "a note naming a file still consults git");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("recordFileRefs records every named path, tracking what git can resolve", { skip: !GIT_AVAILABLE }, () => {

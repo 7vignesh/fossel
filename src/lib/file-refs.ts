@@ -75,12 +75,16 @@ export function recordFileRefs(
   note: string,
   cwd: string,
 ): number {
-  if (!isGitRepo(cwd)) {
+  // Extract first: most notes name no file, and `isGitRepo` spawns git. Callers
+  // run this inside the write transaction, so a needless spawn holds the
+  // database write lock for its whole duration and other writers can exhaust
+  // their busy timeout waiting (#319).
+  const paths = extractFilePaths(note);
+  if (paths.length === 0) {
     return 0;
   }
 
-  const paths = extractFilePaths(note);
-  if (paths.length === 0) {
+  if (!isGitRepo(cwd)) {
     return 0;
   }
 
