@@ -81,7 +81,7 @@
     </tr>
     <tr>
       <td>OpenCode</td>
-      <td><strong>Live-verified</strong>: OpenCode 1.14.48 connected</td>
+      <td>Connection verified only: OpenCode 1.14.48 connected to the server. MCP tool execution was not observed.</td>
       <td>No hooks</td>
       <td>No hooks</td>
       <td>Not applicable (MCP only)</td>
@@ -107,7 +107,7 @@
 
 <h2>Upgrade, uninstall and diagnose</h2>
 <h3>Upgrade</h3>
-<p>With <code>npx -y fossel</code>, <code>fossel update</code> refreshes the npx cache. A global install runs <code>npm install -g fossel@latest</code> through the same command. Restart your agent afterwards. After an upgrade, rerun <code>fossel init</code> (add <code>--hooks</code> and your client flags if you use hooks) so rules and hook files pick up changes. Existing entries are preserved. The database migrates automatically on first start. <code>FOSSEL_NO_UPDATE_NOTICE=1</code> turns off the one-time notice. <code>fossel update</code> is the only command that uses the network.</p>
+<p>With <code>npx -y fossel</code>, <code>fossel update</code> refreshes the npx cache. A global install runs <code>npm install -g fossel@latest</code> through the same command. Restart your agent afterwards. After an upgrade, rerun <code>fossel init</code> (add <code>--hooks</code> and your client flags if you use hooks) so rules and hook files pick up changes. Existing entries are preserved. The database migrates automatically on first start. <code>FOSSEL_NO_UPDATE_NOTICE=1</code> turns off the one-time notice. Fossel makes no network calls of its own; <code>fossel update</code> runs npm, which downloads the package.</p>
 <h3>Uninstall</h3>
 <ul>
   <li>MCP entry: remove the <code>fossel</code> server from the client config (Claude Code: <code>claude mcp remove fossel</code>).</li>
