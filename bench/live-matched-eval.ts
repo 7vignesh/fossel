@@ -233,7 +233,7 @@ function run(task: Task, condition: Condition, order: number, outDir: string, ki
   // Hidden verification, copied in only now.
   const created = existsSync(join(repo, "src", `${task.id}.js`));
   mkdirSync(join(repo, "verify"), { recursive: true });
-  writeFileSync(join(repo, "verify", "hidden.test.js"), task.hiddenTest.replace(/\.\.\/src\//g, "../src/"));
+  writeFileSync(join(repo, "verify", "hidden.test.js"), task.hiddenTest);
   const verify = spawnSync(NODE, ["--test", join("verify", "hidden.test.js")], { cwd: repo, encoding: "utf8", timeout: 60_000, env: cleanEnv() });
   const hiddenTestPassed = verify.status === 0 && created;
 

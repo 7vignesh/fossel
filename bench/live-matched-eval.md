@@ -33,10 +33,15 @@ Totals: none 0/2, manual MCP 1/2, agentic 2/2. All six client runs ended `succes
 
 ## What the evidence does and does not show
 
-- **Model-visible delivery (agentic):** in runs 3 and 4 the model never called a tool, yet its code followed a convention that existed only in the Fossel DB. That shows hook output reached the model. The access counts show what Fossel selected. The client does not expose the injected context itself.
+- **Model-visible hook delivery is inferred, not directly observed.** Kiro's headless stream does not include the injected hook context, so no transcript shows the delivered text. Each layer has its own evidence:
+  - *Configuration:* `.kiro/hooks/fossel.json` and `.fossel/config.json` were written before the run.
+  - *Invocation:* one hook-state file was written per agentic run.
+  - *Output:* DB access counts show which memories Fossel selected and emitted (run 3: both task memories; run 4: retry only).
+  - *Model-visible delivery (indirect):* in runs 3 and 4 the model made no Fossel tool calls, yet its code followed a convention that existed only in the Fossel DB and that the `none` runs did not follow. That is strong indirect evidence that the hook output reached the model, but it was not observed directly.
+- **Manual MCP retrieval is directly observed.** The stream records the `get_context` tool calls and their success or failure status.
 - **Manual MCP depends on the model's choice to call a tool and on deferred tool loading in this Kiro version.** It succeeded once and failed once at the same step. This is the failure mode agentic hooks remove. It is a real observed failure, not a harness error.
-- **Retrieval precision:** in run 3 the agentic condition also surfaced the unrelated retry memory, while run 4 surfaced only its own topic. Manual `get_context` in run 2 returned both. Neither extra memory changed the outcome.
-- **Cost:** credits come from the client's own `meteringUsage` events. Token counts are not reported by Kiro in headless stream output, so they were not estimated. The differences of a few thousandths of a credit are within normal run-to-run noise at n=1.
+- **Unrelated memory retrieval:** in run 3 the agentic condition also surfaced the unrelated retry memory, while run 4 surfaced only its own topic. Manual `get_context` in run 2 returned both. Neither extra memory changed the outcome.
+- **Cost:** credits come from the client's own `meteringUsage` events. Token counts are not reported by Kiro in headless stream output, so they were not estimated. With one run per cell, the credit differences between conditions cannot be interpreted.
 
 ## Limitations
 
@@ -45,6 +50,10 @@ Totals: none 0/2, manual MCP 1/2, agentic 2/2. All six client runs ended `succes
 - The shell was denied, so models could not run their own tests. This was the same in all conditions.
 - The manual MCP outcome depends on how Kiro 3.14.0 defers MCP tool schemas. Other clients or versions may differ.
 - Codex was not used, to conserve usage. Claude Code live acceptance (#287) remains blocked.
+
+## Reproducibility
+
+The task prompts, memory corpus, fixture repo and hidden tests are all defined in [`live-matched-eval.ts`](live-matched-eval.ts), and the hidden tests are deterministic. Before the six runs, both hidden tests were checked against reference implementations, which passed 2/2, and against the pilot's no-Fossel output, which failed 2/2. Model outputs are nondeterministic, so rerunning reproduces the setup and the verification, not the exact outcomes.
 
 ## Reproduce
 
