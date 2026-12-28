@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -13,7 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -486,6 +487,62 @@ test("concurrent processes serialize trace writes without loss or corruption", {
   assert.equal(new Set(events.map((event) => event.id)).size, 20);
   assert.equal(events.every((event) => event.stage === "get_context" && event.correlationId === CORR), true);
   assert.equal(existsSync(`${traceFilePath(traceDir)}.lock`), false);
+});
+
+// #321: on Windows, creating the lock while a just-removed one is still
+// delete-pending fails with EPERM instead of EEXIST. That is contention and must
+// wait within the lock deadline; elsewhere EPERM is a real error and fails fast.
+function withLockOpenFailures(code: string, failures: number, platform: NodeJS.Platform, fn: () => void): number {
+  const realOpenSync = fs.openSync;
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  let lockOpens = 0;
+  fs.openSync = ((path: fs.PathLike, ...rest: unknown[]) => {
+    if (String(path).endsWith(".lock")) {
+      lockOpens += 1;
+      if (lockOpens <= failures) throw Object.assign(new Error(`synthetic ${code}`), { code });
+    }
+    return (realOpenSync as (...args: unknown[]) => number)(path, ...rest);
+  }) as typeof fs.openSync;
+  syncBuiltinESMExports();
+  Object.defineProperty(process, "platform", { ...realPlatform, value: platform });
+  try {
+    fn();
+  } finally {
+    Object.defineProperty(process, "platform", realPlatform);
+    fs.openSync = realOpenSync;
+    syncBuiltinESMExports();
+  }
+  return lockOpens;
+}
+
+test("a Windows delete-pending lock (EPERM) is waited out, not treated as a failed write", () => {
+  const traceDir = join(dir, "eperm-win32");
+  let written = false;
+  const opens = withLockOpenFailures("EPERM", 3, "win32", () => {
+    written = recordDecisionTrace(
+      { kind: "recall", stage: "get_context", outcome: "emitted" },
+      { dir: traceDir, repoId: REPO_A, correlationId: CORR },
+    );
+  });
+  assert.equal(written, true, "the write succeeds once the lock can be created");
+  assert.equal(opens, 4, "three contended attempts, then the successful one");
+  assert.equal(readDecisionTraces({ dir: traceDir, limit: 10 }).length, 1);
+  assert.equal(existsSync(`${traceFilePath(traceDir)}.lock`), false);
+});
+
+test("outside Windows a lock EPERM is a real permission error and fails fast", () => {
+  const traceDir = join(dir, "eperm-posix");
+  let written = true;
+  const started = Date.now();
+  const opens = withLockOpenFailures("EPERM", Number.POSITIVE_INFINITY, "linux", () => {
+    written = recordDecisionTrace(
+      { kind: "recall", stage: "get_context", outcome: "emitted" },
+      { dir: traceDir, repoId: REPO_A, correlationId: CORR },
+    );
+  });
+  assert.equal(written, false);
+  assert.equal(opens, 1, "no retry on a non-contention error");
+  assert.ok(Date.now() - started < 1000, "does not wait for the lock deadline");
 });
 
 // --- selection, gate and hook instrumentation -------------------------------
