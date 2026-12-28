@@ -1037,6 +1037,8 @@ The report is a **fresh-session-state preview**, not a reconstruction of an exis
 
 A handoff parks an unfinished task so a later session, or another terminal, can pick it up. It has three fields of up to 500 characters each: the goal, the current state and the next step. There is one active handoff per local repository.
 
+Task-scoped handoffs for parallel agent sessions are proposed but not implemented; see the [task-scoped working memory design](examples/task-scoped-working-memory-design.md) (#297). Until an approved implementation ships, the existing one-handoff-per-repository behavior and create-only semantics below remain unchanged.
+
 ```bash
 fossel handoff save --goal "Move sessions to httpOnly cookies" \
   --state "Login uses cookies; logout still clears localStorage" \
