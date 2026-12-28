@@ -1,6 +1,6 @@
 # Fossel
 
-> Local-first MCP memory server for coding agents. Stores per-repo conventions, bug fixes, decisions and reviewer patterns in SQLite (FTS5) on your machine and serves them back to Claude Code, Codex CLI, Kiro CLI, Cursor, Pi, Gemini CLI and any stdio MCP client. No account, no cloud, no LLM and no network at runtime.
+> Local-first MCP memory server for coding agents. Stores per-repo conventions, bug fixes, decisions and reviewer patterns in SQLite (FTS5) on your machine and serves them back to Claude Code, Codex CLI, Kiro CLI, Cursor, Pi, Gemini CLI and other stdio MCP clients (how much of each client has been checked varies: see the client support page below). No account, no cloud, no LLM and no network at runtime.
 
 Install: `npx -y fossel init --global` in a repo root registers the server with every detected harness. Node.js 20+. MIT licensed. Source: https://github.com/7vignesh/fossel
 
@@ -86,6 +86,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 
 - [Documentation](https://fossel.app/docs/): quickstart and client setup
 - [MCP tools reference](https://fossel.app/docs/mcp-tools/): generated from the running server
+- [Client support and status](https://fossel.app/docs/client-support/): live-verified, fixture-tested and unverified clients; published release vs main; upgrade, uninstall, diagnostics
 - [CLI reference](https://fossel.app/docs/cli/)
 - [How Fossel works](https://fossel.app/docs/how-fossel-works/)
 - [Architecture](https://github.com/7vignesh/fossel/blob/main/ARCHITECTURE.md)

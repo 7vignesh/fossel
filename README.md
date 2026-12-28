@@ -1,6 +1,6 @@
 # Fossel
 
-**Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Works with **Claude Code**, **Codex CLI**, **Kiro CLI**, **Pi**, **Cursor**, **Claude Desktop**, and any **stdio MCP** client. **No accounts, no cloud.**
+**Local-first MCP memory for every repo you work on.** Store conventions, bug fixes, reviewer patterns, and decisions in **SQLite on your machine** (with FTS5 search). Serves **Claude Code**, **Codex CLI**, **Kiro CLI**, **Pi**, **Cursor**, **Claude Desktop** and other **stdio MCP** clients; how much of each has been checked differs, see [Client support and status](#client-support-and-status). **No accounts, no cloud.**
 
 [![npm](https://img.shields.io/npm/v/fossel?color=cb3837&logo=npm)](https://www.npmjs.com/package/fossel) [![downloads](https://img.shields.io/npm/dm/fossel?color=blue)](https://www.npmjs.com/package/fossel) [![CI](https://img.shields.io/github/actions/workflow/status/7vignesh/fossel/ci.yml?branch=main&label=CI)](https://github.com/7vignesh/fossel/actions/workflows/ci.yml) [![license: MIT](https://img.shields.io/github/license/7vignesh/fossel)](LICENSE) [![MCP clients](https://img.shields.io/badge/MCP_clients-Claude_Code%2C_Codex%2C_Pi%2C_Cursor-informational)](https://fossel.app/docs/)
 
@@ -25,7 +25,7 @@ The weak spot is paraphrase and synonym queries; see [Benchmarks](#benchmarks). 
 
 ## One-prompt setup
 
-Paste this into Claude Code, Codex CLI, Cursor, Pi or any coding agent, from the repo you want Fossel in:
+Paste this into Claude Code, Codex CLI, Cursor, Pi or another coding agent that can run shell commands and use MCP servers, from the repo you want Fossel in:
 
 ```text
 Set up Fossel (local-first MCP memory) for this repo. Read https://fossel.app/llms.txt, then run `npx -y fossel init` in the repo root, restart this session so the fossel MCP server loads, and call get_context to confirm it works.
@@ -82,6 +82,57 @@ Requires **Node.js 20 or newer** (`engines.node` in `package.json`).
    You should see your memory returned.
 
 **Database path:** `~/.fossel/memory.db` (override with `FOSSEL_DB_PATH`).
+
+**What `init` writes.** Plain `fossel init` resolves the repo key, adds one starter memory if the database is empty, writes a marked `<!-- fossel:start -->` block to `AGENTS.md` (plus rule files for clients it detects) and registers the MCP server in detected client configs (`--no-mcp` skips that). It installs no hooks, and hooks, `topicRecall`, `startupHandoff` and automatic capture stay off until you opt in (see [`fossel init`](#fossel-init)). Agent writes are allowed by default; the [repository write policy](#repository-write-policy) restricts them.
+
+---
+
+## Client support and status
+
+Statuses come from evidence in this repository, not from what a client's docs promise:
+
+- **Live-verified**: observed in a real installed client, on the version and platform named.
+- **Fixture-tested**: only automated tests and recorded payload fixtures. Fossel's side is checked; client trust, hook execution and model-visible delivery are not.
+- **Unverified**: no evidence beyond documentation.
+
+| Client | MCP tools | Hook lifecycle (startup recall, `topicRecall`, `startupHandoff`) | Automatic proposal/handoff capture | Hooks released in | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| Codex CLI | Fixture-tested | **Live-verified** (Windows x64, Codex CLI 0.177.1; Linux/macOS CI only) | **Live-verified** (same setup) | 3.4.0 | [`examples/codex-handoff-acceptance.md`](examples/codex-handoff-acceptance.md), CHANGELOG 3.4.0 |
+| Claude Code | Unverified | Fixture-tested only | Fixture-tested only | 3.4.0 | [`examples/claude-code-parity-acceptance.md`](examples/claude-code-parity-acceptance.md); live acceptance is open and help wanted ([#287](https://github.com/7vignesh/fossel/issues/287)) |
+| Kiro CLI | Live-verified (one bounded comparison: 1 of 2 manual attempts failed to load the tool) | **Live-verified** (Windows x64, Kiro CLI 3.14.0, headless) | Unsupported (Stop payload has no assistant text; use MCP `propose_memory` / `save_handoff`) | main only | [`examples/kiro-lifecycle-acceptance.md`](examples/kiro-lifecycle-acceptance.md), `tests/kiro-live.test.ts`, [`bench/live-matched-eval.md`](bench/live-matched-eval.md) |
+| Pi | Fixture-tested | **Live-verified** against installed Pi 1.12.0 with a loopback mock model, not a real provider | **Live-verified** (same mock-model setup) | main only | [`examples/pi-lifecycle-acceptance.md`](examples/pi-lifecycle-acceptance.md), `tests/pi-live.test.ts` |
+| Cursor | Fixture-tested | Fixture-tested only; trust, execution and delivery unverified | Fixture-tested only | main only (3.4.0: MCP tools and basic hooks) | [`examples/cursor-lifecycle-acceptance.md`](examples/cursor-lifecycle-acceptance.md) |
+| OpenCode | **Live-verified** (OpenCode 1.14.48 connected) | No hooks | No hooks | n/a | [site: OpenCode page](https://fossel.app/docs/opencode-windsurf/) |
+| Gemini CLI, Windsurf, Claude Desktop, Zed, Continue, Cline, other stdio clients | Unverified (config follows each client's docs) | No hooks | No hooks | n/a | none |
+
+No client has had model-visible hook delivery observed directly. Live runs show it only indirectly (the model followed a convention that existed only in the Fossel database), and `fossel doctor` checks configuration only. The Kiro comparison has one run per condition per task and is directional only. It does not support claims about accuracy, reliability or token savings.
+
+### Published release vs main
+
+The published release is **3.4.0** (npm `latest`, tag `v3.4.0`); `npx -y fossel` installs it. These are on `main` after the tag and are **not** in 3.4.0:
+
+- repository `writePolicy` (`reviewed`, `read-only`) for MCP tools and hooks
+- Pi native extension (`fossel init --hooks --pi`, `--uninstall`)
+- Kiro CLI lifecycle hooks and Kiro MCP registration
+- Cursor lifecycle hooks (`sessionStart`, queued prompt recall, `afterAgentResponse` capture, bounded Stop reminders)
+- capture-aware Stop reminders for read-only work and later tasks
+- opt-in local decision traces (`fossel traces`, `--decision-traces`)
+
+In 3.4.0: the five core tools and the optional `propose_memory`, `get_handoff` and `save_handoff`; `init --agentic`, `--topic-recall` and `--capture-proposals`; Codex and Claude Code hooks (startup recall, `topicRecall`, `startupHandoff`, Stop capture); basic Claude Code, Cursor and Kiro hooks; `fossel handoff`, `explain`, `update` and `inspect`. Run `fossel --version` to see which you have. To try `main`, build from source (see [Development](#development-from-source)).
+
+### Upgrade, uninstall and diagnose
+
+- **Upgrade:** `fossel update`, then restart your agent. Rerun `fossel init` (with your `--hooks` flags) to refresh rules and hook files; existing entries are preserved and the database migrates on first start. See [`fossel update`](#fossel-update).
+- **Uninstall:** remove the `fossel` server from your client's MCP config (Claude Code: `claude mcp remove fossel`); delete the marked `fossel:start`/`fossel:end` block from `AGENTS.md` and any rule files `init` reported; delete `.fossel/config.json`. For hooks, only the Pi extension has an uninstall command (`fossel init --hooks --pi --uninstall`, on `main`); for Codex, Claude Code, Cursor and Kiro delete the Fossel handlers from the hook file `init` reported. Memories are not removed by any of this: delete `~/.fossel/memory.db` (or your `FOSSEL_DB_PATH` file) to erase them, which cannot be undone.
+- **Diagnose:** `fossel doctor` (read-only; exits non-zero when it prints a warning; never runs hooks), `fossel doctor --fix` for the safe cleanups, `fossel stats`, `fossel explain "<query>"`. If the wrong repo is detected, set `FOSSEL_WORKSPACE`.
+
+### Using several agents on one repo
+
+All agents launch the same `npx -y fossel` server and the repo is identified from its git remote, so they share one memory (linked worktrees too). Put instructions in `AGENTS.md` (`init` writes one block that most clients read). To hand unfinished work to the next agent, run `fossel handoff save --goal "..." --state "..." --next "..."`; it is delivered at startup only where `startupHandoff` is on and that client's hook is trusted, otherwise use `get_handoff` (if enabled) or `fossel handoff show`. Review agent-proposed notes in `fossel inspect` before they are recalled, and check each client with `fossel doctor`.
+
+### Feedback
+
+Hit friction during setup or daily use? Open a [setup feedback issue](https://github.com/7vignesh/fossel/issues/new?template=setup_feedback.yml). The form asks for client, version, OS and a short `fossel doctor` summary. It is voluntary, Fossel has no telemetry, and you should not paste memory content, prompts, paths, repository names or credentials. The same information is on the [site](https://fossel.app/docs/client-support/).
 
 ---
 
@@ -1792,4 +1843,4 @@ for metric definitions, the dataset design constraints, and how to run it.
 
 ## Community
 
-If Fossel saves you time, **[star the repo](https://github.com/7vignesh/fossel)** and **[open an issue](https://github.com/7vignesh/fossel/issues)** for bugs or ideas - that helps others discover it too.
+If Fossel saves you time, **[star the repo](https://github.com/7vignesh/fossel)** and **[open an issue](https://github.com/7vignesh/fossel/issues)** for bugs or ideas - that helps others discover it too. Setup friction? Use the [setup feedback form](https://github.com/7vignesh/fossel/issues/new?template=setup_feedback.yml) (no memory content, prompts, paths or credentials).

@@ -20,6 +20,12 @@ export const GROUPS = [
         description:
           "What Fossel solves, why it runs fully local on SQLite, and how to start it with npx or a global install.",
       },
+      {
+        slug: "client-support",
+        title: "Client Support & Status",
+        description:
+          "Which clients are live-verified, fixture-tested or unverified, what is in the published release versus main, plus upgrade, uninstall, diagnostics and feedback.",
+      },
     ],
   },
   {

@@ -1,0 +1,83 @@
+name: Setup or workflow feedback
+description: Tell us where onboarding or day-to-day use of Fossel was hard (optional, no telemetry)
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping. This form is voluntary. Fossel sends nothing on its own and has no telemetry.
+
+        **Do not paste** memory contents, prompts, transcripts, file or directory paths, repository names, tokens or any other credentials. Describe problems in your own words instead.
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options:
+        - Codex CLI
+        - Claude Code
+        - Kiro CLI
+        - Pi
+        - Cursor
+        - Claude Desktop
+        - Gemini CLI
+        - OpenCode
+        - Windsurf
+        - Other MCP client
+    validations:
+      required: true
+  - type: input
+    id: client-version
+    attributes:
+      label: Client version
+      placeholder: e.g. 0.177.1
+  - type: input
+    id: version
+    attributes:
+      label: Fossel version
+      description: Output of `npx -y fossel --version`, or say "built from main".
+      placeholder: 3.4.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: Windows 11 / macOS 15 / Ubuntu 24.04
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where did you get stuck?
+      options:
+        - Install or init
+        - Adding Fossel to my client
+        - Hooks or opt-ins
+        - Write policy or proposal review
+        - Handoffs between agents
+        - Upgrade
+        - Uninstall
+        - Docs were unclear or wrong
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: What was hard or confusing?
+      description: What you tried, what you expected and what happened. No paths, prompts or memory text.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Summary of `fossel doctor`
+      description: A short summary only, for example which hook files it found and which lines start with a warning sign. Remove paths, repo names and anything private before pasting.
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Privacy check
+      options:
+        - label: I did not include memory content, prompts, paths, repository names or credentials.
+          required: true
