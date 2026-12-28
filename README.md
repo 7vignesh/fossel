@@ -1484,6 +1484,12 @@ Replace `/path/to/your/project` with an absolute path; Cline's MCP documentation
 
 ---
 
+## LangChain and LangGraph memory examples (optional)
+
+Optional examples show LangChain.js and LangGraph.js agents consuming Fossel's MCP tools over the same local stdio server as every other client. They keep recall scoped to the current repository and route writes through the explicit `reviewed` proposal flow, with no model, API key or framework dependency required for the default flows. See [`examples/langchain-langgraph-memory.md`](examples/langchain-langgraph-memory.md) for supported versions, installation, commands, the offline/mock smoke test and limitations.
+
+---
+
 ## Development (from source)
 
 ```bash
