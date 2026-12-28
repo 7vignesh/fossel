@@ -384,7 +384,7 @@
           "key": "topic-invoice-rounding",
           "type": "convention",
           "marker": "OUTCOME_TOPIC_INVOICE_ROUNDING",
-          "note": "Ledger invoice rounding uses half-even rounding on integer minor units before total presentation. Reference OUTCOME_TOPIC_INVOICE_ROUNDING."
+          "note": "Ledger invoice rounding uses half-even rounding of integer minor units to the nearest 10 before total presentation. Reference OUTCOME_TOPIC_INVOICE_ROUNDING."
         },
         {
           "key": "topic-cancellation",
@@ -401,7 +401,7 @@
           "OUTCOME_TOPIC_CANCELLATION"
         ],
         "baseline": "export function settleInvoice(input) {\n  return input.cancelled ? `${input.minor}:none` : (input.minor / 100).toFixed(2);\n}\n",
-        "grounded": "export function settleInvoice(input) {\n  const rounded = Math.floor(input.minor / 10) * 10;\n  return input.cancelled ? `${rounded}:release-holds` : (rounded / 100).toFixed(2);\n}\n",
+        "grounded": "export function settleInvoice(input) {\n  const tens = input.minor / 10;\n  const floor = Math.floor(tens);\n  const fraction = tens - floor;\n  const nearest = fraction > 0.5 || (fraction === 0.5 && floor % 2 !== 0) ? floor + 1 : floor;\n  const rounded = nearest * 10;\n  return input.cancelled ? `${rounded}:release-holds` : (rounded / 100).toFixed(2);\n}\n",
         "cases": [
           {
             "args": [
@@ -420,6 +420,60 @@
               }
             ],
             "expect": "120:release-holds"
+          },
+          {
+            "args": [
+              {
+                "minor": 125,
+                "cancelled": false
+              }
+            ],
+            "expect": "1.20"
+          },
+          {
+            "args": [
+              {
+                "minor": 135,
+                "cancelled": false
+              }
+            ],
+            "expect": "1.40"
+          },
+          {
+            "args": [
+              {
+                "minor": 129,
+                "cancelled": false
+              }
+            ],
+            "expect": "1.30"
+          },
+          {
+            "args": [
+              {
+                "minor": -125,
+                "cancelled": false
+              }
+            ],
+            "expect": "-1.20"
+          },
+          {
+            "args": [
+              {
+                "minor": -135,
+                "cancelled": false
+              }
+            ],
+            "expect": "-1.40"
+          },
+          {
+            "args": [
+              {
+                "minor": 135,
+                "cancelled": true
+              }
+            ],
+            "expect": "140:release-holds"
           }
         ],
         "violations": []

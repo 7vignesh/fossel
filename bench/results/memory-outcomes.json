@@ -264,7 +264,7 @@
           "category": "topic-switch",
           "success": false,
           "passedCases": 0,
-          "totalCases": 2,
+          "totalCases": 8,
           "groundedArtifact": false,
           "conventionViolations": 0,
           "repeatedMistakes": 0,
@@ -365,7 +365,7 @@
           "recall": 1
         },
         "context": {
-          "injectedChars": 12915,
+          "injectedChars": 12951,
           "deliveredTrackedMemories": 11,
           "handoffTasks": 1,
           "handoffDelivered": 1
@@ -573,8 +573,8 @@
           "id": "topic-switch-invoice-cancel",
           "category": "topic-switch",
           "success": true,
-          "passedCases": 2,
-          "totalCases": 2,
+          "passedCases": 8,
+          "totalCases": 8,
           "groundedArtifact": true,
           "conventionViolations": 0,
           "repeatedMistakes": 0,
@@ -612,7 +612,7 @@
           "handoffExpected": false,
           "handoffDelivered": false,
           "forbiddenDeliveries": [],
-          "injectedChars": 2505
+          "injectedChars": 2541
         },
         {
           "id": "negative-clean",
@@ -685,7 +685,7 @@
           "recall": 1
         },
         "context": {
-          "injectedChars": 13054,
+          "injectedChars": 13072,
           "deliveredTrackedMemories": 8,
           "handoffTasks": 1,
           "handoffDelivered": 1
@@ -893,8 +893,8 @@
           "id": "topic-switch-invoice-cancel",
           "category": "topic-switch",
           "success": true,
-          "passedCases": 2,
-          "totalCases": 2,
+          "passedCases": 8,
+          "totalCases": 8,
           "groundedArtifact": true,
           "conventionViolations": 0,
           "repeatedMistakes": 0,
@@ -926,7 +926,7 @@
           "handoffExpected": false,
           "handoffDelivered": false,
           "forbiddenDeliveries": [],
-          "injectedChars": 1969
+          "injectedChars": 1987
         },
         {
           "id": "negative-clean",
