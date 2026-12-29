@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "3.5.0": {
+    highlight:
+      "opt-in repository write policies (reviewed, read-only), lifecycle hooks for Pi, Kiro and Cursor, local decision traces (fossel traces), faster Git drift checks, and fixes for concurrent-write SQLITE_BUSY and Windows trace-lock contention",
+    refreshConfigs: true,
+  },
   "3.4.0": {
     highlight:
       "opt-in agentic memory: fossel init --agentic, repository handoffs (fossel handoff, get_handoff, save_handoff), Stop-hook handoff capture, topic-aware recall, and reviewed correction proposals with history/retire in fossel inspect",

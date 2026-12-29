@@ -1,5 +1,46 @@
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-29 - Safer writes, more lifecycle clients and local diagnostics
+
+Fossel 3.5 adds repository write policies, lifecycle hooks for Pi, Kiro and Cursor, and local decision traces, and fixes two concurrency failures. Everything new is opt-in or off by default: the default `writePolicy` is `direct` (the previous behavior), plain `fossel init` installs no hooks, the five default MCP tools are unchanged, and there are no database migrations since 3.4.0 (latest remains 020).
+
+### Quick start
+
+```bash
+npx -y fossel@latest --version                      # 3.5.0
+npx -y fossel init --hooks --pi                     # or --kiro / --cursor; review and trust hook files in the client
+npx -y fossel init --decision-traces                # local decision traces; then: npx -y fossel traces show
+```
+
+To require review of agent writes, add `"writePolicy": "reviewed"` (or `"read-only"`) to the repository-root `.fossel/config.json`, keeping its other keys; reviewed writes queue as proposals for `fossel inspect`.
+
+### Upgrade from 3.4.0
+
+- **No database step.** No migrations since 3.4.0; memories, pins, handoffs and proposals carry over.
+- Run `fossel update` (or use `npx -y fossel@latest`), restart your agent, then rerun `fossel init` with your usual `--hooks` flags so hook files and the `AGENTS.md` block pick up 3.5.0. Existing entries are preserved. Re-review and trust hook files where the client asks (Codex `/hooks`, Kiro workspace trust, Pi `/trust`).
+- **Cursor:** rerunning `init --hooks --cursor` now writes six events to `.cursor/hooks.json` (3.4.0 wrote `sessionStart`, `beforeSubmitPrompt` and `postToolUse`).
+- **Kiro:** plain project-level `init` registers Kiro MCP only when the project has a `.kiro` directory or you pass `--kiro`; a user-level `~/.kiro` counts only with `--global`. `--no-mcp` skips registration.
+- **Malformed `.fossel/config.json` now blocks writes.** An unreadable or invalid repository config makes MCP and hook writes fail closed while reads keep working; `fossel doctor` reports it.
+- Decision traces, the Pi extension and the `reviewed` / `read-only` policies stay off unless enabled. `--agentic` does not enable decision traces.
+
+### Client support and verification
+
+- **Codex CLI:** lifecycle hooks live-verified on Windows x64 with Codex CLI 0.177.1 (3.4.0); Linux and macOS through automated CI only.
+- **Kiro CLI:** lifecycle hooks live-verified on Windows x64 with Kiro CLI 3.14.0 (headless). Manual MCP was exercised in one bounded live comparison (n=1 per cell; one of two attempts failed to load the tool). Automatic proposal and handoff capture is unsupported because Kiro `Stop` payloads carry no assistant text.
+- **Pi:** live-verified against installed Pi 1.12.0 with a local loopback mock model, not a real provider.
+- **Claude Code:** fixture-tested only; live acceptance is open for contributors (#287).
+- **Cursor:** fixture-tested only; Cursor trust, hook execution and delivery are unverified.
+- **OpenCode:** connection verified only. Gemini CLI, Windsurf, Claude Desktop, Zed, Continue, Cline and other stdio clients: unverified.
+- No client has had model-visible hook delivery observed directly; live runs show it only indirectly. See the README client matrix for evidence links.
+
+### Known limitations
+
+- Claude Code live acceptance has not been done (#287).
+- The built-in embedder strips non-ASCII characters (#148, predates 3.4.0); full-text search still covers those queries.
+- Notes that name files still run Git inside the `remember` write transaction; moving Git work outside transactions is a possible later optimization.
+- `tests/hook-guards.test.ts` "A reminder is emitted only after its one-shot flag is saved" can fail under a heavily loaded full local suite on Windows (#324); it passes in isolation and in CI.
+- Write-policy enforcement is workspace/checkout-scoped, not database-wide (see SECURITY.md).
+
 ### Added
 
 - **Reproducible memory outcome evaluation (#292).** Added the versioned synthetic held-out coding benchmark `bench/datasets/memory-outcomes.json` (v1), covering repository conventions, previously encountered bugs, stale/corrected memories, unfinished-task handoffs, topic switches and negative controls (clean workspace and irrelevant decoy) in isolated `ledger-service` workspaces and databases. `npm run eval:outcomes` deterministically compares No Fossel, Manual MCP memory retrieval and Agentic Fossel (Codex `SessionStart`/`UserPromptSubmit` with `topicRecall` and `startupHandoff`) using a scripted solver and objective module-case verification; it reports task success, convention violations, repeated mistakes, retrieval TP/FP/FN precision/recall, handoff delivery, forbidden stale deliveries and injected context characters/tracked memories. Committed baseline `bench/results/memory-outcomes.json` is checked for drift by `npm run eval:outcomes:check` and `tests/memory-outcomes-eval.test.ts`; baseline fixture results: No Fossel 2/10 task success, 2 convention violations, 5 repeated mistakes, 0/0/8 retrieval, 0 chars; Manual MCP 10/10, 0 violations, 0 repeated mistakes, 8/3/0 retrieval (72.7% precision / 100% recall), 12951 chars, 1 negative-control injection; Agentic Fossel 10/10, 0 violations, 0 repeated mistakes, 8/0/0 retrieval (100% / 100%), 13072 chars, 0 negative-control injections, 0 forbidden deliveries. Synthetic fixture evidence only: no model calls, no live-model claims and no token or cost savings estimates; optional live-model evaluation remains separate, and docs (`bench/README.md`, `README.md`, `CONTRIBUTING.md`) record the protocol and limits. No runtime, schema, dependency or version changes; existing retrieval and topic-recall snapshots unchanged.
@@ -12,6 +53,25 @@
 - **Bounded capture-aware Stop reminders for read-only work, later tasks and concurrent sessions (#286).** Capture-enabled repositories (`captureProposals`/`captureHandoffs`, subject to write policy) track content-free substantive task boundaries in hook state and may receive at most one Stop reminder per task, capped at three per session. Later tasks and read-only tasks with an unchanged readable Git baseline and no task memory activity receive bounded durable-fact/handoff guidance without prompts, hashes, transcripts or prose inference; default-off repositories keep the original one-shot Git-change reminder. A successful proposal capture (queued or already pending) or newly saved handoff suppresses that Stop's continuation and marks the task captured; memory activity suppresses; active and replayed Stops never emit continuations; existing handoffs stay create-only with CLI guidance. Reminder claims and proposal replay-key claims are atomic under the per-session state lock, so concurrent/replayed Stops emit at most one continuation and retain every replay key. Added `npm run eval:capture` offline fixture evaluation and focused regressions; baseline vs after fixture metrics: read-only reminders 0 -> 2/2, read-only proposal/handoff captures 0 -> 2/2, later-task reminders 0 -> 2, completed-captured unwanted reminders 2 -> 0, concurrent duplicate reminders 5 -> 0, proposal replay keys 1/4 -> 4/4. Concurrency hardening: task advancement uses locked read-modify-write; stale snapshots merge newer task progress, first-prompt delivery state and reminder claims instead of erasing them and cannot resurrect a settled follow-up marker; replay ledgers are on-disk authoritative so stale writers cannot resurrect rolled-back proposal claims or drop concurrent claims; delayed capture completion only marks its originating task and session generation; reminder claims verify full originating task identity (session generation, start time and task sequence) so a delayed Stop cannot claim a newer or reset task's reminder; intentional session resets clear task/reminder progress while retaining replay keys, and old-generation snapshots cannot restore them. Deterministic stale-writer/rollback regression tests added. Limitation: live MCP memory writes carry no session identity, so the task-window memory activity check remains repository-wide; clients expose no read-only/tool-use signal at Stop, so read-only eligibility is the explicit capture opt-in plus the substantive-prompt gate. No schema/dependency/version changes; retrieval benchmarks unchanged.
 
 - **Repository write policies for MCP and hooks (#285).** `writePolicy` in the repository-root `.fossel/config.json` supports `direct` (default, preserving existing behavior), `reviewed` and `read-only`, enforced at the MCP tool and hook layers. `reviewed` refuses every direct MCP mutation (including `remember` batches, `supersede_memory`, `delete_memory`, `update_memory`, `store_context`, pin/unpin, `dedupe_repo` apply, `import_memories` and `save_handoff`) and Stop hook handoff capture, while `propose_memory` and opted-in Stop proposal capture may queue pending proposals that stay out of recall until approved in `fossel inspect`; refusals change nothing and are never silently converted into proposals. `read-only` refuses every MCP write including proposals and hook capture, while reads and read-only analysis remain available. `export_memories` still returns JSON without `path` in every policy, but filesystem `path` writes are refused before writing under `reviewed`, `read-only` and invalid config. Outside direct mode, retrieval and hooks do not persist derived embeddings (missing or stale vectors stay untouched), aliases or access counts. Malformed, unreadable, non-regular, oversized or unrecognized config fails closed for writes (reads stay available without side effects); repository-root discovery strips inherited Git selection environment variables, resolves nested directories through Git, and fails closed when a checkout root cannot be verified or the workspace path is missing/unreadable, falling back to the directory only for genuinely non-Git workspaces; workspace physical paths are resolved with `realpathSync.native` before discovery and the discovered physical Git root must contain the physical workspace, closing symlink/junction nested-workspace policy bypasses. `FOSSEL_TOOLS` selection cannot bypass the policy. Enforcement is workspace/checkout-scoped, not database-wide: stored repo keys do not map reliably to checkout paths, so a `direct` workspace can still write or import rows under another repo key (documented in README/SECURITY). Server instructions, tool descriptions, the `AGENTS.md`/rule block written by `fossel init`, Stop guidance and `fossel doctor` reflect the active policy; doctor flags Stop capture blocked by policy. Local human CLI overrides (`fossel inspect`, `fossel handoff`, `fossel init`, `fossel doctor --fix`, `fossel compact`) remain available; `fossel hook` honors the policy. Real MCP/hook regression tests (`tests/write-policy.test.ts`) cover direct compatibility, reviewed pending/approval flow, read-only refusal and CLI override, explicit repo and ID-based cross-repo refusals, `FOSSEL_TOOLS` non-escalation, malformed config fail-closed, hook capture behavior, embedding non-persistence with `FOSSEL_EMBEDDINGS=1` and missing/stale vectors, inherited Git env/missing Git/unverifiable roots/timeouts, and export path refusal; retrieval benchmarks are unchanged.
+
+### Performance
+
+- **Shared Git drift lookup in `get_context` (#147, #303).** Ranking and stale-file markers share one lookup, and distinct paths resolve in one `git cat-file --batch-check` process: 20-44 Git processes per call drop to 3 (median 112-316 ms to 18-20 ms in the PR's macOS arm64 benchmark; timings vary by machine). Responses and access counts are byte-identical. Thanks @Lazarus-coder.
+
+### Fixed
+
+- **No Git spawn inside the `remember` write transaction for notes without file paths (#319, #320).** `recordFileRefs` checked for a Git repository before checking whether the note names any file, so every `remember` held the database write lock for a Git process spawn. With several writers on a loaded machine this exhausted the 10 s `busy_timeout` and failed with `SQLITE_BUSY` (`database is locked`). Paths are now extracted first; results are unchanged. Uncontended `remember` drops from about 110 ms to 2-6 ms on Windows.
+- **Windows decision-trace lock contention no longer drops events (#321, #322).** Creating the trace lock while a just-removed lock is delete-pending fails with `EPERM`/`EACCES` on Windows; this is now waited out within the existing 5 s lock deadline. Other platforms still fail fast on those codes.
+- **Kiro MCP registration is project-scoped (#323).** Before release, plain project-level `init` would register Kiro MCP whenever `~/.kiro` existed and create `<repo>/.kiro/settings/mcp.json` in repositories that never used Kiro. Project registration now requires a project `.kiro` directory or an explicit `--kiro`; `--global`, existing entries and `--no-mcp` are unchanged.
+
+### Evaluation, research and docs (not shipped in the npm package)
+
+- Bounded live Kiro CLI matched comparison (#293, #317): two coding tasks x three conditions, n=1 per cell; directional only, with the manual MCP tool-loading failure documented. Tokens were not reported by the client and are not estimated.
+- Memory outcome benchmark fixture correction (#312, #325): the invoice rounding task now uses half-even to the nearest 10 minor units in both memory and artifact, with tie, non-tie and negative cases. Task success and retrieval metrics are unchanged; injected context counts are updated above.
+- Retrieval research with documented conclusions and no runtime retrieval changes: held-out neural hybrid (#294, #310), semantic-aware topic eligibility (#295, #311), vector scaling and bounded rerank (#296, #313).
+- Task-scoped working memory design (#297, #314); implementation (#298) is deferred.
+- Examples: LangChain and LangGraph memory (#300, #315) and optional OpenTelemetry/Langfuse trace export (#299, #316; sends only with `--send`).
+- Onboarding, client capability matrix (live-verified / fixture-tested / unverified) and a setup feedback issue template (#301, #318).
 
 ## [3.4.0] - 2026-12-26 - Opt-in agentic memory: handoffs, topic recall and reviewed corrections
 
