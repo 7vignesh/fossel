@@ -733,7 +733,7 @@ test("help and documentation record opt-in, privacy limits, dependency review an
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
   };
-  assert.equal(pkg.version, "3.4.0");
+  assert.equal(pkg.version, "3.5.0");
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     "@modelcontextprotocol/sdk",
     "better-sqlite3",

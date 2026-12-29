@@ -1,9 +1,9 @@
-<p class="lead">Which agents Fossel works with, what has actually been checked in each, and which features are in the published release versus only on the <code>main</code> branch. This page states what the repository has evidence for. Where there is none, it says so.</p>
+<p class="lead">Which agents Fossel works with, what has actually been checked in each, and which release each feature arrived in. This page states what the repository has evidence for. Where there is none, it says so.</p>
 
-<h2>Published release and main</h2>
-<p>The newest published release is <strong>3.4.0</strong> (npm <code>latest</code>, git tag <code>v3.4.0</code>). <code>npx -y fossel</code> installs that release, not <code>main</code>. The features below are merged to <code>main</code> but are <strong>not in 3.4.0</strong>, and they are not available through <code>npx -y fossel</code> until a later release is published.</p>
+<h2>What is in each release</h2>
+<p>The current release is <strong>3.5.0</strong> (npm <code>latest</code>, git tag <code>v3.5.0</code>), and <code>npx -y fossel</code> installs it. Everything new in 3.5.0 is opt-in or off by default.</p>
 <table>
-  <thead><tr><th>In 3.4.0 (published)</th><th>On main only (unreleased)</th></tr></thead>
+  <thead><tr><th>Already in 3.4.0</th><th>New in 3.5.0</th></tr></thead>
   <tbody>
     <tr>
       <td>Five core MCP tools, optional <code>propose_memory</code>, <code>get_handoff</code>, <code>save_handoff</code> (<code>FOSSEL_TOOLS</code>)</td>
@@ -27,7 +27,7 @@
     </tr>
   </tbody>
 </table>
-<p>Source of this split: the <code>v3.4.0</code> tag, the 3.4.0 and Unreleased sections of <code>CHANGELOG.md</code>, <code>package.json</code> (3.4.0) and the 15 commits after the tag. Use <code>fossel --version</code> to see which one you have. Evaluation harnesses, research notes and integration examples also landed on <code>main</code> after 3.4.0. They do not change what the package does.</p>
+<p>Source of this split: the 3.4.0 and 3.5.0 sections of <code>CHANGELOG.md</code> and the commits between the <code>v3.4.0</code> tag and the 3.5.0 release. 3.5.0 also speeds up <code>get_context</code> Git drift checks, fixes intermittent <code>database is locked</code> failures with several agents writing at once, fixes dropped trace writes on Windows, and registers Kiro MCP in a project only when it uses Kiro. Use <code>fossel --version</code> to see which one you have. Evaluation harnesses, research notes and integration examples also landed after 3.4.0. They are not part of the npm package and do not change what it does.</p>
 
 <h2>What the status labels mean</h2>
 <table>
@@ -63,21 +63,21 @@
       <td>Live-verified (manual MCP in one bounded 6-run comparison; one of two attempts failed to load the tool)</td>
       <td><strong>Live-verified</strong>: Windows x64, Kiro CLI 3.14.0, headless. Resume does not fire <code>SessionStart</code>.</td>
       <td>Unsupported: Kiro Stop payloads carry no assistant text. Use MCP <code>propose_memory</code> or <code>save_handoff</code>.</td>
-      <td>main only</td>
+      <td>3.5.0 (3.4.0 has basic hooks only)</td>
     </tr>
     <tr>
       <td>Pi</td>
       <td>Fixture-tested</td>
       <td><strong>Live-verified</strong> against installed Pi 1.12.0, but with a local loopback mock model, not a real provider</td>
       <td><strong>Live-verified</strong> with the same mock-model setup</td>
-      <td>main only</td>
+      <td>3.5.0</td>
     </tr>
     <tr>
       <td>Cursor</td>
       <td>Fixture-tested</td>
       <td>Fixture-tested only. No live Cursor run: trust, execution and delivery are unverified. Recall is delivered on the next tool call, not on the prompt.</td>
       <td>Fixture-tested only</td>
-      <td>main only (3.4.0 has MCP tools and basic hooks only)</td>
+      <td>3.5.0 (3.4.0 has MCP tools and basic hooks only)</td>
     </tr>
     <tr>
       <td>OpenCode</td>
@@ -102,7 +102,7 @@
   <li>Run <code>npx -y fossel init</code> in the repository root. It prints the repo key and MCP config, adds one starter memory if the database is empty, and writes a marked <code>fossel:start</code> block to <code>AGENTS.md</code> (and rule files for clients it detects). It also registers the server in detected client configs unless you pass <code>--no-mcp</code>.</li>
   <li>Restart the client, then check with <code>get_context</code> or the steps on your client's page.</li>
   <li>Hooks, <code>topicRecall</code>, <code>startupHandoff</code> and automatic capture are <strong>off by default</strong>. Plain <code>init</code> installs no hooks. <code>fossel init --agentic --hooks --codex</code> (or <code>--claude</code>) turns on the repository opt-ins and installs hook files. It does not trust the hooks, so review and trust them in the client yourself.</li>
-  <li>Writes by agents are allowed by default (<code>writePolicy</code> <code>direct</code>). On <code>main</code>, set <code>"writePolicy": "reviewed"</code> in the repository-root <code>.fossel/config.json</code> to queue agent-proposed notes for your approval in <code>fossel inspect</code>, or <code>"read-only"</code> to refuse all agent writes. The 3.4.0 release has no <code>writePolicy</code>. There, keep the default five tools (no <code>propose_memory</code> or <code>save_handoff</code>) and leave the capture opt-ins off to limit agent writes.</li>
+  <li>Writes by agents are allowed by default (<code>writePolicy</code> <code>direct</code>). From 3.5.0, set <code>"writePolicy": "reviewed"</code> in the repository-root <code>.fossel/config.json</code> to queue agent-proposed notes for your approval in <code>fossel inspect</code>, or <code>"read-only"</code> to refuse all agent writes. Releases before 3.5.0 have no <code>writePolicy</code>. There, keep the default five tools (no <code>propose_memory</code> or <code>save_handoff</code>) and leave the capture opt-ins off to limit agent writes.</li>
 </ol>
 
 <h2>Upgrade, uninstall and diagnose</h2>
@@ -111,7 +111,7 @@
 <h3>Uninstall</h3>
 <ul>
   <li>MCP entry: remove the <code>fossel</code> server from the client config (Claude Code: <code>claude mcp remove fossel</code>).</li>
-  <li>Hooks: on <code>main</code>, <code>fossel init --hooks --pi --uninstall</code> removes only the generated Pi extension. For Codex, Claude Code, Cursor and Kiro there is no uninstall command. Delete the Fossel handlers from the hook file the installer reported (for example <code>.codex/hooks.json</code>, <code>.claude/settings.json</code>, <code>.cursor/hooks.json</code> or <code>.kiro/hooks/fossel.json</code>).</li>
+  <li>Hooks: from 3.5.0, <code>fossel init --hooks --pi --uninstall</code> removes only the generated Pi extension. For Codex, Claude Code, Cursor and Kiro there is no uninstall command. Delete the Fossel handlers from the hook file the installer reported (for example <code>.codex/hooks.json</code>, <code>.claude/settings.json</code>, <code>.cursor/hooks.json</code> or <code>.kiro/hooks/fossel.json</code>).</li>
   <li>Rules: delete the block between <code>&lt;!-- fossel:start --&gt;</code> and <code>&lt;!-- fossel:end --&gt;</code> in <code>AGENTS.md</code> and any rule files <code>init</code> reported.</li>
   <li>Repository settings: delete <code>.fossel/config.json</code>.</li>
   <li>Data: there is no uninstall command for data. Delete <code>~/.fossel/memory.db</code> (or the file <code>FOSSEL_DB_PATH</code> points to) to remove all memories. This cannot be undone.</li>
