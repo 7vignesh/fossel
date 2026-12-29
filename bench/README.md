@@ -278,8 +278,8 @@ The committed baseline reports:
 | Condition | Task success | Convention violations | Repeated mistakes | Retrieval TP/FP/FN | Precision / recall | Context chars / tracked memories | Handoff | Negative-control unexpected | Forbidden |
 |-----------|-------------:|----------------------:|------------------:|-------------------:|-------------------:|----------------------------------:|--------:|----------------------------:|----------:|
 | `noFossel` | 2/10 (20.0%) | 2 | 5 | 0/0/8 | n/a / 0.0% | 0 / 0 | 0/1 | 0 | 0 |
-| `manualMcp` | 10/10 (100.0%) | 0 | 0 | 8/3/0 | 72.7% / 100.0% | 12915 / 11 | 1/1 | 1 | 0 |
-| `agenticFossel` | 10/10 (100.0%) | 0 | 0 | 8/0/0 | 100.0% / 100.0% | 13054 / 8 | 1/1 | 0 | 0 |
+| `manualMcp` | 10/10 (100.0%) | 0 | 0 | 8/3/0 | 72.7% / 100.0% | 12951 / 11 | 1/1 | 1 | 0 |
+| `agenticFossel` | 10/10 (100.0%) | 0 | 0 | 8/0/0 | 100.0% / 100.0% | 13072 / 8 | 1/1 | 0 | 0 |
 
 `noFossel` passes only the two negative-control tasks, whose baseline artifacts
 already satisfy their objective checks; it fails every task that needs a
