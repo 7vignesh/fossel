@@ -208,6 +208,9 @@ export function registerImportMemoriesTool(server: McpServer): void {
           (result.memoriesFailed > 0 ? `, failed ${result.memoriesFailed}` : "") +
           (result.memoriesTooLong > 0
             ? `, rejected ${result.memoriesTooLong} over the ${MAX_NOTE_LENGTH}-character note limit`
+            : "") +
+          (result.memoriesLegacyConflict > 0
+            ? `, refused ${result.memoriesLegacyConflict} older-release memories whose repository key already holds current memories here (import them into an empty database, then review them with \`fossel inspect legacy\`)`
             : "");
         const edgesFailedPart =
           result.edgesFailed > 0 ? `, failed ${result.edgesFailed}` : "";

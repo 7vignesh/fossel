@@ -611,7 +611,7 @@ Run adoption from the repository that owns the rows. It is one transaction, re-k
 
 **Rollback.** Before adopting, copy the database file or run `export_memories`. To undo an adoption, restore the copy, or run `fossel inspect legacy adopt <new-key>` from a checkout whose key is the old one. Downgrading to 3.5.0 reads untouched legacy rows as before, but not rows written or adopted under host-qualified or `folder~hash` keys; restore the pre-upgrade copy instead.
 
-**Export/import.** Export version 4 lists the exported keys that are legacy (`legacy_keys`). Import never re-keys. Every key in an older (v1-v3) export was written before host-qualified keys, so its rows import as legacy and stay hidden until adopted, unless that key already holds rows in this database. Rows under a key no local repository resolves to (legacy keys, or `folder~hash` keys from another machine) stay unreachable until adopted; `fossel inspect legacy` lists them.
+**Export/import.** Export version 4 lists the exported keys that are legacy (`legacy_keys`). Import never re-keys. Every key in an older (v1-v3) export was written before host-qualified keys, so its rows import as legacy and stay hidden until adopted. When that key already holds current memories in this database, its older rows are refused instead (the import reports how many): storing them there would show them as current. To recover them, import the file into an empty database and review them with `fossel inspect legacy`. Rows under a key no local repository resolves to (legacy keys, or `folder~hash` keys from another machine) stay unreachable until adopted; `fossel inspect legacy` lists them.
 
 ---
 

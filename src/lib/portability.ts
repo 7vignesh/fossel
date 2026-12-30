@@ -230,6 +230,12 @@ export interface ImportResult {
   memoriesFailed: number;
   /** Memories not imported because their note exceeds MAX_NOTE_LENGTH. */
   memoriesTooLong: number;
+  /**
+   * Legacy memories not imported because their key already holds current
+   * memories here: storing them there would expose them as current, and
+   * marking the key legacy would hide the current ones.
+   */
+  memoriesLegacyConflict: number;
   aliasesImported: number;
   aliasesSkipped: number;
   edgesImported: number;
@@ -249,6 +255,7 @@ export function importMemories(
     memoriesSkipped: 0,
     memoriesFailed: 0,
     memoriesTooLong: 0,
+    memoriesLegacyConflict: 0,
     aliasesImported: 0,
     aliasesSkipped: 0,
     edgesImported: 0,
@@ -276,8 +283,10 @@ export function importMemories(
   );
 
   // Keys an older release wrote, or that the exporting database treats as
-  // legacy, stay legacy here. A key that already holds rows in this database
-  // keeps its current meaning, so an import never hides existing memories.
+  // legacy, stay legacy here. A key that already holds current rows in this
+  // database keeps its current meaning: its legacy rows are refused (counted
+  // in memoriesLegacyConflict), so an import neither hides existing memories
+  // nor exposes ambiguous ones as current.
   const envelopeLegacy = new Set(
     validEnvelope.version < 4
       ? validEnvelope.memories
@@ -287,7 +296,7 @@ export function importMemories(
   );
   const keyHasRows = db.prepare("SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1");
   const recordLegacyKey = db.prepare("INSERT OR IGNORE INTO legacy_repo_keys (key, recorded_at) VALUES (?, ?)");
-  const markedLegacy = new Set<string>();
+  const legacyKeyState = new Map<string, "legacy" | "conflict">();
 
   // Same additive rule as memories: an edge that already exists is skipped,
   // never overwritten. A live edge still has to pass the table's same-repo
@@ -326,10 +335,23 @@ export function importMemories(
       result.memoriesTooLong += 1;
       return;
     }
-    if (envelopeLegacy.has(memory.repo) && !markedLegacy.has(memory.repo)) {
-      markedLegacy.add(memory.repo);
-      if (!keyHasRows.get(memory.repo, memory.repo)) {
-        recordLegacyKey.run(memory.repo, Math.floor(Date.now() / 1000));
+    if (envelopeLegacy.has(memory.repo)) {
+      // Decided once per key, before this import adds any row to it.
+      let state = legacyKeyState.get(memory.repo);
+      if (!state) {
+        if (isLegacyRepoKey(db, memory.repo)) {
+          state = "legacy";
+        } else if (keyHasRows.get(memory.repo, memory.repo)) {
+          state = "conflict";
+        } else {
+          recordLegacyKey.run(memory.repo, Math.floor(Date.now() / 1000));
+          state = "legacy";
+        }
+        legacyKeyState.set(memory.repo, state);
+      }
+      if (state === "conflict") {
+        result.memoriesLegacyConflict += 1;
+        return;
       }
     }
 

@@ -434,12 +434,25 @@ test("importing an older export keeps its keys legacy; a v4 round trip keeps cur
     } finally {
       fresh.cleanup();
     }
-    // A key that already holds rows here keeps its meaning: an import never hides existing memories.
+    // A key that already holds current rows keeps its meaning, and the older
+    // rows for it are refused: they never surface as current memories.
     const existing = createTestDb();
     try {
       insertMemory(existing.db, "github.com/acme/app", "Already here");
-      importMemories(existing.db, JSON.parse(JSON.stringify(v3)), existing.dir);
+      const result = importMemories(existing.db, JSON.parse(JSON.stringify(v3)), existing.dir);
       assert.equal(isLegacyRepoKey(existing.db, "github.com/acme/app"), false);
+      assert.deepEqual(
+        (existing.db.prepare("SELECT note FROM memories WHERE repo = 'github.com/acme/app'").all() as { note: string }[]).map((r) => r.note),
+        ["Already here"],
+        "no older row is stored under the current key",
+      );
+      assert.equal(result.memoriesLegacyConflict, 1);
+      // The other older keys import as legacy, as in an empty database.
+      assert.equal(isLegacyRepoKey(existing.db, "acme/app"), true);
+      assert.equal(count(existing.db, "acme/app"), 1);
+      // Re-importing is idempotent and still refuses the conflicting rows.
+      assert.equal(importMemories(existing.db, JSON.parse(JSON.stringify(v3)), existing.dir).memoriesLegacyConflict, 1);
+      assert.equal(count(existing.db, "github.com/acme/app"), 1);
     } finally {
       existing.cleanup();
     }
