@@ -1,7 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
+import { recordAccess } from "../lib/access.js";
 import { fetchRepoContextWithRefs, formatContext } from "../lib/context.js";
+import { fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import {
   createContextTraceStats,
   createDecisionTraceRecorder,
@@ -68,7 +70,8 @@ export function registerGetContextTool(server: McpServer): void {
           tags,
           tagMatch,
           cwd: workspace,
-          recordAccess: bookkeeping,
+          // Access is recorded below, for the memories the budget delivers.
+          recordAccess: false,
           backfillEmbeddings: bookkeeping,
           trace: ctxTrace,
         });
@@ -78,17 +81,20 @@ export function registerGetContextTool(server: McpServer): void {
           db,
           rows.map((row) => row.row_id),
         );
-        const text = formatContext(rows, {
-          repo: resolved.canonical,
-          query,
-          format,
-          staleRefs,
-          unverifiedRefs,
-          sourceAgents: fetchSourceAgents(
-            db,
-            rows.map((row) => row.row_id),
-          ),
-        });
+        const sourceAgents = fetchSourceAgents(
+          db,
+          rows.map((row) => row.row_id),
+        );
+        const fitted = fitRowsToBudget(
+          withDisplayNotes(rows),
+          (shown) => formatContext(shown, { repo: resolved.canonical, query, format, staleRefs, unverifiedRefs, sourceAgents }),
+          MCP_RESPONSE_TEXT_LIMIT,
+        );
+        const text =
+          rows.length === 0
+            ? formatContext(rows, { repo: resolved.canonical, query, format })
+            : fitted.text;
+        if (bookkeeping) recordAccess(db, fitted.delivered.map((row) => row.row_id));
 
         // Shown once per upgrade across every client and pane, never again.
         const upgradeNotice = takeUpdateNotice();
@@ -100,7 +106,7 @@ export function registerGetContextTool(server: McpServer): void {
 
         if (trace) {
           const selectedIds = rows.map((row) => row.id);
-          const sent = rows.length > 0 && Boolean(text);
+          const sent = fitted.delivered.length > 0;
           trace.record({
             kind: "recall",
             stage: "get_context",
@@ -119,6 +125,8 @@ export function registerGetContextTool(server: McpServer): void {
               ...(ctxTrace?.sourceCounts ?? {}),
               candidates: ctxTrace?.candidateCount ?? rows.length,
               result_count: rows.length,
+              emitted: fitted.delivered.length,
+              truncated: fitted.omitted > 0 ? 1 : 0,
               limit,
               query: ctxTrace?.query ? 1 : 0,
               search_only: ctxTrace?.searchOnly ? 1 : 0,
@@ -128,7 +136,7 @@ export function registerGetContextTool(server: McpServer): void {
               retrieval_latency_ms: ctxTrace?.latencyMs ?? 0,
             },
             selectedIds,
-            emittedIds: sent ? selectedIds : [],
+            emittedIds: sent ? fitted.delivered.map((row) => row.id) : [],
             rejectedIds: ctxTrace?.rejectedIds,
             rejectionReasons: ctxTrace?.rejectionReasons,
             delivery: {

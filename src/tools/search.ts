@@ -4,6 +4,8 @@ import { getDb, type MemoryRecord } from "../db/client.js";
 import { fetchRepoContext, makeTagFilter } from "../lib/context.js";
 import { embeddingsEnabled } from "../lib/embeddings.js";
 import { searchFts } from "../lib/fts.js";
+import { recordAccess } from "../lib/access.js";
+import { fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { vectorSearch } from "../lib/vector-index.js";
@@ -101,7 +103,8 @@ export function registerSearchMemoryTool(server: McpServer): void {
           const fallback = fetchRepoContext(db, resolvedRepo, limit, undefined, {
             tags,
             tagMatch,
-            recordAccess: bookkeeping,
+            // Access is recorded below, for the rows the budget delivers.
+            recordAccess: false,
             backfillEmbeddings: bookkeeping,
           });
           rows = fallback.map((row) => ({ ...row, rank: 0 }));
@@ -123,24 +126,33 @@ export function registerSearchMemoryTool(server: McpServer): void {
           };
         }
 
-        const formatted = rows
-          .map((row, index) => {
-            const tags = parseTags(row.tags);
-            const tagsText = tags.length > 0 ? ` | tags: ${tags.join(", ")}` : "";
-            const pinPrefix = row.pinned ? "📌 Pinned " : "";
-            return `${index + 1}. [${row.repo}] ${row.type} (${row.row_id} | legacy: ${row.id})\n${pinPrefix}${row.note}${tagsText}`;
-          })
-          .join("\n\n");
-
         const header = usedFallback
           ? `No exact match for "${query}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}; showing recent + pinned context:`
           : `Search results for "${query}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}:`;
+        const fitted = fitRowsToBudget(
+          withDisplayNotes(rows),
+          (shown) =>
+            `${header}\n\n${wrapUntrusted(
+              shown
+                .map((row, index) => {
+                  const tags = parseTags(row.tags);
+                  const tagsText = tags.length > 0 ? ` | tags: ${tags.join(", ")}` : "";
+                  const pinPrefix = row.pinned ? "📌 Pinned " : "";
+                  return `${index + 1}. [${row.repo}] ${row.type} (${row.row_id} | legacy: ${row.id})\n${pinPrefix}${row.note}${tagsText}`;
+                })
+                .join("\n\n"),
+            )}`,
+          MCP_RESPONSE_TEXT_LIMIT,
+        );
+        // Search only records access on the pinned + recent fallback, as before,
+        // and only for the rows actually delivered.
+        if (usedFallback && bookkeeping) recordAccess(db, fitted.delivered.map((row) => row.row_id));
 
         return {
           content: [
             {
               type: "text",
-              text: `${header}\n\n${wrapUntrusted(formatted)}`,
+              text: fitted.delivered.length > 0 ? fitted.text : `${header}\n\n${fitted.text}`,
             },
           ],
         };

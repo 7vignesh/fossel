@@ -15,6 +15,7 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { MEMORY_TYPES, type MemoryType } from "../db/client.js";
+import { MAX_NOTE_LENGTH } from "./note-limits.js";
 import { normalizeText } from "./dedupe.js";
 import { indexMemoryEmbedding } from "./vector-index.js";
 import { recordFileRefs } from "./file-refs.js";
@@ -214,6 +215,8 @@ export interface ImportResult {
   memoriesImported: number;
   memoriesSkipped: number;
   memoriesFailed: number;
+  /** Memories not imported because their note exceeds MAX_NOTE_LENGTH. */
+  memoriesTooLong: number;
   aliasesImported: number;
   aliasesSkipped: number;
   edgesImported: number;
@@ -232,6 +235,7 @@ export function importMemories(
     memoriesImported: 0,
     memoriesSkipped: 0,
     memoriesFailed: 0,
+    memoriesTooLong: 0,
     aliasesImported: 0,
     aliasesSkipped: 0,
     edgesImported: 0,
@@ -288,6 +292,11 @@ export function importMemories(
   const insertMemorySubTx = db.transaction((memory: ImportedMemory) => {
     if (selectMemoryById.get(memory.id)) {
       result.memoriesSkipped += 1;
+      return;
+    }
+    // Import is a write path like any other: an oversized note is not stored.
+    if (memory.note.length > MAX_NOTE_LENGTH) {
+      result.memoriesTooLong += 1;
       return;
     }
 

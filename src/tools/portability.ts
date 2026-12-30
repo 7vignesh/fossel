@@ -10,6 +10,7 @@ import {
   importMemories,
   validateExportEnvelope,
 } from "../lib/portability.js";
+import { MAX_NOTE_LENGTH } from "../lib/note-limits.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
@@ -204,7 +205,10 @@ export function registerImportMemoriesTool(server: McpServer): void {
 
         const result = importMemories(db, envelope, getWorkspaceRoot());
         const failedPart =
-          result.memoriesFailed > 0 ? `, failed ${result.memoriesFailed}` : "";
+          (result.memoriesFailed > 0 ? `, failed ${result.memoriesFailed}` : "") +
+          (result.memoriesTooLong > 0
+            ? `, rejected ${result.memoriesTooLong} over the ${MAX_NOTE_LENGTH}-character note limit`
+            : "");
         const edgesFailedPart =
           result.edgesFailed > 0 ? `, failed ${result.edgesFailed}` : "";
         return {

@@ -271,7 +271,7 @@ test("real CLI proposal revision refuses cancel, invalid or sensitive text, coll
     assert.match(
       oversized.stdout,
       new RegExp(
-        `Revision rejected: candidate\\.note is too long\\. Proposal ${escapeRegExp(target.id)} is unchanged\\.`,
+        `Revision rejected: candidate\\.note is too long: 4001 characters \\(max 4000 characters\\)\\. Save one self-contained fact per note\\. Proposal ${escapeRegExp(target.id)} is unchanged\\.`,
       ),
     );
     assert.match(oversized.stdout, /Status:\s+pending/);

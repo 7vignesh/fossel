@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { REMEMBER_DESCRIPTION } from "../lib/agent-guidance.js";
+import { MAX_NOTE_LENGTH, noteTooLongMessage } from "../lib/note-limits.js";
 import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import type { MemoryIdInput } from "../lib/memory.js";
 import {
@@ -299,6 +300,25 @@ export function registerRememberTool(server: McpServer): void {
               {
                 type: "text",
                 text: formatSingle(result),
+              },
+            ],
+          };
+        }
+
+        // Size is checked for every item before any is saved, so an oversized
+        // item never leaves the batch half written.
+        const oversized = call.items
+          .map((item, index) => ({ index, length: item.note.trim().length }))
+          .filter((item) => item.length > MAX_NOTE_LENGTH);
+        if (oversized.length > 0) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text:
+                  `Rejected batch: nothing was saved. ` +
+                  oversized.map((item) => `Item ${item.index + 1}: ${noteTooLongMessage(item.length)}`).join(" "),
               },
             ],
           };
