@@ -388,13 +388,16 @@ export function resolveRepo(
   // repository's alone, so nothing is read or written under it until a person
   // reviews them with `fossel inspect legacy`: moving them out from their own
   // checkout, or `legacy adopt <this key>` to claim them, clears the mark.
-  if (
-    db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(canonical) &&
-    hasStoredRows(db, canonical)
-  ) {
-    throw new RepoIdentityError(
-      `Repository key "${safeKey(canonical)}" holds memories saved by an earlier Fossel release that may belong to another repository, so it is not used until they are reviewed. Ask the user to run \`fossel inspect legacy show ${safeKey(canonical)}\`, then claim them with \`fossel inspect legacy adopt ${safeKey(canonical)}\` or move them from the checkout they belong to.`,
-    );
+  if (db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(canonical)) {
+    if (hasStoredRows(db, canonical)) {
+      throw new RepoIdentityError(
+        `Repository key "${safeKey(canonical)}" holds memories saved by an earlier Fossel release that may belong to another repository, so it is not used until they are reviewed. Ask the user to run \`fossel inspect legacy show ${safeKey(canonical)}\`, then claim them with \`fossel inspect legacy adopt ${safeKey(canonical)}\` or move them from the checkout they belong to.`,
+      );
+    }
+    // Every older row is gone (deleted or moved by hand), so the mark no
+    // longer protects anything. Clear it before this repository writes here;
+    // otherwise its own first memory would make the key unusable again.
+    db.prepare("DELETE FROM legacy_repo_keys WHERE key = ?").run(canonical);
   }
 
   if (options.persistAliases !== false) {

@@ -122,6 +122,30 @@ test("a host-qualified key that an older release used for another repository is 
   }
 });
 
+test("deleting the last older row frees the key for new memories", { skip }, () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    const old = insertMemory(t.db, "github.com/acme/app", "Older row under this exact key");
+    t.db.prepare("INSERT INTO legacy_repo_keys (key, recorded_at) VALUES ('github.com/acme/app', 1)").run();
+    const hub = checkout(s.dir, "hub", "https://github.com/acme/app.git");
+    assert.throws(() => resolveRepo(hub, t.db), RepoIdentityError);
+
+    // The user deletes the older row by hand instead of adopting it.
+    t.db.prepare("DELETE FROM memories WHERE rowid = ?").run(old);
+    assert.equal(resolveRepo(hub, t.db).canonical, "github.com/acme/app");
+    assert.equal(isLegacyRepoKey(t.db, "github.com/acme/app"), false, "the stale mark is cleared");
+
+    // The repository's own new memory does not lock the key again.
+    assert.equal(rememberNote(t.db, hub, { repo: "github.com/acme/app", note: "New memory after cleanup." }).status, "stored");
+    assert.equal(resolveRepo(hub, t.db).canonical, "github.com/acme/app");
+    assert.equal(count(t.db, "github.com/acme/app"), 1);
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
+});
+
 test("a repository can explicitly claim older rows stored under its own key", { skip }, () => {
   const s = scratch();
   const t = createTestDb();
