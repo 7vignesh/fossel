@@ -5,5 +5,5 @@ export default defineConfig({
   format: ["esm"],
   clean: true,
   target: "node18",
-  splitting: false,
+  splitting: true,
 });
