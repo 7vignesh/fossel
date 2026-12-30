@@ -1,11 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  mergeRepoKeys,
   normalizeGitRemote,
+  parseGitRemote,
   resolveRepoArg,
 } from "../src/lib/repo.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createTestDb } from "./helpers.js";
+
+/** A real directory outside Git named `name`, removed with the database. */
+function folder(ctx: { dir: string }, name: string): string {
+  const parent = mkdtempSync(join(tmpdir(), "fossel-repo-"));
+  const dir = join(parent, name);
+  mkdirSync(dir);
+  const cleanup = (ctx as { extra?: string[] }).extra ?? [];
+  cleanup.push(parent);
+  (ctx as { extra?: string[] }).extra = cleanup;
+  return dir;
+}
 
 test("normalizeGitRemote handles common remote URL formats", () => {
   assert.equal(
@@ -28,42 +42,30 @@ test("normalizeGitRemote handles common remote URL formats", () => {
   assert.equal(normalizeGitRemote("not a remote"), null);
 });
 
-test("resolveRepoArg falls back to folder name when no remote", () => {
+test("resolveRepoArg without a remote resolves to a hashed local key", () => {
   const ctx = createTestDb();
   try {
-    const resolved = resolveRepoArg(undefined, "/tmp/student-manager", ctx.db);
-    assert.equal(resolved.canonical, "student-manager");
-    assert.equal(resolved.source, "folder");
+    const resolved = resolveRepoArg(undefined, folder(ctx, "student-manager"), ctx.db);
+    assert.match(resolved.canonical, /^student-manager~[0-9a-f]{12}$/);
+    assert.equal(resolved.label, "student-manager");
+    assert.equal(resolved.source, "directory");
   } finally {
+    for (const dir of (ctx as { extra?: string[] }).extra ?? []) rmSync(dir, { recursive: true, force: true });
     ctx.cleanup();
   }
 });
 
-test("resolveRepoArg auto-links alias to canonical when tail matches", () => {
+test("resolveRepoArg does not alias an explicit key by matching its last segment", () => {
   const ctx = createTestDb();
   try {
-    // First call seeds canonical from cwd folder name.
-    const first = resolveRepoArg(undefined, "/tmp/student-manager", ctx.db);
-    assert.equal(first.canonical, "student-manager");
-
-    // Caller passes a different form referring to the same repo. It should be
-    // recognized as an alias because the tail segments match.
-    const second = resolveRepoArg(
-      "7vignesh/student-manager",
-      "/tmp/student-manager",
-      ctx.db,
-    );
-    assert.equal(second.canonical, "student-manager");
-    assert.equal(second.source, "alias");
-
-    // Subsequent direct lookups by the alias still hit the canonical.
-    const third = resolveRepoArg(
-      "7vignesh/student-manager",
-      "/elsewhere",
-      ctx.db,
-    );
-    assert.equal(third.canonical, "student-manager");
+    const cwd = folder(ctx, "student-manager");
+    const first = resolveRepoArg(undefined, cwd, ctx.db);
+    const second = resolveRepoArg("7vignesh/student-manager", cwd, ctx.db);
+    assert.equal(second.canonical, "7vignesh/student-manager");
+    assert.notEqual(second.canonical, first.canonical);
+    assert.equal(second.source, "input");
   } finally {
+    for (const dir of (ctx as { extra?: string[] }).extra ?? []) rmSync(dir, { recursive: true, force: true });
     ctx.cleanup();
   }
 });
@@ -71,45 +73,18 @@ test("resolveRepoArg auto-links alias to canonical when tail matches", () => {
 test("resolveRepoArg keeps unrelated input as its own canonical", () => {
   const ctx = createTestDb();
   try {
-    resolveRepoArg(undefined, "/tmp/fossel", ctx.db);
-    const resolved = resolveRepoArg("totally-different", "/tmp/fossel", ctx.db);
-    assert.equal(resolved.canonical, "totally-different");
+    const cwd = folder(ctx, "fossel");
+    resolveRepoArg(undefined, cwd, ctx.db);
+    const resolved = resolveRepoArg("totally/different", cwd, ctx.db);
+    assert.equal(resolved.canonical, "totally/different");
     assert.equal(resolved.source, "input");
   } finally {
+    for (const dir of (ctx as { extra?: string[] }).extra ?? []) rmSync(dir, { recursive: true, force: true });
     ctx.cleanup();
   }
 });
 
-test("mergeRepoKeys collapses memories under the destination canonical", () => {
-  const ctx = createTestDb();
-  try {
-    const oldRow = insertMemory(ctx.db, "studentmanager", "Old note");
-    const newRow = insertMemory(ctx.db, "7vignesh/student-manager", "New note");
-    assert.ok(oldRow > 0 && newRow > 0);
-
-    // Pretend the user previously stored memories under three forms.
-    insertMemory(ctx.db, "student-manager", "Folder-name note");
-
-    const result = mergeRepoKeys(
-      ctx.db,
-      "studentmanager",
-      "7vignesh/student-manager",
-    );
-    assert.equal(result.movedMemories, 1);
-
-    const rows = ctx.db
-      .prepare("SELECT repo FROM memories ORDER BY rowid")
-      .all() as Array<{ repo: string }>;
-    assert.deepEqual(
-      new Set(rows.map((row) => row.repo)),
-      new Set(["7vignesh/student-manager", "student-manager"]),
-    );
-
-    const aliasRow = ctx.db
-      .prepare("SELECT canonical FROM repo_aliases WHERE alias = ?")
-      .get("studentmanager") as { canonical: string } | undefined;
-    assert.equal(aliasRow?.canonical, "7vignesh/student-manager");
-  } finally {
-    ctx.cleanup();
-  }
+test("normalizeGitRemote keeps a single-segment path, and parseGitRemote reports the host", () => {
+  assert.equal(normalizeGitRemote("https://git.example.com/app.git"), "app");
+  assert.deepEqual(parseGitRemote("git@GitLab.com:acme/app.git"), { host: "gitlab.com", path: "acme/app" });
 });

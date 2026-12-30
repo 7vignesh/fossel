@@ -5,7 +5,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
@@ -165,8 +165,8 @@ test("doctor never executes inert configured commands or leaks commands/environm
 test("doctor and --fix preserve client bytes, directory absence and unhealthy database exit behavior", () => {
   put(hookFile(), "{broken"); put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { fossel: { command: "fossel" } } }));
   const beforeProject = inventory(cwd); const beforeHome = inventory(home);
-  const a = insertMemory(db.db, "app", "Synthetic duplicate convention", { updatedAt: 1 });
-  insertMemory(db.db, "app", "Synthetic duplicate convention", { updatedAt: 2 });
+  const a = insertMemory(db.db, repoKey(cwd), "Synthetic duplicate convention", { updatedAt: 1 });
+  insertMemory(db.db, repoKey(cwd), "Synthetic duplicate convention", { updatedAt: 2 });
   const unhealthy = run(); assert.equal(unhealthy.status, 1); assert.match(unhealthy.stdout, /duplicate clusters/);
   const fixed = run(true); assert.equal(fixed.status, 0, fixed.stderr); assert.match(fixed.stdout, /removed exact duplicates: 1/);
   assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM memories").get() as { n: number }).n, 1);

@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
+import { repoKey } from "./helpers.js";
 import Database from "better-sqlite3";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -323,7 +324,7 @@ test("offline mock adapter runs recall, reviewed proposal, pending exclusion, ap
     const pending = proposalRows(w.dbPath);
     assert.equal(pending.length, 1);
     assert.equal(pending[0].status, "pending");
-    assert.equal(pending[0].repo, basename(w.repo));
+    assert.equal(pending[0].repo, repoKey(w.repo, cleanEnv()));
     assert.equal(pending[0].source_client, "langchain-example-mock");
 
     const shown = runInspect(w, `proposals\nproposal ${result.proposalId}\nquit\n`);
@@ -335,7 +336,7 @@ test("offline mock adapter runs recall, reviewed proposal, pending exclusion, ap
     assert.equal(approved.status, 0, approved.stderr);
     assert.match(approved.stdout, /Approved proposal; saved memory/);
     assert.equal(countRows(w.dbPath, "memories"), 1);
-    assert.deepEqual(memoryRepos(w.dbPath), [basename(w.repo)]);
+    assert.deepEqual(memoryRepos(w.dbPath), [repoKey(w.repo, cleanEnv())]);
 
     const recalled = await tools.find((t) => t.name === "fossel_get_context")!.invoke({ query, limit: 5 });
     assert.match(toolText(recalled), /LANGCHAIN_MOCK_ALPHA/);
@@ -352,9 +353,9 @@ test("offline mock adapter runs recall, reviewed proposal, pending exclusion, ap
     } finally {
       await otherAdapter.close();
     }
-    assert.deepEqual(memoryRepos(w.dbPath), [basename(w.repo)]);
+    assert.deepEqual(memoryRepos(w.dbPath), [repoKey(w.repo, cleanEnv())]);
     assert.equal(countRows(w.dbPath, "memory_proposals"), 2);
-    assert.equal(countRows(w.dbPath, "memory_proposals", "WHERE repo = 'langchain-repo-b'"), 1);
+    assert.equal(countRows(w.dbPath, "memory_proposals", `WHERE repo = '${repoKey(otherRepo, cleanEnv())}'`), 1);
   } finally {
     await adapter.close();
     w.cleanup();
@@ -385,7 +386,7 @@ test("LangGraph nodes recall and propose through the same Fossel tools without a
     assert.equal(rows.length, 1);
     assert.equal(rows[0].id, proposalId);
     assert.equal(rows[0].status, "pending");
-    assert.equal(rows[0].repo, "langgraph-repo");
+    assert.equal(rows[0].repo, repoKey(w.repo, cleanEnv()));
     assert.equal(countRows(w.dbPath, "memories"), 0);
     for (const invocation of adapter.invocations) {
       assert.equal("repo" in invocation.args, false, `${invocation.tool} passed a repo override`);

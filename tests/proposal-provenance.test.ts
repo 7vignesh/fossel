@@ -10,7 +10,7 @@ import {
   revisePendingProposal,
   submitPendingProposal,
 } from "../src/lib/proposals.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -75,38 +75,39 @@ test("real CLI show labels approved and revised proposal provenance and links to
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
+    const key = repoKey(project);
 
-    const ordinaryRow = insertMemory(ctx.db, "proj", "Ordinary remember note ORDINARY_PROVENANCE.");
+    const ordinaryRow = insertMemory(ctx.db, key, "Ordinary remember note ORDINARY_PROVENANCE.");
     const ordinaryId = stableMemoryId(ctx, ordinaryRow);
 
     const approvedProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved provenance note APPROVED_PROVENANCE.",
       { type: "convention", tags: ["prov"], sourceClient: "codex" },
     );
     const approvedResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       approvedProposal.id,
       project,
     );
     assert.equal(approvedResult.status, "approved");
     if (approvedResult.status !== "approved") throw new Error("approval failed");
-    const approvedAfter = getProposal(ctx.db, "proj", approvedProposal.id);
+    const approvedAfter = getProposal(ctx.db, key, approvedProposal.id);
     assert.ok(approvedAfter?.decidedAt !== null && approvedAfter?.decidedAt !== undefined);
     const approvedDate = isoDate(approvedAfter.decidedAt);
 
     const revisedProposal = stored(
       ctx,
-      "proj",
+      key,
       "Original provenance wording REVISED_OLD.",
       { type: "decision", tags: ["revised"], sourceClient: "Claude Code" },
     );
     assert.equal(revisedProposal.sourceClient, "claude-code");
     const revision = revisePendingProposal(
       ctx.db,
-      "proj",
+      key,
       revisedProposal.id,
       "Revised provenance note REVISED_PROVENANCE.",
       revisedProposal.note,
@@ -114,24 +115,24 @@ test("real CLI show labels approved and revised proposal provenance and links to
     assert.equal(revision.status, "revised");
     const revisedResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       revisedProposal.id,
       project,
     );
     assert.equal(revisedResult.status, "approved");
     if (revisedResult.status !== "approved") throw new Error("revised approval failed");
-    const revisedAfter = getProposal(ctx.db, "proj", revisedProposal.id);
+    const revisedAfter = getProposal(ctx.db, key, revisedProposal.id);
     assert.ok(revisedAfter?.decidedAt !== null && revisedAfter?.decidedAt !== undefined);
     const revisedDate = isoDate(revisedAfter.decidedAt);
 
     const duplicateProposal = stored(
       ctx,
-      "proj",
+      key,
       "Ordinary remember note ORDINARY_PROVENANCE.",
     );
     const duplicateResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       duplicateProposal.id,
       project,
     );
@@ -229,19 +230,20 @@ test("real CLI show ignores reused row ids and cross-repo approved references an
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
+    const key = repoKey(project);
 
     const staleProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved memory before deletion STALE_DELETED.",
     );
-    const staleResult = approvePendingProposal(ctx.db, "proj", staleProposal.id, project);
+    const staleResult = approvePendingProposal(ctx.db, key, staleProposal.id, project);
     assert.equal(staleResult.status, "approved");
     if (staleResult.status !== "approved") throw new Error("stale fixture approval failed");
     const oldRowId = staleResult.memoryRowId;
     const oldMemoryId = staleResult.memoryId;
     ctx.db.prepare("DELETE FROM memories WHERE rowid = ?").run(oldRowId);
-    const reusedRowId = insertMemory(ctx.db, "proj", "Replacement memory after delete REUSED_LIVE.");
+    const reusedRowId = insertMemory(ctx.db, key, "Replacement memory after delete REUSED_LIVE.");
     assert.equal(reusedRowId, oldRowId, "SQLite reuses the deleted row id for this fixture");
     const reusedMemoryId = stableMemoryId(ctx, reusedRowId);
     assert.notEqual(reusedMemoryId, oldMemoryId);
@@ -255,7 +257,7 @@ test("real CLI show ignores reused row ids and cross-repo approved references an
     assert.doesNotMatch(staleOut.stdout, new RegExp(escapeRegExp(staleProposal.id)));
     assert.doesNotMatch(staleOut.stdout, /STALE_DELETED/);
 
-    const crossRow = insertMemory(ctx.db, "proj", "Cross repo target memory CROSS_REPO_TARGET.");
+    const crossRow = insertMemory(ctx.db, key, "Cross repo target memory CROSS_REPO_TARGET.");
     const crossId = stableMemoryId(ctx, crossRow);
     ctx.db
       .prepare(
@@ -284,7 +286,7 @@ test("real CLI show ignores reused row ids and cross-repo approved references an
     assert.doesNotMatch(crossOut.stdout, /Approved:/);
     assert.doesNotMatch(crossOut.stdout, /cross-repo-proposal/);
 
-    const safeRow = insertMemory(ctx.db, "proj", "Terminal safe provenance memory SAFE_PROVENANCE.");
+    const safeRow = insertMemory(ctx.db, key, "Terminal safe provenance memory SAFE_PROVENANCE.");
     const safeMemoryId = stableMemoryId(ctx, safeRow);
     ctx.db
       .prepare(
@@ -294,7 +296,7 @@ test("real CLI show ignores reused row ids and cross-repo approved references an
       )
       .run(
         "prov\u001b[31m",
-        "proj",
+        key,
         "Terminal safe provenance memory SAFE_PROVENANCE.",
         "general",
         "[]",

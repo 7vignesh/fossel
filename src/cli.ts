@@ -63,11 +63,7 @@ import {
   parseHookPayload,
   runHook,
 } from "./lib/hook.js";
-import {
-  findMemoriesMentioningAlias,
-  mergeRepoKeys,
-  resolveRepo,
-} from "./lib/repo.js";
+import { isLegacyRepoKey, repoKeyLabel, resolveRepo } from "./lib/repo.js";
 import { gatherHealthMetrics, gatherRepoStats } from "./lib/stats.js";
 import {
   createInspectorState,
@@ -149,14 +145,13 @@ interface SiblingRepo {
 }
 
 /**
- * Find existing repo keys that look like they refer to the same repository as
- * `canonical` so we can offer to merge them. Match on the trailing path
- * segment (e.g. canonical "7vignesh/fossel" matches legacy "fossel").
+ * Stored keys that share this repository's name but are not its key: legacy
+ * folder keys and same-named repositories. They are only ever suggested for
+ * review. Nothing merges them: a shared name does not mean a shared project.
  */
-function findMergeCandidates(canonical: string): SiblingRepo[] {
+function findSameNameKeys(canonical: string): SiblingRepo[] {
   const db = getDb();
-  const tail = canonical.split("/").at(-1) ?? canonical;
-
+  const label = repoKeyLabel(canonical);
   const rows = db
     .prepare(
       `
@@ -168,11 +163,14 @@ function findMergeCandidates(canonical: string): SiblingRepo[] {
     )
     .all(canonical) as Array<{ repo: string; count: number }>;
 
-  return rows.filter((row) => {
-    if (!row.repo) return false;
-    const otherTail = row.repo.split("/").at(-1) ?? row.repo;
-    return otherTail === tail || otherTail === canonical || row.repo === tail;
-  });
+  return rows.filter((row) => row.repo && repoKeyLabel(row.repo) === label);
+}
+
+function sameNameNotice(siblings: SiblingRepo[]): string {
+  const summary = siblings
+    .map((row) => `${terminalSafe(row.repo)} (${row.count}${isLegacyRepoKey(row.repo) ? ", legacy folder key" : ""})`)
+    .join(", ");
+  return `Other stored keys share this repository's name and are not shown here: ${summary}. If they belong to this repository, review and adopt them explicitly with \`fossel inspect legacy\`. Nothing is merged automatically.`;
 }
 
 function runInit(options: {
@@ -212,17 +210,7 @@ function runInit(options: {
   // FOSSEL_WORKSPACE for the same purpose; the CLI doesn't need it.
   const resolved = resolveRepo(process.cwd(), db);
   const writePolicy = resolveWritePolicy(process.cwd());
-  const candidates = findMergeCandidates(resolved.canonical);
-
-  let mergedAliases = 0;
-  let mergedMemories = 0;
-  let rewrittenNotes = 0;
-  for (const candidate of candidates) {
-    const result = mergeRepoKeys(db, candidate.repo, resolved.canonical);
-    mergedAliases += result.movedAliases;
-    mergedMemories += result.movedMemories;
-    rewrittenNotes += result.rewrittenNotes;
-  }
+  const sameName = findSameNameKeys(resolved.canonical);
 
   const sampleAdded = ensureSampleMemoryIfEmpty(resolved.canonical);
 
@@ -246,10 +234,8 @@ function runInit(options: {
   }
   console.log("");
 
-  if (mergedAliases > 0 || mergedMemories > 0 || rewrittenNotes > 0) {
-    console.log(
-      `Merged ${mergedMemories} memory row(s), ${mergedAliases} alias row(s), and rewrote ${rewrittenNotes} stale mention(s) into ${resolved.canonical}.`,
-    );
+  if (sameName.length > 0) {
+    console.log(sameNameNotice(sameName));
     console.log("");
   }
 
@@ -421,7 +407,6 @@ interface DoctorReport {
   ok: boolean;
   lines: string[];
   duplicateClusters: number;
-  staleMentions: Array<{ alias: string; row_id: number; note: string }>;
 }
 
 function gatherDoctorReport(): DoctorReport {
@@ -434,69 +419,60 @@ function gatherDoctorReport(): DoctorReport {
 
   lines.push(`DB path: ${dbPath}`);
 
-  const resolved = resolveRepo(process.cwd(), db);
   const writePolicy = resolveWritePolicy(process.cwd());
-  lines.push(`Canonical repo key: ${resolved.canonical} (source: ${resolved.source})`);
-  if (resolved.gitRemote) {
-    lines.push(`Git remote: ${resolved.gitRemote}`);
-  } else {
-    lines.push("Git remote: not detected (using folder name).");
+  let duplicateClusters = 0;
+  let resolved: ReturnType<typeof resolveRepo> | null = null;
+  try {
+    resolved = resolveRepo(process.cwd(), db);
+  } catch (error) {
+    // An unverifiable checkout has no memory key; the remaining checks still run.
+    // Informational, like the handoff diagnostics for the same condition.
+    lines.push(`Repository identity: ${error instanceof Error ? error.message : String(error)} Memory checks were skipped.`);
   }
-  if (resolved.aliases.length > 0) {
-    lines.push(`Aliases: ${resolved.aliases.join(", ")}`);
-  }
-
-  // Repo key sprawl: any sibling keys mapping to a non-canonical form?
-  const siblings = findMergeCandidates(resolved.canonical);
-  if (siblings.length > 0) {
-    ok = false;
-    const summary = siblings.map((row) => `${row.repo} (${row.count})`).join(", ");
-    lines.push(`⚠ Sibling repo keys detected: ${summary}. Run \`npx fossel init\` to merge.`);
-  } else {
-    lines.push("No sibling repo keys.");
-  }
-
-  // Memories whose text still mentions any deprecated alias for this repo.
-  const staleMentions: DoctorReport["staleMentions"] = [];
-  for (const alias of resolved.aliases) {
-    if (alias === resolved.canonical) continue;
-    const found = findMemoriesMentioningAlias(db, alias, resolved.canonical);
-    for (const row of found) {
-      staleMentions.push({ alias, row_id: row.row_id, note: row.note });
+  if (resolved) {
+    lines.push(`Canonical repo key: ${resolved.canonical} (source: ${resolved.source})`);
+    if (resolved.gitRemote) {
+      lines.push(`Git remote: ${resolved.gitRemote}`);
+    } else {
+      lines.push("Git remote: not detected (identity comes from the local checkout).");
     }
-  }
-  if (staleMentions.length > 0) {
-    ok = false;
-    lines.push(
-      `⚠ ${staleMentions.length} memory note(s) still mention a deprecated repo key. Run \`fossel doctor --fix\` to rewrite them.`,
-    );
-  } else {
-    lines.push("No memory notes reference deprecated repo keys.");
-  }
+    if (resolved.aliases.length > 0) {
+      lines.push(`Aliases: ${resolved.aliases.join(", ")}`);
+    }
 
-  // Duplicate memories under the canonical repo (cheap exact-text count).
-  const duplicateRows = db
-    .prepare(
-      `
-        SELECT note_normalized, COUNT(*) AS count
-        FROM memories
-        WHERE repo = ? AND note_normalized != '' AND valid_to IS NULL
-        GROUP BY note_normalized
-        HAVING COUNT(*) > 1
-      `,
-    )
-    .all(resolved.canonical) as Array<{ note_normalized: string; count: number }>;
-  if (duplicateRows.length > 0) {
-    ok = false;
-    const total = duplicateRows.reduce((sum, row) => sum + row.count - 1, 0);
-    const dedupeHint = policyAllowsDirectWrites(writePolicy)
-      ? " (or `dedupe_repo` with apply=true)"
-      : "";
-    lines.push(
-      `⚠ ${duplicateRows.length} duplicate clusters covering ${total} extra row(s). Run \`fossel doctor --fix\`${dedupeHint} to merge.`,
-    );
-  } else {
-    lines.push("No exact-duplicate memory clusters.");
+    // Same-name keys are information, not a fault: nothing is merged for them.
+    const sameName = findSameNameKeys(resolved.canonical);
+    if (sameName.length > 0) {
+      lines.push(sameNameNotice(sameName));
+    } else {
+      lines.push("No same-name repo keys.");
+    }
+
+    // Duplicate memories under the canonical repo (cheap exact-text count).
+    const duplicateRows = db
+      .prepare(
+        `
+          SELECT note_normalized, COUNT(*) AS count
+          FROM memories
+          WHERE repo = ? AND note_normalized != '' AND valid_to IS NULL
+          GROUP BY note_normalized
+          HAVING COUNT(*) > 1
+        `,
+      )
+      .all(resolved.canonical) as Array<{ note_normalized: string; count: number }>;
+    if (duplicateRows.length > 0) {
+      ok = false;
+      const total = duplicateRows.reduce((sum, row) => sum + row.count - 1, 0);
+      const dedupeHint = policyAllowsDirectWrites(writePolicy)
+        ? " (or `dedupe_repo` with apply=true)"
+        : "";
+      lines.push(
+        `⚠ ${duplicateRows.length} duplicate clusters covering ${total} extra row(s). Run \`fossel doctor --fix\`${dedupeHint} to merge.`,
+      );
+    } else {
+      lines.push("No exact-duplicate memory clusters.");
+    }
+    duplicateClusters = duplicateRows.length;
   }
 
   const configOptions = { cwd: process.cwd() };
@@ -552,26 +528,28 @@ function gatherDoctorReport(): DoctorReport {
     .get() as { count: number };
   lines.push(`Total memories across all repos: ${totalRow.count}`);
 
-  // Per-repo health metrics (read-only; each optional metric fails soft).
-  const metrics = gatherHealthMetrics(db, resolved.canonical);
-  lines.push(
-    `Memories for ${resolved.canonical}: ${metrics.live} live, ${metrics.superseded} superseded.`,
-  );
-  if (metrics.stale !== null && metrics.live > 0) {
-    const pct = Math.round((metrics.stale / metrics.live) * 100);
+  if (resolved) {
+    // Per-repo health metrics (read-only; each optional metric fails soft).
+    const metrics = gatherHealthMetrics(db, resolved.canonical);
     lines.push(
-      `Stale (never accessed, older than ${metrics.staleDays}d): ${metrics.stale}/${metrics.live} (${pct}%).`,
+      `Memories for ${resolved.canonical}: ${metrics.live} live, ${metrics.superseded} superseded.`,
     );
-  }
-  const coverage: string[] = [];
-  if (metrics.withEmbeddings !== null) coverage.push(`embeddings ${metrics.withEmbeddings}`);
-  if (metrics.withEntities !== null) coverage.push(`entities ${metrics.withEntities}`);
-  if (metrics.withFileRefs !== null) coverage.push(`file refs ${metrics.withFileRefs}`);
-  if (coverage.length > 0 && metrics.live > 0) {
-    lines.push(`Coverage of ${metrics.live} live: ${coverage.join(", ")}.`);
+    if (metrics.stale !== null && metrics.live > 0) {
+      const pct = Math.round((metrics.stale / metrics.live) * 100);
+      lines.push(
+        `Stale (never accessed, older than ${metrics.staleDays}d): ${metrics.stale}/${metrics.live} (${pct}%).`,
+      );
+    }
+    const coverage: string[] = [];
+    if (metrics.withEmbeddings !== null) coverage.push(`embeddings ${metrics.withEmbeddings}`);
+    if (metrics.withEntities !== null) coverage.push(`entities ${metrics.withEntities}`);
+    if (metrics.withFileRefs !== null) coverage.push(`file refs ${metrics.withFileRefs}`);
+    if (coverage.length > 0 && metrics.live > 0) {
+      lines.push(`Coverage of ${metrics.live} live: ${coverage.join(", ")}.`);
+    }
   }
 
-  return { ok, lines, duplicateClusters: duplicateRows.length, staleMentions };
+  return { ok, lines, duplicateClusters };
 }
 
 function runDoctor(options: { fix: boolean }): void {
@@ -590,24 +568,20 @@ function runDoctor(options: { fix: boolean }): void {
 
   // Apply fixes.
   const db = getDb();
-  const resolved = resolveRepo(process.cwd(), db);
-
-  // 1. Merge any sibling repo keys (this also rewrites stale mentions).
-  const candidates = findMergeCandidates(resolved.canonical);
-  let movedMemories = 0;
-  let rewrittenNotes = 0;
-  for (const candidate of candidates) {
-    const result = mergeRepoKeys(db, candidate.repo, resolved.canonical);
-    movedMemories += result.movedMemories;
-    rewrittenNotes += result.rewrittenNotes;
+  let resolved: ReturnType<typeof resolveRepo>;
+  try {
+    resolved = resolveRepo(process.cwd(), db);
+  } catch (error) {
+    console.log(`Nothing was fixed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    closeDb();
+    return;
   }
 
-  // 2. Auto-dedupe exact duplicates.
+  // Auto-dedupe exact duplicates.
   const removed = dedupeExact(db, resolved.canonical);
 
   console.log("Applied fixes:");
-  console.log(`  merged repo memory rows:  ${movedMemories}`);
-  console.log(`  rewrote stale mentions:   ${rewrittenNotes}`);
   console.log(`  removed exact duplicates: ${removed}`);
   console.log("");
   console.log("Re-run `fossel doctor` to verify.");
@@ -800,6 +774,10 @@ export function checkCommandArgs(command: string, args: string[]): ArgCheck {
     const parsed = parseTracesArgs(args);
     return parsed.ok ? { ok: true, help: parsed.value.help } : { ok: false, message: parsed.message };
   }
+  if (command === "inspect" && args[0] === "legacy") {
+    // The inspector parses and validates the rest of a `legacy` command itself.
+    return { ok: true, help: false };
+  }
   const allowed = Object.hasOwn(COMMAND_OPTIONS, command) ? COMMAND_OPTIONS[command] : [];
   let help = false;
   let words = 0;
@@ -991,7 +969,7 @@ function runHandoff(args: string[]): void {
   initDb(resolveDbPath());
   try {
     const db = getDb();
-    const label = terminalSafe(resolveRepo(process.cwd(), db, { gitEnv }).canonical);
+    const label = terminalSafe(resolveRepo(process.cwd(), db, { gitEnv }).displayName);
     const now = Math.floor(Date.now() / 1000);
     if (parsed.action === "show") {
       const handoff = getHandoff(db, scope.key);
@@ -1114,16 +1092,22 @@ async function runHookCommand(eventArg: string): Promise<void> {
  * prompt and colour appear only on a TTY, and every command is handled by
  * `runInspectorCommand`, which is tested without a terminal.
  */
-async function runInspect(): Promise<void> {
+async function runInspect(args: string[] = []): Promise<void> {
   initDb(resolveDbPath());
   const db = getDb();
-  const resolved = resolveRepo(process.cwd(), db);
-  const known = db
-    .prepare(
-      "SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1",
-    )
-    .get(resolved.canonical, resolved.canonical);
-  const state = createInspectorState(known ? resolved.canonical : null);
+  let scope: string | null = null;
+  try {
+    const resolved = resolveRepo(process.cwd(), db);
+    const known = db
+      .prepare(
+        "SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1",
+      )
+      .get(resolved.canonical, resolved.canonical);
+    scope = known ? resolved.canonical : null;
+  } catch {
+    // Identity unverified: the inspector still opens, across all repositories.
+  }
+  const state = createInspectorState(scope);
 
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const color = interactive && !process.env.NO_COLOR;
@@ -1136,7 +1120,8 @@ async function runInspect(): Promise<void> {
     if (!interactive) return;
     rl.setPrompt(
       state.pendingDelete !== null || state.pendingProposal !== null ||
-      state.pendingSupersede !== null || state.pendingRetire !== null
+      state.pendingSupersede !== null || state.pendingRetire !== null ||
+      state.pendingAdopt !== null
         ? "confirm [y/N]> "
         : "fossel> ",
     );
@@ -1144,6 +1129,17 @@ async function runInspect(): Promise<void> {
   };
 
   print(inspectorBanner(db, state));
+  // `fossel inspect legacy ...` runs that command first, then keeps reading
+  // lines, so a confirmation can follow on the terminal or on piped input.
+  if (args.length > 0) {
+    // Keep shell argument boundaries: a key such as "My Project" stays one word.
+    // Quote any word the inspector's splitter would change (whitespace, quote,
+    // backslash), escaping backslashes first so the round trip is exact.
+    const line = args
+      .map((arg) => (/[\s"\\]/.test(arg) ? `"${arg.replace(/[\\"]/g, "\\$&")}"` : arg))
+      .join(" ");
+    print(runInspectorCommand(db, state, line, { color, workspace: process.cwd() }).lines);
+  }
   prompt();
   for await (const line of rl) {
     const result = runInspectorCommand(db, state, line, {
@@ -1160,7 +1156,7 @@ async function runInspect(): Promise<void> {
 }
 
 const USAGE =
-  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--pi] [--uninstall] [--capture-proposals] [--topic-recall] [--decision-traces] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | traces show [--all] [--limit N] [--correlation ID] | traces clear [--all] | hook <event> | inspect | update]';
+  'Usage: fossel [init [--no-dedupe] [--no-mcp] [--hooks] [--global] [--claude] [--cursor] [--kiro] [--codex] [--pi] [--uninstall] [--capture-proposals] [--topic-recall] [--decision-traces] [--agentic] | doctor [--fix] | stats | compact [--dry-run] [--purge-superseded] | explain [--topic-recall] "<query>" | handoff save --goal "<text>" --state "<text>" --next "<text>" [--replace] | handoff show | handoff clear | traces show [--all] [--limit N] [--correlation ID] | traces clear [--all] | hook <event> | inspect [legacy [show|adopt] <key> [--ids 1,4] [--dry-run]] | update]';
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -1220,7 +1216,7 @@ async function main(): Promise<void> {
         purgeSuperseded: parseFlag(args, "purge-superseded"),
       });
     } else if (command === "inspect") {
-      await runInspect();
+      await runInspect(args);
     } else if (command === "explain") {
       if (parseFlag(args, "topic-recall")) {
         runTopicRecallExplain(args.filter((arg) => arg !== "--topic-recall" && arg !== "--help" && arg !== "-h").join(" "));

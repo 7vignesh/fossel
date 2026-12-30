@@ -8,6 +8,7 @@ import {
   type DecisionTraceRecorder,
 } from "../lib/decision-traces.js";
 import { findUnverifiedFileRefs } from "../lib/file-refs.js";
+import { legacyNoticeFor } from "../lib/legacy.js";
 import { resolveRepo, resolveRepoArg } from "../lib/repo.js";
 import { fetchSourceAgents } from "../lib/source-agent.js";
 import { takeUpdateNotice } from "../lib/update-notice.js";
@@ -90,7 +91,12 @@ export function registerGetContextTool(server: McpServer): void {
         });
 
         // Shown once per upgrade across every client and pane, never again.
-        const notice = takeUpdateNotice();
+        const upgradeNotice = takeUpdateNotice();
+        // Count-only pointer to older rows saved under this folder's bare name.
+        // Never includes note text, and only for the workspace repository.
+        const legacyNotice =
+          repo === undefined && rows.length === 0 ? legacyNoticeFor(db, resolved.canonical) : null;
+        const notice = [legacyNotice, upgradeNotice].filter(Boolean).join("\n\n") || null;
 
         if (trace) {
           const selectedIds = rows.map((row) => row.id);

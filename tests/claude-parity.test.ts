@@ -21,6 +21,7 @@ import {
   TOPIC_RECALL_TEXT_LIMIT,
 } from "../src/lib/topic-recall.js";
 import { evaluateTopicRecall, evaluateTopicRecallForClient, type TopicDataset } from "../bench/lib/topic-recall.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
@@ -51,6 +52,11 @@ const DEPLOY_PROMPT = "Update production deployment release checklist";
 const COMMON_WORD_AUTH_PROMPT = "How are authentication tokens refreshed by the session middleware?";
 const DEPLOY_ANCHOR_PROMPT = "What does the deployment release checklist require?";
 const ROLLBACK_PROMPT = "How do we undo it if it goes wrong?";
+
+/** The key a checkout resolves to: without a remote it is `name~<hash of the physical repository>`. */
+function keyOf(path: string): string {
+  return canonicalRepoName(path, { gitEnv: BASE_ENV }).canonical;
+}
 
 let dir: string;
 let repo: string;
@@ -149,11 +155,11 @@ const access = (rowId: number) =>
 
 function seed(): Record<string, number> {
   const ids: Record<string, number> = {};
-  ids.auth = insertMemory(db.db, "app", AUTH_NOTE, { tags: ["auth"], updatedAt: START - 1500 });
-  ids.deploy = insertMemory(db.db, "app", DEPLOY_NOTE, { tags: ["deploy"], updatedAt: START - 1400 });
-  ids.cache = insertMemory(db.db, "app", CACHE_NOTE, { updatedAt: START - 1300 });
-  ids.http = insertMemory(db.db, "app", HTTP_NOTE, { updatedAt: START - 1200 });
-  FILLERS.forEach((note, i) => insertMemory(db.db, "app", note, { updatedAt: START - 10 + i }));
+  ids.auth = insertMemory(db.db, keyOf(repo), AUTH_NOTE, { tags: ["auth"], updatedAt: START - 1500 });
+  ids.deploy = insertMemory(db.db, keyOf(repo), DEPLOY_NOTE, { tags: ["deploy"], updatedAt: START - 1400 });
+  ids.cache = insertMemory(db.db, keyOf(repo), CACHE_NOTE, { updatedAt: START - 1300 });
+  ids.http = insertMemory(db.db, keyOf(repo), HTTP_NOTE, { updatedAt: START - 1200 });
+  FILLERS.forEach((note, i) => insertMemory(db.db, keyOf(repo), note, { updatedAt: START - 10 + i }));
   return ids;
 }
 
@@ -204,7 +210,7 @@ test("Claude and Codex topicRecall share first, later, repeat, short-query and i
   assert.equal(submitPendingProposal(
     db.db,
     { note: "Production deployment release checklist PENDING_DEPLOY_MARKER." },
-    { repo: "app", sourceClient: "codex" },
+    { repo: keyOf(repo), sourceClient: "codex" },
   ).status, "stored");
   writeConfig(repo, { topicRecall: true });
   const outcomes: Record<Client, { first: string; later: string; short: string }> = { claude: { first: "", later: "", short: "" }, codex: { first: "", later: "", short: "" } };
@@ -277,7 +283,7 @@ test("Claude and Codex topicRecall share first, later, repeat, short-query and i
 });
 
 test("Claude and Codex startup handoff separately frames durable and working context and stays silent on resume/compact", { timeout: 180_000 }, () => {
-  const durable = insertMemory(db.db, "app", "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: START - 20 });
+  const durable = insertMemory(db.db, keyOf(repo), "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: START - 20 });
   writeConfig(repo, { startupHandoff: true, startupHandoffMaxAgeHours: 48 });
   storeHandoff("Finish startup handoff GOAL_MARKER", START - 10);
   const beforeHandoff = handoffSnapshot();
@@ -324,7 +330,7 @@ test("Claude and Codex startup handoff separately frames durable and working con
 });
 
 test("Claude and Codex startup handoffs respect freshness, invalid settings, defaults and physical scope", { timeout: 180_000 }, () => {
-  const durable = insertMemory(db.db, "app", "Durable scope marker DURABLE_SCOPE.", { updatedAt: START - 20 });
+  const durable = insertMemory(db.db, keyOf(repo), "Durable scope marker DURABLE_SCOPE.", { updatedAt: START - 20 });
   for (const client of ["claude", "codex"] as const) {
     rmSync(join(repo, ".fossel"), { recursive: true, force: true });
     const baselineSession = `baseline-${client}`;
@@ -359,7 +365,7 @@ test("Claude and Codex startup handoffs respect freshness, invalid settings, def
   // Same-named repositories keep separate physical handoffs; linked worktrees share one.
   const a = makeRepo(join(dir, "a", "app"));
   const b = makeRepo(join(dir, "b", "app"));
-  const otherRepo = insertMemory(db.db, "app", "Same-name durable marker SAME_NAME_DURABLE.", { updatedAt: START - 20 });
+  const otherRepo = insertMemory(db.db, keyOf(a), "Same-name durable marker SAME_NAME_DURABLE.", { updatedAt: START - 20 });
   assert.ok(otherRepo > 0);
   for (const root of [a, b]) writeConfig(root, { startupHandoff: true });
   storeHandoff("Goal from A SAME_A_GOAL", START - 10, a);
@@ -377,7 +383,7 @@ test("Claude and Codex startup handoffs respect freshness, invalid settings, def
   writeConfig(mainRepo, { startupHandoff: true });
   git(mainRepo, "add", ".fossel/config.json");
   git(mainRepo, "commit", "-qm", "opt in");
-  insertMemory(db.db, "wt-main", "Worktree durable marker WORKTREE_DURABLE.", { updatedAt: START - 20 });
+  insertMemory(db.db, keyOf(mainRepo), "Worktree durable marker WORKTREE_DURABLE.", { updatedAt: START - 20 });
   const worktree = join(dir, "wt-feature");
   git(mainRepo, "worktree", "add", "-q", "-b", "feature", worktree);
   storeHandoff("Worktree shared goal WORKTREE_GOAL", START - 10, mainRepo, true, "wt-main");
@@ -392,7 +398,7 @@ test("Claude and Codex startup handoffs respect freshness, invalid settings, def
 
 test("Claude startup handoff preserves the durable budget and bounds its own block", { timeout: 180_000 }, () => {
   const budgetRepo = makeRepo(join(dir, "budget"));
-  const memoryId = insertMemory(db.db, "budget", "Budget synthetic note", { updatedAt: START - 20 });
+  const memoryId = insertMemory(db.db, keyOf(budgetRepo), "Budget synthetic note", { updatedAt: START - 20 });
   const short = text("claude", hook("claude", "SessionStart", { session_id: "budget-short", cwd: budgetRepo }, START, budgetRepo));
   db.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run(`Budget synthetic note${"x".repeat(9000 - short.length)}`, memoryId);
   const baseline = text("claude", hook("claude", "SessionStart", { session_id: "budget-baseline", cwd: budgetRepo }, START, budgetRepo));
@@ -427,7 +433,7 @@ test("Claude startup handoff preserves the durable budget and bounds its own blo
 });
 
 test("resume/compact without state refresh context, while clear resets state and fork stays independent", { timeout: 180_000 }, () => {
-  const durable = insertMemory(db.db, "app", "Durable refresh marker DURABLE_REFRESH.", { updatedAt: START - 20 });
+  const durable = insertMemory(db.db, keyOf(repo), "Durable refresh marker DURABLE_REFRESH.", { updatedAt: START - 20 });
   writeConfig(repo, { startupHandoff: true });
   storeHandoff("Refresh goal REFRESH_GOAL", START - 10);
   for (const client of ["claude", "codex"] as const) {
@@ -459,12 +465,12 @@ test("resume/compact without state refresh context, while clear resets state and
 
 test("Claude lacks the Codex-only rollback anchor while normal topic recall stays identical", { timeout: 180_000 }, () => {
   const ids = seed();
-  const rollback = insertMemory(db.db, "app", ROLLBACK_NOTE, { updatedAt: START - 1100 });
+  const rollback = insertMemory(db.db, keyOf(repo), ROLLBACK_NOTE, { updatedAt: START - 1100 });
   insertMemory(db.db, "other/repo", ROLLBACK_NOTE + " OTHER_ROLLBACK_MARKER.", { updatedAt: START - 1100 });
   assert.equal(submitPendingProposal(
     db.db,
     { note: ROLLBACK_NOTE + " PENDING_ROLLBACK_MARKER." },
-    { repo: "app", sourceClient: "codex" },
+    { repo: keyOf(repo), sourceClient: "codex" },
   ).status, "stored");
   writeConfig(repo, { topicRecall: true });
 
@@ -553,7 +559,7 @@ test("Claude default-off topic recall stays unchanged and both clients fail open
 });
 
 test("real CLI fixtures: init and doctor describe both clients; Claude startup delivers handoff and resume stays silent", { timeout: 180_000 }, () => {
-  const durable = insertMemory(db.db, "app", "CLI durable marker CLI_DURABLE.", { updatedAt: Math.floor(Date.now() / 1000) - 20 });
+  const durable = insertMemory(db.db, keyOf(repo), "CLI durable marker CLI_DURABLE.", { updatedAt: Math.floor(Date.now() / 1000) - 20 });
   const init = cli(repo, ["init", "--no-mcp", "--no-dedupe", "--topic-recall"]);
   assert.match(init, /Claude Code and Codex UserPromptSubmit hooks, the Pi before_agent_start extension event, the Kiro UserPromptSubmit hook and Cursor's beforeSubmitPrompt\/postToolUse\/postToolUseFailure sequence/);
   assert.match(init, /fossel init --hooks --claude/);
@@ -656,7 +662,7 @@ test("cross-client topic-recall evaluation matches Codex except the documented C
 });
 
 test("default-off Claude startup, resume and compact keep the original reset-and-reload lifecycle", { timeout: 180_000 }, () => {
-  const durable = insertMemory(db.db, "app", "Lifecycle durable note LIFECYCLE_MARKER.", { updatedAt: START - 20 });
+  const durable = insertMemory(db.db, keyOf(repo), "Lifecycle durable note LIFECYCLE_MARKER.", { updatedAt: START - 20 });
   const startup = hook("claude", "SessionStart", { session_id: "life" }, START);
   assert.match(text("claude", startup), /LIFECYCLE_MARKER/);
   assert.equal(access(durable), 1);
@@ -685,7 +691,7 @@ test("opted-in Claude startup marks and access-counts only the durable memories 
   writeConfig(repo, { startupHandoff: true });
   storeHandoff("Budgeted goal BUDGET_GOAL", START - 5);
   const ids = [0, 1, 2, 3].map((i) =>
-    insertMemory(db.db, "app", `LONGNOTE_${i} ${"word ".repeat(700)}end.`, { updatedAt: START - 100 + i }));
+    insertMemory(db.db, keyOf(repo), `LONGNOTE_${i} ${"word ".repeat(700)}end.`, { updatedAt: START - 100 + i }));
   const raw = hook("claude", "SessionStart", { session_id: "long" }, START);
   const output = text("claude", raw);
   const handoffAt = output.indexOf("Active handoff for app");

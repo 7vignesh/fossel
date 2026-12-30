@@ -12,7 +12,7 @@ import { runMigrations } from "../src/db/migrate.js";
 import { normalizeText } from "../src/lib/dedupe.js";
 import { exportMemories } from "../src/lib/portability.js";
 import { approvePendingProposal, getProposal, submitPendingProposal } from "../src/lib/proposals.js";
-import { insertMemory } from "./helpers.js";
+import { insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -30,6 +30,7 @@ function cleanEnv(): NodeJS.ProcessEnv {
 interface Session {
   dir: string;
   workspace: string;
+  repo: string;
   dbPath: string;
   client: Client;
   close: () => Promise<void>;
@@ -58,6 +59,7 @@ async function connectSession(options: { tools?: string; clientName?: string } =
   return {
     dir,
     workspace,
+    repo: repoKey(workspace),
     dbPath,
     client,
     close: () => client.close(),
@@ -105,7 +107,7 @@ async function remember(s: Session, note: string, type = "convention"): Promise<
   return withDb(s, (db) => {
     const row = db
       .prepare("SELECT rowid AS row_id, id FROM memories WHERE repo = ? AND note = ? ORDER BY rowid DESC LIMIT 1")
-      .get("project", note) as { row_id: number; id: string } | undefined;
+      .get(s.repo, note) as { row_id: number; id: string } | undefined;
     assert.ok(row, `seeded memory not found: ${note}`);
     return { rowId: row.row_id, id: row.id };
   });
@@ -114,7 +116,7 @@ async function remember(s: Session, note: string, type = "convention"): Promise<
 async function search(s: Session, query: string): Promise<string> {
   const result = await s.client.callTool({
     name: "search_memory",
-    arguments: { query, repo: "project" },
+    arguments: { query, repo: s.repo },
   });
   return toolText(result);
 }
@@ -132,7 +134,7 @@ async function proposeCorrection(
 }
 
 function proposalId(text: string): string {
-  const id = /proposal ([A-Za-z0-9_-]+) for project/.exec(text)?.[1];
+  const id = /proposal ([A-Za-z0-9_-]+) for project~[0-9a-f]{12}/.exec(text)?.[1];
   assert.ok(id, text);
   return id;
 }
@@ -140,8 +142,8 @@ function proposalId(text: string): string {
 function latestProposalId(s: Session): string {
   return withDb(s, (db) => {
     const row = db
-      .prepare("SELECT id FROM memory_proposals WHERE repo = 'project' ORDER BY rowid DESC LIMIT 1")
-      .get() as { id: string } | undefined;
+      .prepare("SELECT id FROM memory_proposals WHERE repo = ? ORDER BY rowid DESC LIMIT 1")
+      .get(s.repo) as { id: string } | undefined;
     assert.ok(row, "no proposal stored");
     return row.id;
   });
@@ -185,15 +187,15 @@ test("correction lifecycle: MCP proposal, review, approval, historical target, r
 
     const proposed = await proposeCorrection(s, newNote, target.rowId);
     assert.equal(proposed.isError, false, proposed.text);
-    assert.match(proposed.text, new RegExp(`Queued correction proposal \\S+ for project \\(replaces memory #${target.rowId}, stable id ${target.id}; type convention, tags: correction\\)\\.`));
+    assert.match(proposed.text, new RegExp(`Queued correction proposal \\S+ for project~[0-9a-f]{12} \\(replaces memory #${target.rowId}, stable id ${target.id}; type convention, tags: correction\\)\\.`));
     const id = proposalId(proposed.text);
 
-    const stored = withDb(s, (db) => getProposal(db, "project", id));
+    const stored = withDb(s, (db) => getProposal(db, s.repo, id));
     assert.ok(stored);
     assert.equal(stored.status, "pending");
     assert.equal(stored.correction?.memoryId, target.id);
     assert.equal(stored.correction?.rowId, target.rowId);
-    assert.equal(stored.correction?.repo, "project");
+    assert.equal(stored.correction?.repo, s.repo);
     assert.equal(stored.correction?.note, oldNote);
     assert.match(stored.correction?.fingerprint ?? "", /^[0-9a-f]{64}$/);
     assert.equal(memoryCount(s), 1, "pending correction creates no durable memory");
@@ -222,13 +224,13 @@ test("correction lifecycle: MCP proposal, review, approval, historical target, r
     const approved = cli(s, `approve ${id}\ny\nquit\n`);
     assert.match(approved, /Approved correction proposal; saved replacement memory (\d+) \(legacy: ([^)]+)\); target memory #\d+ \(stable id [^)]+\) is now historical\./);
     const replacement = withDb(s, (db) => {
-      const p = getProposal(db, "project", id);
+      const p = getProposal(db, s.repo, id);
       assert.ok(p);
       return { p, row: db.prepare("SELECT rowid AS row_id, id, note, repo FROM memories WHERE id = ?").get(p.memoryId!) as { row_id: number; id: string; note: string; repo: string } };
     });
     assert.equal(replacement.p.status, "approved");
     assert.equal(replacement.row.note, newNote);
-    assert.equal(replacement.row.repo, "project");
+    assert.equal(replacement.row.repo, s.repo);
 
     const oldRow = memoryRow(s, target.rowId);
     assert.ok(oldRow.valid_to, "the old memory is historical");
@@ -285,7 +287,7 @@ test("correction submission validates target scope, stable ids, target-scoped de
     // The same note as an ordinary proposal has a separate key and remains compatible.
     const ordinary = await s.client.callTool({ name: "propose_memory", arguments: { note: replacementNote } });
     assert.equal(toolError(ordinary), false, toolText(ordinary));
-    assert.match(toolText(ordinary), /Queued memory proposal \S+ for project \(type unspecified, tags: none\)\./);
+    assert.match(toolText(ordinary), /Queued memory proposal \S+ for project~[0-9a-f]{12} \(type unspecified, tags: none\)\./);
     assert.notEqual(proposalId(toolText(ordinary)), id);
     assert.equal(withDb(s, (db) => (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals").get() as { n: number }).n), 2);
 
@@ -342,12 +344,12 @@ test("correction rejection and cancellation leave memories unchanged", { timeout
     assert.match(cancelApprove, /Cancelled\. Nothing was approved\./);
     const cancelReject = cli(s, `reject ${id}\nn\nquit\n`);
     assert.match(cancelReject, /Cancelled\. Nothing was rejected\./);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "pending");
 
     const rejected = cli(s, `reject ${id}\ny\nproposal ${id}\nquit\n`);
     assert.match(rejected, /Rejected proposal; no memory was created\./);
     assert.match(rejected, /Status:\s+rejected/);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "rejected");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "rejected");
     assert.deepEqual(withDb(s, (db) => db.prepare("SELECT * FROM memories ORDER BY rowid").all()), before);
     assert.deepEqual(edges(s, "supersedes"), []);
     assert.match(cli(s, `approve ${id}\ny\nquit\n`), /Proposal was already rejected; nothing was approved\./);
@@ -368,7 +370,7 @@ test("correction approval refuses changed, missing, retired and cross-repository
     const changedOut = cli(s, `approve ${changedProposal}\ny\nquit\n`);
     assert.match(changedOut, new RegExp(`Correction target memory changed after the proposal was reviewed\\. Nothing was approved; reload it with \`proposal ${changedProposal}\` and reconfirm\\.`));
     assert.equal(memoryRow(s, changed.rowId).valid_to, null);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", changedProposal)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, changedProposal)?.status), "pending");
 
     // Missing target after proposal.
     const missing = await remember(s, "Missing target original two.");
@@ -376,7 +378,7 @@ test("correction approval refuses changed, missing, retired and cross-repository
     withDb(s, (db) => db.prepare("DELETE FROM memories WHERE rowid = ?").run(missing.rowId));
     const missingOut = cli(s, `approve ${missingProposal}\ny\nquit\n`);
     assert.match(missingOut, new RegExp(`Correction target memory is missing \\(it may have been deleted\\)\\. Nothing was approved; proposal ${missingProposal} remains pending\\.`));
-    assert.equal(withDb(s, (db) => getProposal(db, "project", missingProposal)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, missingProposal)?.status), "pending");
 
     // Retired target after proposal.
     const retired = await remember(s, "Retired target original three.");
@@ -387,7 +389,7 @@ test("correction approval refuses changed, missing, retired and cross-repository
     const retiredOut = cli(s, `approve ${retiredProposal}\ny\nquit\n`);
     assert.match(retiredOut, new RegExp(`Correction target memory is already superseded\\. Nothing was approved; proposal ${retiredProposal} remains pending\\.`));
     assert.equal(memoryCount(s), retiredCount);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", retiredProposal)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, retiredProposal)?.status), "pending");
 
     // Target moved out of the proposal repository after proposal.
     const moved = await remember(s, "Moved target original four.");
@@ -395,7 +397,7 @@ test("correction approval refuses changed, missing, retired and cross-repository
     withDb(s, (db) => db.prepare("UPDATE memories SET repo = 'other/repo' WHERE rowid = ?").run(moved.rowId));
     const movedCount = memoryCount(s);
     const movedOut = cli(s, `approve ${movedProposal}\ny\nquit\n`);
-    assert.match(movedOut, new RegExp(`Correction target memory is no longer in project\\. Nothing was approved; proposal ${movedProposal} remains pending\\.`));
+    assert.match(movedOut, new RegExp(`Correction target memory is no longer in project~[0-9a-f]{12}\\. Nothing was approved; proposal ${movedProposal} remains pending\\.`));
     assert.equal(memoryCount(s), movedCount);
     assert.equal(memoryRow(s, moved.rowId).valid_to, null);
 
@@ -427,7 +429,7 @@ test("correction approval refuses changed, missing, retired and cross-repository
     await closed;
     assert.match(stdout, new RegExp(`Correction target memory changed after the proposal was reviewed\\. Nothing was approved; reload it with \`proposal ${previewProposal}\` and reconfirm\\.`));
     assert.equal(memoryRow(s, previewTarget.rowId).valid_to, null);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", previewProposal)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, previewProposal)?.status), "pending");
 
     // No new memory was created by any refused approval.
     assert.equal(memoryCount(s), 5, "only the explicit memories remain; no correction approval added one");
@@ -447,8 +449,8 @@ test("correction target binding survives reused numeric row ids", { timeout: 180
       db.prepare("DELETE FROM memories WHERE rowid = ?").run(target.rowId);
       db.prepare(
         `INSERT INTO memories (rowid, id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized)
-         VALUES (?, 'reusedstableid', 'project', 'general', 'Unrelated reused row content.', '[]', 10, 10, 0, '{}', ?)`,
-      ).run(target.rowId, normalizeText("Unrelated reused row content."));
+         VALUES (?, 'reusedstableid', ?, 'general', 'Unrelated reused row content.', '[]', 10, 10, 0, '{}', ?)`,
+      ).run(target.rowId, s.repo, normalizeText("Unrelated reused row content."));
     });
 
     const out = cli(s, `approve ${id}\ny\nquit\n`);
@@ -459,7 +461,7 @@ test("correction target binding survives reused numeric row ids", { timeout: 180
     assert.equal(reused.valid_to, null, "the reused row is not superseded");
     assert.equal(memoryCount(s), 1);
     assert.deepEqual(edges(s, "supersedes"), []);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "pending");
   } finally {
     await closeSession(s);
   }
@@ -477,17 +479,17 @@ test("pinned correction targets require an exact extra acknowledgement", { timeo
     assert.match(preview, /This target memory is pinned\. Approving a correction to a pinned memory requires explicit additional confirmation\./);
     assert.match(preview, new RegExp(`Type \`approve pinned ${id}\` exactly to approve, anything else to cancel:`));
     assert.match(preview, /Cancelled\. Nothing was approved\./);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "pending");
 
     for (const wrong of ["y", "yes", `approve pinned wrong`, `APPROVE PINNED ${id}`]) {
       const out = cli(s, `approve ${id}\n${wrong}\nquit\n`);
       assert.match(out, /Cancelled\. Nothing was approved\./, wrong);
-      assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "pending");
+      assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "pending");
       assert.equal(memoryRow(s, target.rowId).valid_to, null);
     }
 
     // Direct library approval without the pinned acknowledgement is refused.
-    const direct = withDb(s, (db) => approvePendingProposal(db, "project", id, s.workspace));
+    const direct = withDb(s, (db) => approvePendingProposal(db, s.repo, id, s.workspace));
     assert.equal(direct.status, "stale");
     if (direct.status === "stale") assert.equal(direct.staleReason, "correction_target_pinned");
     assert.equal(memoryRow(s, target.rowId).valid_to, null);
@@ -496,7 +498,7 @@ test("pinned correction targets require an exact extra acknowledgement", { timeo
     assert.match(confirmed, /Approved correction proposal; saved replacement memory/);
     assert.ok(memoryRow(s, target.rowId).valid_to);
     const replacement = withDb(s, (db) => {
-      const proposal = getProposal(db, "project", id);
+      const proposal = getProposal(db, s.repo, id);
       assert.ok(proposal?.memoryId);
       return {
         proposal,
@@ -523,7 +525,7 @@ test("correction duplicate replacement leaves both memories unchanged and simila
     const id = proposalId((await proposeCorrection(s, "Feature flags are stored in the flags.json file for local runs.", target.rowId)).text);
     const duplicateOut = cli(s, `approve ${id}\ny\nquit\n`);
     assert.match(duplicateOut, /Correction proposal matches existing live memory \d+ \(legacy: [^)]+\); existing memory and target memory #\d+ \(stable id [^)]+\) were left unchanged\. Proposal marked duplicate\./);
-    const duplicateProposal = withDb(s, (db) => getProposal(db, "project", id));
+    const duplicateProposal = withDb(s, (db) => getProposal(db, s.repo, id));
     assert.equal(duplicateProposal?.status, "duplicate");
     assert.equal(duplicateProposal?.memoryId, duplicate.id);
     assert.equal(memoryRow(s, target.rowId).valid_to, null, "target stays live on duplicate replacement");
@@ -541,7 +543,7 @@ test("correction duplicate replacement leaves both memories unchanged and simila
     assert.match(applied, /Approved correction proposal; saved replacement memory/);
     assert.ok(memoryRow(s, nearTarget.rowId).valid_to, "similar replacement supersedes the target");
     const replacement = withDb(s, (db) => {
-      const p = getProposal(db, "project", nearId);
+      const p = getProposal(db, s.repo, nearId);
       return db.prepare("SELECT rowid, id, note, valid_to FROM memories WHERE id = ?").get(p!.memoryId!) as { rowid: number; id: string; note: string; valid_to: number | null };
     });
     assert.equal(replacement.note, "Release builds publish artifacts to the staging bucket after review.");
@@ -563,11 +565,11 @@ test("correction revision preserves the target and concurrent decisions are safe
     const ordinaryId = proposalId(toolText(ordinary));
     const revised = cli(s, `revise ${id} Cache entries expire after eight hours.\ny\nquit\n`);
     assert.match(revised, /Revised proposal/);
-    const stored = withDb(s, (db) => getProposal(db, "project", id));
+    const stored = withDb(s, (db) => getProposal(db, s.repo, id));
     assert.equal(stored?.note, "Cache entries expire after eight hours.");
     assert.equal(stored?.correction?.memoryId, target.id, "revision keeps the correction target");
-    assert.equal(withDb(s, (db) => getProposal(db, "project", ordinaryId)?.status), "pending");
-    assert.notEqual(stored?.dedupeKey, withDb(s, (db) => getProposal(db, "project", ordinaryId)?.dedupeKey));
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, ordinaryId)?.status), "pending");
+    assert.notEqual(stored?.dedupeKey, withDb(s, (db) => getProposal(db, s.repo, ordinaryId)?.dedupeKey));
 
     // Concurrent approvals from separate processes: one applies, the other reports the recorded outcome.
     const dbPath = s.dbPath;
@@ -576,7 +578,7 @@ test("correction revision preserves the target and concurrent decisions are safe
       new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
         const child = spawn(
           process.execPath,
-          [tsxCli, "tests/fixtures/proposal-decider.ts", dbPath, "project", id, action, workspace, String(start)],
+          [tsxCli, "tests/fixtures/proposal-decider.ts", dbPath, s.repo, id, action, workspace, String(start)],
           { cwd: ROOT, env: { ...process.env } },
         );
         let out = "";
@@ -597,7 +599,7 @@ test("correction revision preserves the target and concurrent decisions are safe
     assert.equal(memoryRow(s, target.rowId).valid_to !== null, true);
     assert.equal(JSON.parse(memoryRow(s, target.rowId).metadata_json).changelog.length, 2);
     assert.deepEqual(edges(s, "supersedes"), [{ src_id: parsed[0].memoryId!, dst_id: target.id }]);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", ordinaryId)?.status), "pending", "ordinary proposal is independent");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, ordinaryId)?.status), "pending", "ordinary proposal is independent");
   } finally {
     await closeSession(s);
   }
@@ -626,7 +628,7 @@ test("correction approval failure rolls back the replacement, supersession and d
     assert.equal(memoryRow(s, target.rowId).note, "Rollback target memory stays live.");
     assert.equal(JSON.parse(memoryRow(s, target.rowId).metadata_json).changelog.length, 1, "no superseded changelog entry was added");
     assert.deepEqual(edges(s, "supersedes"), []);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "pending");
 
     withDb(s, (db) => db.exec("DROP TRIGGER fail_correction_decision;"));
     const retried = cli(s, `approve ${id}\ny\nquit\n`);
@@ -642,7 +644,7 @@ test("correction review output is terminal-safe for original and proposed notes"
   const s = await connectSession({ tools: "core,propose_memory" });
   try {
     const rawTarget = `Original note ${"\u001b[31m"}red${"\u0007"} bell\nsecond original line`;
-    const rowId = withDb(s, (db) => insertMemory(db, "project", rawTarget));
+    const rowId = withDb(s, (db) => insertMemory(db, s.repo, rawTarget));
     const id = proposalId((await proposeCorrection(s, "Proposed replacement plain note\nsecond proposed line", rowId)).text);
     const out = cli(s, `proposal ${id}\napprove ${id}\nn\nquit\n`);
     assert.doesNotMatch(out, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/);
@@ -651,7 +653,7 @@ test("correction review output is terminal-safe for original and proposed notes"
     assert.ok(out.includes("Proposed replacement plain note"));
     assert.ok(out.includes("second proposed line"));
     assert.match(out, /Cancelled\. Nothing was approved\./);
-    assert.equal(withDb(s, (db) => getProposal(db, "project", id)?.status), "pending");
+    assert.equal(withDb(s, (db) => getProposal(db, s.repo, id)?.status), "pending");
     assert.equal(memoryRow(s, rowId).valid_to, null);
   } finally {
     await closeSession(s);

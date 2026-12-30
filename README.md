@@ -481,7 +481,7 @@ Every original tool is still available for power users. By default the server ex
 | `summarize_repo_context` | Markdown summary — useful for PR descriptions |
 | `get_repo_context` | Recent memories for a repo, grouped by memory type |
 | `list_repos` | List every repo with stored memories and per-repo counts |
-| `resolve_repo` | Return the canonical repo key, aliases, and detected git remote |
+| `resolve_repo` | Return the canonical repo key, its readable label, aliases, and detected git remote |
 
 ### Memory types
 
@@ -536,13 +536,36 @@ Bug Fixes
 
 ## Repo identity
 
-Fossel resolves the canonical key for your workspace in this order:
+Fossel resolves one key per repository, in this order:
 
-1. `git remote get-url origin` → normalized to `owner/repo`
-2. folder basename
-3. anything you pass explicitly is recorded as an alias of the above
+1. `git remote get-url origin` with an `owner/repo` path (or `group/sub/repo`) → that path. Unchanged from earlier releases, so existing remote-based memories keep working. Separate clones of the same remote share memories.
+2. `git remote get-url origin` with a single-segment path (for example `https://host/app.git`) → `app~<12 hex>`, a hash of the host and path. The bare name `app` is never used, because it is indistinguishable from a legacy folder key.
+3. No usable remote → `folder~<12 hex>`, a hash of the **physical repository**: the Git common directory inside Git (so every subdirectory and linked `git worktree` of one clone shares it), or the directory itself outside Git. This is the identity handoffs already use.
 
-Memories saved under any alias are reachable from the canonical key, and `npx fossel init` automatically merges legacy alias rows (e.g. `studentmanager` → `7vignesh/student-manager`).
+Two unrelated repositories that happen to share a folder name therefore get different keys. If Git cannot verify a checkout (Git missing, unsafe ownership), Fossel does not guess: MCP reads and writes report that the identity could not be verified, and hooks stay silent.
+
+**Explicit `repo` arguments.** `repo: "owner/repo"` and `repo: "name~hash"` keys behave as before. A bare name means this workspace only when it equals the workspace's folder name or repository name (so `work-api` still works in a folder `work-api` whose remote is `acme/api`). A bare name that holds older rows is refused (see below). Nothing is aliased by name similarity, so `app` no longer links to `acme/app`; existing bare aliases in the database are ignored.
+
+**Moving or renaming a no-remote checkout** changes its key, exactly as it changes its handoff scope. Its memories stay under the old key and are recovered with `fossel inspect legacy adopt <old-key>`. Adding a remote later also changes the key (to `owner/repo`); adopt the old `folder~hash` key the same way. A remote-based key is not affected by moves.
+
+### Older folder-name memories (upgrade note)
+
+Releases before 3.6.0 keyed repositories without a usable remote by folder name (`proj`). Those rows cannot be attributed to one checkout, so they are **kept, not moved, and not shown** to any repository or agent: no automatic alias, no fallback read. `get_context` in a repository with no memories of its own adds a one-line, count-only pointer when an older key has the same name. Review and adopt them yourself:
+
+```text
+fossel inspect legacy                          # list keys with counts
+fossel inspect legacy show proj                # read the notes (terminal only)
+fossel inspect legacy adopt proj --dry-run     # preview
+fossel inspect legacy adopt proj               # confirm with y
+fossel inspect legacy adopt proj --ids 1,4,9   # only some rows (a key that mixed two projects)
+fossel inspect legacy adopt "My Project"       # quote a key that contains spaces
+```
+
+Run it from the repository that owns the rows. Adoption is one transaction, re-keys rows in place (ids, history, pins, supersession, file references, embeddings, entities and relationships stay attached), does not edit note text, and records an `adopted` entry in each row's history. With `--ids`, a relationship between a moved and an unmoved memory is tombstoned, and the preview says so. Pending proposals move only with a whole-key adoption; a pending correction whose target was unchanged moves with its binding intact and can still be approved. Nothing is deduplicated; run `fossel compact` afterwards if needed. `fossel init` and `fossel doctor --fix` no longer merge keys: they only report other keys that share this repository's name.
+
+**Rollback.** Before adopting, copy the database file or run `export_memories`. To undo an adoption, run `fossel inspect legacy adopt <new-key>` from a repository whose key is the old one, or restore the copy. Downgrading to 3.5.0 still sees untouched legacy rows, but not rows written under `folder~hash` keys.
+
+**Export/import.** The envelope is unchanged and import never re-keys. Rows under a key no local repository resolves to (legacy keys, or `folder~hash` keys from another machine) are imported and stay unreachable until adopted; `fossel inspect legacy` lists them.
 
 ---
 
@@ -550,7 +573,7 @@ Memories saved under any alias are reachable from the canonical key, and `npx fo
 
 ```bash
 npx -y fossel          # MCP server over stdio
-npx -y fossel init     # onboarding + canonical key + safe alias merge
+npx -y fossel init     # onboarding + canonical key (reports same-name keys; never merges)
 # add --hooks to install Claude/Cursor/Kiro hooks; --global for ~/
 # add --hooks --pi to install the opt-in Pi native extension; --uninstall removes it
 # add --capture-proposals to opt this repo into Codex/Claude/Pi proposal capture
@@ -568,7 +591,7 @@ npx -y fossel inspect  # browse, search, review proposals and delete memories in
 
 ### `fossel init`
 
-Detects the canonical repo key, prints **Cursor** and **Claude Desktop** MCP snippets, merges legacy alias rows into the canonical key, and inserts a starter memory only when the database is empty.
+Detects the canonical repo key, prints **Cursor** and **Claude Desktop** MCP snippets, reports other keys that share its name (it never merges them), and inserts a starter memory only when the database is empty.
 
 #### Opt-in Codex hooks
 
@@ -703,9 +726,8 @@ Enforcement is at the MCP tool and hook layers, not just in guidance:
 Reports on:
 
 - canonical repo key for the workspace
-- sibling keys that look like the same repo (offers a fix)
+- other stored keys that share the repo name (reported for review with `fossel inspect legacy`; never merged)
 - exact-duplicate memory clusters (suggests `fossel doctor --fix` or `dedupe_repo`)
-- memory notes that still mention deprecated repo keys
 - project and user MCP configuration for Claude Code, Codex CLI, Pi, Cursor and Kiro, plus existing Claude Desktop user configuration. Paths match init, including `CODEX_HOME` for user Codex configuration and Kiro `.kiro/settings/mcp.json` / `~/.kiro/settings/mcp.json`.
 - project and user standalone hook configuration for Claude Code, Codex, Cursor and Kiro, plus the generated Pi extension (`.pi/extensions/fossel.js` and `<agent-dir>/extensions/fossel.js`): complete registrations, missing events, malformed/unreadable files and uncertain or disabled handlers. Pi, Kiro and Cursor capability lines document the supported events, execution limitations and MCP fallbacks. Cursor's installed file uses the six documented events (`sessionStart`, `beforeSubmitPrompt`, `postToolUse`, `postToolUseFailure`, `afterAgentResponse`, `stop`); static configuration does not verify trust, execution or delivery.
 - a Claude Code scope whose settings set `disableAllHooks: true` as `disabled`: its configured handlers are listed but not treated as available, and doctor does not suggest reinstalling them. This is scope-local evidence, not a statement about other settings sources.
@@ -1387,6 +1409,7 @@ A small interactive inspector for the terminal. It uses only Node's `readline` a
 | `revise <id> <new note>` | Preview and, after y/N confirmation, replace the note text of one pending proposal in the current repo. Needs a single repo. |
 | `approve <id>` | Ask, then approve only if the next line is `y` or `yes`. |
 | `reject <id>` | Ask, then reject only if the next line is `y` or `yes`. |
+| `legacy`, `legacy show <key>`, `legacy adopt <key> [--ids 1,4] [--dry-run]` | List stored keys that are not this repo (older folder-name keys first), read the notes under one, or move them into this repo after y/N confirmation. Also runnable as `fossel inspect legacy ...`. See [Repo identity](#repo-identity). |
 | `help`, `quit` | Show commands. Leave with `quit`, `exit`, `q` or Ctrl-D. |
 
 Ids are the numbers in the `id` column. Lookups are limited to the current scope and to live memories, so an id from another repo is refused until you switch with `repo`. Proposal ids are the strings in the `proposals` list; decisions, `proposal-history` and `revise` require a single repo scope (`repo <key>` first), and decisions use the same confirmation as `delete`. Pending proposals stay out of recall, search, access counts and exports. `proposal-history [n]` lists recent approved, rejected and duplicate proposals newest-first by decision time with a deterministic tie-breaker, bounded by `n` (default 20, at most 200). Each row shows status, decision date, proposal id, terminal-safe note preview and any recorded memory id. Recorded memory ids are historical references because an approved memory may have been deleted or superseded later; the command is read-only, changes no stored records or access counts, and `proposal <id>` shows full details. `proposal-history --status approved|rejected|duplicate [n]` filters in the repository-scoped query before ordering and limiting, so newer decisions of other statuses cannot hide older matches; invalid filters report a usage error and filtered empty results name the status and repo. Unfiltered `proposal-history [n]` behavior is unchanged. `revise <id> <new note>` previews a terminal-safe replacement and writes only after `y` or `yes`; it reuses proposal validation, secret scrubbing and dedupe-key generation, preserves the proposal ID, type, tags, source and creation time, and leaves the proposal pending. If the new note matches another pending proposal in the same repo, both are left unchanged; if the note changed or the proposal was decided after the preview, revision stops and asks you to reload it. Approval remains a separate action. Approve and reject confirmations are bound to the note shown at preview time; if another session changes that note before confirmation, nothing is decided and the inspector asks you to reload and reconfirm. Pending proposal detail previews a bounded list of relevant live memories in the same repository using the existing duplicate and related-memory helpers: `Duplicate:` marks a match that approval would treat as duplicate, and `Related:` marks an overlapping note, each with a live memory id and terminal-safe snippet. The preview is read-only and does not increment access counts, change proposals or memories, or show other repositories; approval still rechecks live state at decision time. Approval writes one live memory through the normal `remember` pipeline; if the proposal matches an existing live memory, that memory is left unchanged and the proposal is marked `duplicate`. Approvals and rejections are terminal and retries return the prior outcome; rejection never creates a memory. Proposals do not yet store capture-checkout provenance, and a canonical repo key cannot reliably identify a checkout (remote-less folder names can collide and remote normalization drops the host), so approval saves the memory without recording checkout-dependent file references. Ordinary MCP `remember` still records file references. Hook capture stores only pending proposals; capture-checkout provenance is still not stored. Use `delete` or `supersede_memory` to undo an approved memory. Correction proposals show both the complete original memory snapshot and the complete proposed replacement when opened (`proposal <id>`, `proposal-next`) and in the approval/rejection preview; approval requires `y`/`yes`, and a pinned target requires the exact next line `approve pinned <proposal-id>` instead. Approval saves the replacement, retires the old memory as historical (superseding it with the replacement) and records the decision atomically; stale, missing, retired, cross-repository or pinned-unacknowledged targets are refused with nothing written. Proposal output is terminal-safe (control characters are neutralized).

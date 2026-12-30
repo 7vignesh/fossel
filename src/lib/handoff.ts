@@ -12,9 +12,7 @@
  */
 
 import type Database from "better-sqlite3";
-import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { findInjectionPattern } from "./injection.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
 import { repositoryConfigFlag, repositoryRoot, PROPOSAL_CAPTURE_CONFIG_RELATIVE_PATH } from "./proposal-capture.js";
@@ -22,7 +20,8 @@ import { readConfigFile } from "./config-inspection.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { formatAge } from "./source-agent.js";
 import { MEMORY_CONTEXT_CLOSE, wrapUntrusted } from "./untrusted.js";
-import { gitDiscoveryEnv, insideGitCheckout } from "./git-discovery.js";
+import { gitDiscoveryEnv } from "./git-discovery.js";
+import { physicalRepoScope, type RepoScope } from "./repo.js";
 
 export { gitDiscoveryEnv } from "./git-discovery.js";
 
@@ -183,51 +182,21 @@ export function validateHandoffFields(
   return { ok: true, fields: out as HandoffFields, redacted };
 }
 
-export interface HandoffScope {
-  /** Storage key: `git:<common dir>` or `dir:<directory>`, the exact native physical path. */
-  key: string;
-  kind: "git" | "directory";
-  /** Physical path shown to the user; display formatting never feeds the key. */
-  path: string;
-}
+export type HandoffScope = RepoScope;
 
 export type HandoffScopeResult = { ok: true; scope: HandoffScope } | { ok: false; message: string };
 
-// realpath.native returns the on-disk spelling, so one directory reached through
-// differently-cased paths on a case-insensitive filesystem yields one key, while
-// case-sensitive directories and literal characters such as `\` stay distinct.
-function physicalScope(kind: HandoffScope["kind"], path: string): HandoffScope {
-  const physical = realpathSync.native(path);
-  return { key: `${kind === "git" ? "git" : "dir"}:${physical}`, kind, path: physical };
-}
-
 /**
- * The local repository a handoff belongs to, resolved from `cwd` alone. Inside
- * Git: the physical Git common directory, shared by every subdirectory and
- * linked worktree of one clone. Outside Git: the exact physical directory. If
- * Git cannot answer for a directory that sits inside a checkout (Git missing,
- * unsafe ownership), the identity is unverified and the caller must not guess.
+ * The local repository a handoff belongs to, resolved from `cwd` alone. This
+ * is the same physical identity memories use (`physicalRepoScope`): inside Git
+ * the physical Git common directory, shared by every subdirectory and linked
+ * worktree of one clone; outside Git the exact physical directory. If Git
+ * cannot answer for a directory that sits inside a checkout, the identity is
+ * unverified and the caller must not guess.
  */
 export function handoffScope(cwd: string, env: NodeJS.ProcessEnv = process.env): HandoffScopeResult {
-  const unverified = {
-    ok: false as const,
-    message: "Could not verify the repository identity: Git did not report the repository for this directory. Handoffs were not changed.",
-  };
-  try {
-    const result = spawnSync("git", ["rev-parse", "--git-common-dir"], {
-      cwd,
-      env: gitDiscoveryEnv(env),
-      encoding: "utf8",
-      timeout: 5000,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const commonDir = !result.error && result.status === 0 ? result.stdout.trim() : "";
-    if (commonDir) return { ok: true, scope: physicalScope("git", resolve(cwd, commonDir)) };
-    if (insideGitCheckout(cwd)) return unverified;
-    return { ok: true, scope: physicalScope("directory", cwd) };
-  } catch {
-    return unverified;
-  }
+  const located = physicalRepoScope(cwd, env);
+  return located.ok ? located : { ok: false, message: `${located.message} Handoffs were not changed.` };
 }
 
 export interface StoredHandoff {

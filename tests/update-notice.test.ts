@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { CHANGELOG_URL, RELEASE_NOTES } from "../src/lib/release-notes.js";
 import { detectInstallKind, planUpdate, runUpdate } from "../src/lib/self-update.js";
 import { compareVersions, formatUpdateNotice, takeUpdateNotice } from "../src/lib/update-notice.js";
 import { getVersion } from "../src/lib/version.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 let dir: string;
 let statePath: string;
@@ -111,7 +111,8 @@ test("SessionStart hook appends the notice once, then stays quiet", () => {
   const t = createTestDb();
   try {
     writeFileSync(statePath, JSON.stringify({ last_seen_version: "2.2.0", updated_at: 1 }));
-    insertMemory(t.db, "app", "Use pnpm in this repo");
+    mkdirSync(join(dir, "app"));
+    insertMemory(t.db, repoKey(join(dir, "app")), "Use pnpm in this repo");
     const call = (session: string, client = "claude") =>
       runHook({
         eventArg: `${client}:${client === "cursor" ? "sessionStart" : "SessionStart"}`,
@@ -135,6 +136,7 @@ test("SessionStart with no memories still delivers the notice (Cursor keeps its 
   const t = createTestDb();
   try {
     writeFileSync(statePath, JSON.stringify({ last_seen_version: "2.2.0", updated_at: 1 }));
+    mkdirSync(join(dir, "empty"));
     const out = runHook({
       eventArg: "cursor:sessionStart",
       payload: { cwd: join(dir, "empty"), conversation_id: "c1" },

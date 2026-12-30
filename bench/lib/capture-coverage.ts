@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { normalizeText } from "../../src/lib/dedupe.js";
+import { canonicalRepoName } from "../../src/lib/repo.js";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -456,7 +457,7 @@ export async function runCaptureCoverageEvaluation(): Promise<CaptureCoverageRep
       prompt: "Implement the convention and save it to memory.",
     });
     edit(memoryRepo, "saved.ts", "export const saved = 1;\n");
-    insertMemory("completed-memory", "Saved live convention during the task.", Math.floor(Date.now() / 1000) + 10);
+    insertMemory(canonicalRepoName(memoryRepo).canonical, "Saved live convention during the task.", Math.floor(Date.now() / 1000) + 10);
     const savedStop = stopBlock(
       "claude",
       hook("claude", memoryRepo, memorySession, "Stop", {

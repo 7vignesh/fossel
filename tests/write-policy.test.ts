@@ -469,22 +469,21 @@ test("direct write policy preserves all existing MCP write behavior", async () =
     assert.equal(superseded.isError, false, superseded.text);
     assert.equal(count(w, "memories"), 2);
 
-    // Direct mode preserves existing cross-repo explicit repo and ID-based writes.
+    // Direct mode keeps explicit owner/repo writes; ID-based writes stay in the workspace repository (#327).
     const other = await call(mcp, "remember", {
-      repo: "other-repo",
+      repo: "acme/other-repo",
       note: "Direct cross-repo convention deltaother.",
     });
     assert.equal(other.isError, false, other.text);
     const otherRow = withDb(w, (db) =>
-      db.prepare("SELECT rowid AS row_id FROM memories WHERE repo = 'other-repo' AND note LIKE '%deltaother%'").get() as
+      db.prepare("SELECT rowid AS row_id FROM memories WHERE repo = 'acme/other-repo' AND note LIKE '%deltaother%'").get() as
         | { row_id: number }
         | undefined,
     );
     assert.ok(otherRow, other.text);
-    assert.equal(
-      (await call(mcp, "update_memory", { id: otherRow.row_id, content: "Direct cross-repo convention deltaother updated." })).isError,
-      false,
-    );
+    const crossUpdate = await call(mcp, "update_memory", { id: otherRow.row_id, content: "Direct cross-repo convention deltaother updated." });
+    assert.equal(crossUpdate.isError, true);
+    assert.match(crossUpdate.text, /not found in this repository/);
     const exported = await call(mcp, "export_memories", {});
     assert.equal(exported.isError, false, exported.text);
     // Direct filesystem export remains unchanged.
@@ -499,8 +498,8 @@ test("direct write policy preserves all existing MCP write behavior", async () =
 
 test("reviewed policy refuses every direct mutation, keeps proposals pending, and allows human approval", async () => {
   const w = makeWorkspace();
-  const seeded = seedMemory(w, "project", "Seed convention alphaunique.");
-  const otherSeed = seedMemory(w, "other-repo", "Other repo target omegaother.");
+  const seeded = seedMemory(w, canonicalRepoName(w.repo, { gitEnv: cleanEnv() }).canonical, "Seed convention alphaunique.");
+  const otherSeed = seedMemory(w, "acme/other-repo", "Other repo target omegaother.");
   writeConfig(w.repo, {
     writePolicy: "reviewed",
     captureProposals: true,
@@ -527,12 +526,12 @@ test("reviewed policy refuses every direct mutation, keeps proposals pending, an
       ["remember batch", call(mcp, "remember", { notes: ["Reviewed batch one refused.", "Reviewed batch two refused."] })],
       ["remember inline batch", call(mcp, "remember", { note: ["Reviewed inline one refused.", { note: "Reviewed inline two refused." }] })],
       ["remember supersedes", call(mcp, "remember", { note: "Reviewed supersede refused.", supersedes_id: seeded.stableId })],
-      ["remember cross-repo", call(mcp, "remember", { repo: "other-repo", note: "Reviewed cross repo refused." })],
+      ["remember cross-repo", call(mcp, "remember", { repo: "acme/other-repo", note: "Reviewed cross repo refused." })],
       ["supersede_memory", call(mcp, "supersede_memory", { id: seeded.stableId, reason: "nope" })],
       ["delete_memory", call(mcp, "delete_memory", { id: seeded.stableId })],
       ["update_memory", call(mcp, "update_memory", { id: seeded.stableId, content: "Reviewed update refused." })],
       ["store_context", call(mcp, "store_context", { type: "convention", note: "Reviewed store refused." })],
-      ["store_context cross-repo", call(mcp, "store_context", { repo: "other-repo", type: "convention", note: "Reviewed cross store refused." })],
+      ["store_context cross-repo", call(mcp, "store_context", { repo: "acme/other-repo", type: "convention", note: "Reviewed cross store refused." })],
       ["pin_memory", call(mcp, "pin_memory", { id: seeded.stableId })],
       ["unpin_memory", call(mcp, "unpin_memory", { id: seeded.stableId })],
       ["update_memory cross-repo id", call(mcp, "update_memory", { id: otherSeed.stableId, content: "Reviewed cross-repo update refused." })],
@@ -575,7 +574,7 @@ test("reviewed policy refuses every direct mutation, keeps proposals pending, an
       ["resolve_repo", {}],
       ["list_repos", {}],
       ["get_handoff", {}],
-      ["export_memories", { repo: "other-repo" }],
+      ["export_memories", { repo: "acme/other-repo" }],
     ] as const) {
       const result = await call(mcp, name, args);
       assert.equal(result.isError, false, `${name}: ${result.text}`);
@@ -614,7 +613,7 @@ test("reviewed policy refuses every direct mutation, keeps proposals pending, an
       withDb(w, (db) => (db.prepare("SELECT status FROM memory_proposals WHERE id = ?").get(proposalId) as { status: string }).status),
       "pending",
     );
-    const hidden = await call(mcp, "search_memory", { query: "betaqueued", repo: "project" });
+    const hidden = await call(mcp, "search_memory", { query: "betaqueued" });
     assert.doesNotMatch(hidden.text, /Reviewed pending convention betaqueued/);
 
     const correction = await call(mcp, "propose_memory", {
@@ -690,8 +689,8 @@ test("reviewed policy refuses every direct mutation, keeps proposals pending, an
 
 test("read-only policy refuses every MCP write including proposals, while CLI overrides and reads remain available", async () => {
   const w = makeWorkspace();
-  const seeded = seedMemory(w, "project", "Read-only seed zetaunique.");
-  const otherSeed = seedMemory(w, "other-repo", "Read-only other target thetaother.");
+  const seeded = seedMemory(w, canonicalRepoName(w.repo, { gitEnv: cleanEnv() }).canonical, "Read-only seed zetaunique.");
+  const otherSeed = seedMemory(w, "acme/other-repo", "Read-only other target thetaother.");
   // Queue one pending proposal while direct, then switch to read-only.
   writeConfig(w.repo, { writePolicy: "direct" });
   const direct = await connect(w, { tools: "core,propose_memory" });
@@ -721,7 +720,7 @@ test("read-only policy refuses every MCP write including proposals, while CLI ov
     for (const [label, promise] of [
       ["remember", call(mcp, "remember", { note: "Read-only direct refused." })],
       ["remember batch", call(mcp, "remember", { notes: ["Read-only batch one.", "Read-only batch two."] })],
-      ["remember cross-repo", call(mcp, "remember", { repo: "other-repo", note: "Read-only cross refused." })],
+      ["remember cross-repo", call(mcp, "remember", { repo: "acme/other-repo", note: "Read-only cross refused." })],
       ["supersede_memory", call(mcp, "supersede_memory", { id: seeded.stableId })],
       ["delete_memory", call(mcp, "delete_memory", { id: seeded.stableId })],
       ["update_memory", call(mcp, "update_memory", { id: seeded.stableId, content: "Read-only update refused." })],
@@ -815,7 +814,7 @@ test("malformed or invalid writePolicy fails closed for MCP tools and hooks whil
     { writePolicy: true },
   ]) {
     const w = makeWorkspace();
-    seedMemory(w, "project", "Invalid config seed iotaunique.");
+    seedMemory(w, canonicalRepoName(w.repo, { gitEnv: cleanEnv() }).canonical, "Invalid config seed iotaunique.");
     writeConfig(w.repo, config);
     const mcp = await connect(w, { tools: "all" });
     try {
@@ -1142,7 +1141,7 @@ test("export_memories keeps JSON responses but refuses filesystem path writes un
     ["invalid", { writePolicy: "bogus" }],
   ] as const) {
     const w = makeWorkspace();
-    seedMemory(w, "project", `Export policy seed ${label} lambdaunique.`);
+    seedMemory(w, canonicalRepoName(w.repo, { gitEnv: cleanEnv() }).canonical, `Export policy seed ${label} lambdaunique.`);
     writeConfig(w.repo, config);
     const mcp = await connect(w, { tools: "all" });
     try {
@@ -1175,8 +1174,8 @@ test("restricted policies do not persist embeddings during retrieval or hooks; d
   ] as const) {
     const w = makeWorkspace();
     writeConfig(w.repo, config);
-    seedMemory(w, "project", "Missing vector memory omegamissing.");
-    const stale = seedMemory(w, "project", "Stale vector memory omegastale.");
+    seedMemory(w, canonicalRepoName(w.repo, { gitEnv: cleanEnv() }).canonical, "Missing vector memory omegamissing.");
+    const stale = seedMemory(w, canonicalRepoName(w.repo, { gitEnv: cleanEnv() }).canonical, "Stale vector memory omegastale.");
     seedStaleEmbedding(w, stale.rowId);
     const before = memorySnapshot(w);
     const mcp = await connect(w, { tools: "all", env: { FOSSEL_EMBEDDINGS: "1" } });
@@ -1209,7 +1208,7 @@ test("restricted policies do not persist embeddings during retrieval or hooks; d
 
   const direct = makeWorkspace();
   writeConfig(direct.repo, { writePolicy: "direct" });
-  seedMemory(direct, "project", "Direct backfill memory omegadirect.");
+  seedMemory(direct, canonicalRepoName(direct.repo, { gitEnv: cleanEnv() }).canonical, "Direct backfill memory omegadirect.");
   assert.equal(count(direct, "memory_embeddings"), 0);
   const mcp = await connect(direct, { tools: "all", env: { FOSSEL_EMBEDDINGS: "1" } });
   try {

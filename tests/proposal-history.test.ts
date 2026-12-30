@@ -9,7 +9,7 @@ import {
   rejectPendingProposal,
   submitPendingProposal,
 } from "../src/lib/proposals.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -57,7 +57,8 @@ test("real CLI proposal history lists each decision state newest-first and keeps
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    const duplicateLive = insertMemory(ctx.db, "proj", "Existing live duplicate history note.", {
+    const key = repoKey(project);
+    const duplicateLive = insertMemory(ctx.db, key, "Existing live duplicate history note.", {
       updatedAt: 50,
     });
     const duplicateLiveId = (
@@ -67,22 +68,22 @@ test("real CLI proposal history lists each decision state newest-first and keeps
 
     const approvedProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved history note APPROVED_HISTORY_MARKER.",
     );
     const rejectedProposal = stored(
       ctx,
-      "proj",
+      key,
       "Rejected history note REJECTED_HISTORY_MARKER.",
     );
     const duplicateProposal = stored(
       ctx,
-      "proj",
+      key,
       "Existing live duplicate history note.",
     );
     const pendingProposal = stored(
       ctx,
-      "proj",
+      key,
       "Pending history note PENDING_HISTORY_MARKER.",
     );
     const otherProposal = stored(
@@ -91,11 +92,11 @@ test("real CLI proposal history lists each decision state newest-first and keeps
       "Other repo history note OTHER_HISTORY_MARKER.",
     );
 
-    const approvedResult = approvePendingProposal(ctx.db, "proj", approvedProposal.id, project);
+    const approvedResult = approvePendingProposal(ctx.db, key, approvedProposal.id, project);
     assert.equal(approvedResult.status, "approved");
     if (approvedResult.status !== "approved") throw new Error("approval failed");
-    assert.equal(rejectPendingProposal(ctx.db, "proj", rejectedProposal.id).status, "rejected");
-    const duplicateResult = approvePendingProposal(ctx.db, "proj", duplicateProposal.id, project);
+    assert.equal(rejectPendingProposal(ctx.db, key, rejectedProposal.id).status, "rejected");
+    const duplicateResult = approvePendingProposal(ctx.db, key, duplicateProposal.id, project);
     assert.equal(duplicateResult.status, "duplicate");
     if (duplicateResult.status !== "duplicate") throw new Error("duplicate decision failed");
     assert.equal(duplicateResult.memoryRowId, duplicateLive);
@@ -215,11 +216,12 @@ test("real CLI proposal history reports empty history for a repository with only
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    insertMemory(ctx.db, "proj", "Live memory establishes repository scope.", { updatedAt: 10 });
-    stored(ctx, "proj", "Still pending proposal EMPTY_HISTORY_PENDING_MARKER.");
+    const key = repoKey(project);
+    insertMemory(ctx.db, key, "Live memory establishes repository scope.", { updatedAt: 10 });
+    stored(ctx, key, "Still pending proposal EMPTY_HISTORY_PENDING_MARKER.");
     const result = inspect(ctx, project, "proposal-history\nquit\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /No proposal history in proj\./);
+    assert.match(result.stdout, /No proposal history in proj~[0-9a-f]{12}\./);
     assert.doesNotMatch(result.stdout, /status\s+decided/);
     assert.doesNotMatch(result.stdout, /EMPTY_HISTORY_PENDING_MARKER/);
     const help = inspect(ctx, project, "help\nquit\n");
@@ -235,7 +237,8 @@ test("real CLI proposal history neutralizes terminal controls in previews and re
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    insertMemory(ctx.db, "proj", "Scope anchor for controls.", { updatedAt: 10 });
+    const key = repoKey(project);
+    insertMemory(ctx.db, key, "Scope anchor for controls.", { updatedAt: 10 });
     ctx.db
       .prepare(
         `INSERT INTO memory_proposals
@@ -244,7 +247,7 @@ test("real CLI proposal history neutralizes terminal controls in previews and re
       )
       .run(
         "history-controls",
-        "proj",
+        key,
         "History \u001b[31mRED\tTab\r\nSecond line",
         "convention",
         "[]",
@@ -271,27 +274,28 @@ test("real CLI proposal-history filters each status and validates filtered input
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    insertMemory(ctx.db, "proj", "Filter duplicate target FILTER_DUPLICATE_TARGET.");
+    const key = repoKey(project);
+    insertMemory(ctx.db, key, "Filter duplicate target FILTER_DUPLICATE_TARGET.");
     insertMemory(ctx.db, "other/repo", "Other repo anchor for filtered no-match.", {
       updatedAt: 20,
     });
 
-    const approvedProposal = stored(ctx, "proj", "Filter approved decision FILTER_APPROVED.");
-    const rejectedProposal = stored(ctx, "proj", "Filter rejected decision FILTER_REJECTED.");
+    const approvedProposal = stored(ctx, key, "Filter approved decision FILTER_APPROVED.");
+    const rejectedProposal = stored(ctx, key, "Filter rejected decision FILTER_REJECTED.");
     const duplicateProposal = stored(
       ctx,
-      "proj",
+      key,
       "Filter duplicate target FILTER_DUPLICATE_TARGET.",
     );
-    const pendingProposal = stored(ctx, "proj", "Filter pending decision FILTER_PENDING.");
+    const pendingProposal = stored(ctx, key, "Filter pending decision FILTER_PENDING.");
 
     assert.equal(
-      approvePendingProposal(ctx.db, "proj", approvedProposal.id, project).status,
+      approvePendingProposal(ctx.db, key, approvedProposal.id, project).status,
       "approved",
     );
-    assert.equal(rejectPendingProposal(ctx.db, "proj", rejectedProposal.id).status, "rejected");
+    assert.equal(rejectPendingProposal(ctx.db, key, rejectedProposal.id).status, "rejected");
     assert.equal(
-      approvePendingProposal(ctx.db, "proj", duplicateProposal.id, project).status,
+      approvePendingProposal(ctx.db, key, duplicateProposal.id, project).status,
       "duplicate",
     );
     const setDecidedAt = ctx.db.prepare("UPDATE memory_proposals SET decided_at = ? WHERE id = ?");
@@ -430,16 +434,17 @@ test("real CLI proposal-history status filter applies before limiting newer deci
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    insertMemory(ctx.db, "proj", "History filter pagination anchor.");
+    const key = repoKey(project);
+    insertMemory(ctx.db, key, "History filter pagination anchor.");
 
     const olderApproved = stored(
       ctx,
-      "proj",
+      key,
       "Older approved beyond first page FILTER_OLDER_APPROVED.",
     );
     const approvedResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       olderApproved.id,
       project,
     );
@@ -456,7 +461,7 @@ test("real CLI proposal-history status filter applies before limiting newer deci
     for (let i = 0; i < 21; i += 1) {
       insertRejected.run(
         `filter-newer-rejected-${i}`,
-        "proj",
+        key,
         `Newer rejected decision ${i} FILTER_NEWER_REJECTED_${i}.`,
         "codex",
         100 + i,

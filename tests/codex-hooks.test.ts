@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { recordFileRefs } from "../src/lib/file-refs.js";
 import { isSupportedHookEvent, resolveHookInvocation, runHook } from "../src/lib/hook.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const START = 1_700_000_000;
 const NOTE = "Quokka workers use the zephyr lattice runbook";
@@ -88,7 +88,7 @@ test("Codex explicit prefix wins over overlapping client fields and rejects unsu
 });
 
 test("Codex startup uses structured bounded context, records ids and captures a baseline", () => {
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { pinned: true, updatedAt: START - 10 });
   insertMemory(db.db, "other", "Wrong repository marker", { updatedAt: START - 10 });
   const text = context(hook("SessionStart"), "SessionStart");
   assert.match(text, /zephyr lattice/);
@@ -108,7 +108,7 @@ test("Codex startup and Stop without matches return valid empty JSON", () => {
 
 test("Codex first prompt ignores acknowledgements and injects only fresh relevant notes", () => {
   hook("SessionStart");
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   for (const prompt of ["ok", "thanks", "/help", "..."]) assert.deepEqual(response(hook("UserPromptSubmit", { prompt })), {});
   assert.equal(state().promptRecallDone, false);
   assert.match(context(hook("UserPromptSubmit"), "UserPromptSubmit"), /zephyr lattice/);
@@ -119,7 +119,7 @@ test("Codex first prompt ignores acknowledgements and injects only fresh relevan
 });
 
 test("Codex zero-match recall has no recent backfill and startup notes are not reinjected", () => {
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   hook("SessionStart");
   assert.deepEqual(response(hook("UserPromptSubmit")), {});
   assert.equal(access(), 1);
@@ -129,7 +129,7 @@ test("Codex zero-match recall has no recent backfill and startup notes are not r
 });
 
 test("Codex resume and compact preserve baseline, recall and one-shot state without repeated access", () => {
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   hook("SessionStart");
   hook("UserPromptSubmit");
   edit();
@@ -144,7 +144,7 @@ test("Codex resume and compact preserve baseline, recall and one-shot state with
 });
 
 test("Codex resume or compact without state recalls context but never invents a baseline", () => {
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   for (const source of ["resume", "compact"]) {
     assert.match(context(hook("SessionStart", { source, session_id: source }), "SessionStart"), /zephyr lattice/);
     const stored = files().map((path) => JSON.parse(readFileSync(path, "utf8"))).find((s) => s.sessionId === source);
@@ -192,7 +192,7 @@ test("Codex Stop respects memory activity, missing baseline and corrupt session 
   hook("UserPromptSubmit"); edit();
   assert.deepEqual(response(hook("Stop", {}, START + 60)), {});
   hook("SessionStart"); writeFileSync(join(repo, "a.ts"), "export const a = 5;\n");
-  insertMemory(db.db, "app", "Saved durable convention", { updatedAt: START + 30 });
+  insertMemory(db.db, repoKey(repo), "Saved durable convention", { updatedAt: START + 30 });
   assert.deepEqual(response(hook("Stop", {}, START + 60)), {});
   writeFileSync(files()[0], "{broken");
   assert.deepEqual(response(hook("Stop", {}, START + 60)), {});
@@ -212,7 +212,7 @@ test("Codex requires successful one-shot persistence before Stop continuation", 
 });
 
 test("Codex isolates client/session/repository state while memories stay shared", () => {
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   const claude = (event: string, id = "s1") => runHook({ eventArg: `claude:${event}`, payload: { cwd: repo, session_id: id, prompt: PROMPT }, db: db.db, stateDir, now: START, env: {}, updateNotice: { statePath: join(dir, "version.json") } });
   assert.match(claude("SessionStart") ?? "", /zephyr lattice/);
   assert.match(context(hook("SessionStart"), "SessionStart"), /zephyr lattice/);
@@ -228,14 +228,14 @@ test("Codex isolates client/session/repository state while memories stay shared"
 });
 
 test("Codex long context remains bounded JSON with provenance and untrusted delimiters", () => {
-  const id = insertMemory(db.db, "app", `${NOTE} ${"synthetic ".repeat(2000)}`, { updatedAt: START - 10 });
+  const id = insertMemory(db.db, repoKey(repo), `${NOTE} ${"synthetic ".repeat(2000)}`, { updatedAt: START - 10 });
   const text = context(hook("SessionStart"), "SessionStart");
   assert.ok(text.length <= 9000);
   assert.match(text, /Fossel context truncated/);
   assert.ok(text.endsWith("</memory_context>"));
   assert.equal(state().shownMemoryIds[0], id);
 
-  const ref = insertMemory(db.db, "app", "Synthetic convention references a.ts and never-tracked.ts", { pinned: true, updatedAt: START - 10 });
+  const ref = insertMemory(db.db, repoKey(repo), "Synthetic convention references a.ts and never-tracked.ts", { pinned: true, updatedAt: START - 10 });
   db.db.prepare("UPDATE memories SET source_agent = ? WHERE rowid = ?").run("synthetic-agent", ref);
   recordFileRefs(db.db, ref, "a.ts never-tracked.ts", repo);
   edit();
@@ -246,7 +246,7 @@ test("Codex long context remains bounded JSON with provenance and untrusted deli
 });
 
 test("Codex protocol validation rejects missing identity, invalid source and conflicting lifecycle fields", () => {
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   for (const patch of [
     { session_id: "" }, { session_id: undefined }, { cwd: undefined }, { cwd: "relative" },
     { hook_event_name: "Stop" }, { event: "Stop" }, { hookEventName: "Stop" }, { source: "unsupported" },
@@ -284,7 +284,7 @@ test("Codex CLI ignores unusable input before database, state, version or client
 test("Codex CLI exercises structured startup, first prompt, repetition and Stop without notices", { timeout: 120_000 }, () => {
   const version = join(db.dir, "version.json");
   writeFileSync(version, JSON.stringify({ last_seen_version: "0.0.1", updated_at: 1 }));
-  insertMemory(db.db, "app", "Startup synthetic convention", { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), "Startup synthetic convention", { updatedAt: START - 10 });
   const send = (event: string, patch: Record<string, unknown> = {}) => {
     const r = cli(`codex:${event}`, JSON.stringify(payload(event, patch)));
     assert.equal(r.status, 0, r.stderr);
@@ -294,7 +294,7 @@ test("Codex CLI exercises structured startup, first prompt, repetition and Stop 
   const startup = context(send("SessionStart"), "SessionStart");
   assert.match(startup, /Startup synthetic convention/);
   assert.match(startup, /Fossel was updated/);
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   assert.deepEqual(response(send("UserPromptSubmit", { prompt: "thanks" })), {});
   assert.match(context(send("UserPromptSubmit"), "UserPromptSubmit"), /zephyr lattice/);
   assert.deepEqual(response(send("UserPromptSubmit")), {});
@@ -317,7 +317,8 @@ test("Codex CLI fails open with unavailable DB/Git and does not read transcript 
   const r = cli("codex:SessionStart", JSON.stringify(payload("SessionStart", { transcript_path: blocker })), { PATH: noGit, Path: noGit });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(response(r.stdout), {});
-  assert.equal(state().gitBaseline, undefined);
+  // #327: without Git a checkout has no verifiable identity, so no session state is created
+  assert.equal(files().length, 0);
   assert.deepEqual(response(hook("Stop", {}, START + 60)), {});
   assert.equal(readFileSync(blocker, "utf8"), "");
 });
@@ -325,7 +326,7 @@ test("Codex CLI fails open with unavailable DB/Git and does not read transcript 
 const rowAccess = (id: number) => (db.db.prepare("SELECT access_count AS n FROM memories WHERE rowid = ?").get(id) as { n: number }).n;
 
 test("Codex rejects nonexistent and file workspaces without basename recall or side effects", (t) => {
-  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const id = insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   const version = join(dir, "version.json");
   const beforeVersion = JSON.stringify({ last_seen_version: "0.0.1", updated_at: 1 });
   writeFileSync(version, beforeVersion);
@@ -357,7 +358,7 @@ test("Codex rejects nonexistent and file workspaces without basename recall or s
 });
 
 test("Codex CLI rejects invalid workspaces before creating a database or consuming notices", { timeout: 120_000 }, () => {
-  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const id = insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   const absent = join(dir, "absent", "app");
   const file = join(dir, "file"); writeFileSync(file, "regular file");
   const version = join(db.dir, "version.json");
@@ -384,18 +385,17 @@ test("Codex CLI rejects invalid workspaces before creating a database or consumi
 
 test("Codex accepts existing non-Git directories, linked worktrees and directory links", () => {
   const plain = join(dir, "plain"); mkdirSync(plain);
-  insertMemory(db.db, "plain", "Non-Git directory synthetic convention", { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(plain), "Non-Git directory synthetic convention", { updatedAt: START - 10 });
   assert.match(context(hook("SessionStart", { cwd: plain, session_id: "plain" }), "SessionStart"), /Non-Git directory/);
   const linked = join(dir, "linked"); git("worktree", "add", "-q", linked, "-b", "linked");
   const link = join(dir, "directory-link"); symlinkSync(repo, link, process.platform === "win32" ? "junction" : "dir");
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
-  insertMemory(db.db, "directory-link", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   for (const cwd of [linked, link]) assert.match(context(hook("SessionStart", { cwd, session_id: cwd }), "SessionStart"), /zephyr lattice/);
 });
 
 test("Codex omitted startup memories stay eligible for prompt recall and receive no false access", () => {
-  const small = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
-  const large = insertMemory(db.db, "app", `Oversized pinned convention ${"long synthetic note ".repeat(1000)}`, { pinned: true, updatedAt: START - 10 });
+  const small = insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
+  const large = insertMemory(db.db, repoKey(repo), `Oversized pinned convention ${"long synthetic note ".repeat(1000)}`, { pinned: true, updatedAt: START - 10 });
   const text = context(hook("SessionStart"), "SessionStart");
   assert.ok(text.length <= 9000);
   assert.match(text, /Oversized pinned convention/);
@@ -411,7 +411,7 @@ test("Codex omitted startup memories stay eligible for prompt recall and receive
 });
 
 test("Codex multiple oversized notes report only represented ids with closed framing and notices", () => {
-  const ids = [0, 1, 2].map((n) => insertMemory(db.db, "app", `Long marker ${n} ${"界🙂 ".repeat(4000)}`, { pinned: true, updatedAt: START - n }));
+  const ids = [0, 1, 2].map((n) => insertMemory(db.db, repoKey(repo), `Long marker ${n} ${"界🙂 ".repeat(4000)}`, { pinned: true, updatedAt: START - n }));
   writeFileSync(join(dir, "version.json"), '{"last_seen_version":"0.0.1","updated_at":1}');
   const text = context(hook("SessionStart"), "SessionStart");
   assert.ok(text.length <= 9000);
@@ -432,7 +432,7 @@ test("Codex multiple oversized notes report only represented ids with closed fra
 });
 
 test("Codex context exactly at the budget is delivered once without truncation", () => {
-  const id = insertMemory(db.db, "app", "Boundary synthetic note", { updatedAt: START - 10 });
+  const id = insertMemory(db.db, repoKey(repo), "Boundary synthetic note", { updatedAt: START - 10 });
   const short = context(hook("SessionStart"), "SessionStart");
   const padding = 9000 - short.length;
   db.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run(`Boundary synthetic note${"x".repeat(padding)}`, id);
@@ -450,7 +450,7 @@ test("Codex context exactly at the budget is delivered once without truncation",
 
 test("Codex failed delivery-state writes suppress context and access until recovery", (t) => {
   hook("SessionStart");
-  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  const id = insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   const before = rawState();
   const original = fs.writeFileSync;
   let fail = true;
@@ -489,7 +489,7 @@ test("Codex failed delivery-state writes suppress context and access until recov
 
 test("Codex uses the local prompt for retrieval without echoing it to context, state or diagnostics", { timeout: 120_000 }, () => {
   hook("SessionStart");
-  insertMemory(db.db, "app", NOTE, { updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(repo), NOTE, { updatedAt: START - 10 });
   const text = context(hook("UserPromptSubmit"), "UserPromptSubmit");
   assert.match(text, /zephyr lattice/);
   assert.doesNotMatch(text, /SYNTHETIC-PROMPT-MARKER|Query:/);

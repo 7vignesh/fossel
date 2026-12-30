@@ -7,7 +7,7 @@
   <tbody>
     <tr><td><code>memories</code></td><td>The notes. One row per memory, with its repo key, type, tags (a JSON array), pin flag, access counters, a normalized copy of the text, and <code>valid_from</code> / <code>valid_to</code> for supersession.</td></tr>
     <tr><td><code>memories_fts</code></td><td>An FTS5 index over each memory's repo, note and tags, kept in sync by triggers. Tags are searchable.</td></tr>
-    <tr><td><code>repo_aliases</code></td><td>Maps alternate repo keys (a folder name, an old key) to the canonical one.</td></tr>
+    <tr><td><code>repo_aliases</code></td><td>Maps spellings of a repo key (such as an <code>owner/repo</code> form) to the canonical one.</td></tr>
     <tr><td><code>memory_embeddings</code></td><td>One vector per memory, written only when <code>FOSSEL_EMBEDDINGS</code> is on.</td></tr>
     <tr><td><code>memory_entities</code></td><td>Entities found in notes: files, packages, services, functions, identifiers and tickets.</td></tr>
     <tr><td><code>memory_file_refs</code></td><td>For each file path a note mentions, the git blob hash of that file when the note was written.</td></tr>
@@ -21,11 +21,11 @@
 <ol>
   <li>It takes the workspace folder: <code>FOSSEL_WORKSPACE</code> if set, otherwise the server's working directory.</li>
   <li>It reads <code>git remote get-url origin</code> and reduces the URL to <code>owner/repo</code>. HTTPS, SSH (<code>ssh://</code> and <code>git@host:path</code>) and <code>git://</code> remotes all work, and nested GitLab paths keep every segment. This is the canonical key, for example <code>acme/storefront</code>.</li>
-  <li>With no usable remote, it falls back to the folder's name.</li>
-  <li>It records both the canonical key and the folder name as aliases that resolve to the canonical key, so a note saved under either one is found under both.</li>
+  <li>With no usable remote, the key is the folder name plus a short hash of the physical repository, for example <code>proj~1a2b3c4d5e6f</code>. Linked worktrees and subdirectories of one clone share it; another repository with the same folder name does not.</li>
+  <li>It records the canonical key as its own alias. Folder names are not aliases.</li>
 </ol>
-<p>A tool's <code>repo</code> argument goes through the same alias table. A bare name like <code>storefront</code> resolves to <code>acme/storefront</code> when the last segments match. A name that matches nothing becomes its own repo, so <code>repo: "acme/docs-demo"</code> creates a separate store of memories.</p>
-<p>To see the result, call <code>resolve_repo</code>. It returns the canonical key, the aliases, the working directory, the remote, and the <code>source</code> (<code>git-remote</code>, <code>folder</code>, <code>alias</code> or <code>input</code>).</p>
+<p>A tool's <code>repo</code> argument goes through the same alias table. A bare name means the workspace only when it equals the workspace's own folder or repository name, and a bare name that holds older rows is refused (see <code>fossel inspect legacy</code>). A name that matches nothing becomes its own repo, so <code>repo: "acme/docs-demo"</code> creates a separate store of memories.</p>
+<p>To see the result, call <code>resolve_repo</code>. It returns the canonical key, the aliases, the working directory, the remote, and the <code>source</code> (<code>git-remote</code>, <code>local-git</code>, <code>directory</code>, <code>alias</code> or <code>input</code>).</p>
 <tool-example step="resolve-repo"></tool-example>
 
 <h2>What a write does</h2>

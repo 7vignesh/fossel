@@ -13,7 +13,7 @@ import {
   revisePendingProposal,
   submitPendingProposal,
 } from "../src/lib/proposals.js";
-import { createTestDb } from "./helpers.js";
+import { createTestDb, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -82,7 +82,8 @@ test("real CLI revises a pending proposal after confirmation and approval saves 
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    const original = stored(ctx, "proj", "Original pending wording OLD_REVISION_MARKER.", {
+    const key = repoKey(project);
+    const original = stored(ctx, key, "Original pending wording OLD_REVISION_MARKER.", {
       type: "convention",
       tags: ["cli", "review"],
       sourceClient: "codex",
@@ -107,14 +108,14 @@ test("real CLI revises a pending proposal after confirmation and approval saves 
       `revise ${original.id} ${revisedNote}\ny\nproposal ${original.id}\nquit\n`,
     );
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, new RegExp(`Revise proposal ${escapeRegExp(original.id)} in proj\\?`));
+    assert.match(result.stdout, new RegExp(`Revise proposal ${escapeRegExp(original.id)} in ${escapeRegExp(key)}\\?`));
     assert.match(result.stdout, /Current note: "Original pending wording OLD_REVISION_MARKER\."/);
     assert.match(result.stdout, /New note:\s+"Revised pending wording REVISED_REVISION_MARKER\."/);
     assert.match(result.stdout, /Type y to revise, anything else to cancel:/);
     assert.match(
       result.stdout,
       new RegExp(
-        `Revised proposal ${escapeRegExp(original.id)} in proj; it remains pending\\. Approval is a separate action\\.`,
+        `Revised proposal ${escapeRegExp(original.id)} in ${escapeRegExp(key)}; it remains pending\\. Approval is a separate action\\.`,
       ),
     );
     assert.match(result.stdout, /Status:\s+pending/);
@@ -143,7 +144,7 @@ test("real CLI revises a pending proposal after confirmation and approval saves 
     assert.equal(after.memory_id, null);
     assert.equal(countMemories(ctx), 0);
     assert.deepEqual(
-      fetchRepoContext(ctx.db, "proj", 10, undefined, { recordAccess: false }),
+      fetchRepoContext(ctx.db, key, 10, undefined, { recordAccess: false }),
       [],
       "revision alone must not create a live memory",
     );
@@ -161,7 +162,7 @@ test("real CLI revises a pending proposal after confirmation and approval saves 
       source_agent: string;
     }>;
     assert.equal(memories.length, 1);
-    assert.equal(memories[0].repo, "proj");
+    assert.equal(memories[0].repo, key);
     assert.equal(memories[0].type, "convention");
     assert.equal(memories[0].note, revisedNote);
     const memoryTags = JSON.parse(memories[0].tags) as string[];
@@ -172,13 +173,13 @@ test("real CLI revises a pending proposal after confirmation and approval saves 
       "the original wording must never become a live memory",
     );
     assert.deepEqual(
-      fetchRepoContext(ctx.db, "proj", 10, "REVISED_REVISION_MARKER", {
+      fetchRepoContext(ctx.db, key, 10, "REVISED_REVISION_MARKER", {
         recordAccess: false,
       }).map((row) => row.note),
       [revisedNote],
     );
     assert.ok(
-      fetchRepoContext(ctx.db, "proj", 10, "OLD_REVISION_MARKER", {
+      fetchRepoContext(ctx.db, key, 10, "OLD_REVISION_MARKER", {
         recordAccess: false,
       }).every((row) => !row.note.includes("OLD_REVISION_MARKER")),
       "old wording is not recallable from live memories",
@@ -193,7 +194,8 @@ test("real CLI proposal revision scrubs contextual credentials before storing te
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    const original = stored(ctx, "proj", "Credential note original CRED_ORIGINAL.");
+    const key = repoKey(project);
+    const original = stored(ctx, key, "Credential note original CRED_ORIGINAL.");
     const credential = "SYNTHETIC-CREDENTIAL-1234567890-ABCDEF";
     const redactedNote = "Use Bearer [REDACTED] when calling the internal API.";
     const result = inspect(
@@ -208,7 +210,7 @@ test("real CLI proposal revision scrubs contextual credentials before storing te
       /New note:\s+"Use Bearer \[REDACTED\] when calling the internal API\."/,
     );
     assert.match(result.stdout, /Revised proposal .* it remains pending\./);
-    const after = getProposal(ctx.db, "proj", original.id);
+    const after = getProposal(ctx.db, key, original.id);
     assert.equal(after?.note, redactedNote);
     assert.equal(after?.dedupeKey, proposalContentKey(redactedNote));
     assert.equal(after?.status, "pending");
@@ -226,12 +228,13 @@ test("real CLI proposal revision refuses cancel, invalid or sensitive text, coll
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    const target = stored(ctx, "proj", "Original cancellation note CANCEL_ORIGINAL.", {
+    const key = repoKey(project);
+    const target = stored(ctx, key, "Original cancellation note CANCEL_ORIGINAL.", {
       type: "decision",
       tags: ["alpha"],
       sourceClient: "claude",
     });
-    const collision = stored(ctx, "proj", "Collision target COLLISION_TARGET.");
+    const collision = stored(ctx, key, "Collision target COLLISION_TARGET.");
     const other = stored(ctx, "other/repo", "Other repo note CROSS_REPO_ORIGINAL.");
     const before = ctx.db.prepare(PROPOSAL_SNAPSHOT_SQL).all();
 
@@ -301,7 +304,7 @@ test("real CLI proposal revision refuses cancel, invalid or sensitive text, coll
       collide.stdout,
       new RegExp(
         `Cannot revise proposal ${escapeRegExp(target.id)}: new note matches pending proposal ` +
-          `${escapeRegExp(collision.id)} in proj\\. Both proposals were left unchanged\\.`,
+          `${escapeRegExp(collision.id)} in ${escapeRegExp(key)}\\. Both proposals were left unchanged\\.`,
       ),
     );
     assert.match(collide.stdout, /Original cancellation note CANCEL_ORIGINAL\./);
@@ -420,15 +423,16 @@ test(
     try {
       const project = join(ctx.dir, "proj");
       mkdirSync(project);
+    const key = repoKey(project);
 
-      const decided = stored(ctx, "proj", "Decided between preview note DECIDED_OLD.");
+      const decided = stored(ctx, key, "Decided between preview note DECIDED_OLD.");
       const decidedResult = await inspectWithMutation(
         ctx,
         project,
         decided.id,
         "Decided replacement DECIDED_NEW.",
         () => {
-          assert.equal(rejectPendingProposal(ctx.db, "proj", decided.id).status, "rejected");
+          assert.equal(rejectPendingProposal(ctx.db, key, decided.id).status, "rejected");
         },
       );
       assert.equal(decidedResult.status, 0, decidedResult.stderr);
@@ -441,14 +445,14 @@ test(
         ),
       );
       assert.doesNotMatch(decidedResult.stdout, /Revised proposal/);
-      assert.equal(getProposal(ctx.db, "proj", decided.id)?.status, "rejected");
+      assert.equal(getProposal(ctx.db, key, decided.id)?.status, "rejected");
       assert.equal(
-        getProposal(ctx.db, "proj", decided.id)?.note,
+        getProposal(ctx.db, key, decided.id)?.note,
         "Decided between preview note DECIDED_OLD.",
       );
       assert.equal(countMemories(ctx), 0);
 
-      const changed = stored(ctx, "proj", "Changed between preview note CHANGED_OLD.");
+      const changed = stored(ctx, key, "Changed between preview note CHANGED_OLD.");
       const concurrentNote = "Concurrent revision note CONCURRENT_NEW.";
       const changedResult = await inspectWithMutation(
         ctx,
@@ -458,7 +462,7 @@ test(
         () => {
           const result = revisePendingProposal(
             ctx.db,
-            "proj",
+            key,
             changed.id,
             concurrentNote,
             changed.note,
@@ -475,13 +479,13 @@ test(
         ),
       );
       assert.doesNotMatch(changedResult.stdout, /Revised proposal/);
-      const changedRow = getProposal(ctx.db, "proj", changed.id);
+      const changedRow = getProposal(ctx.db, key, changed.id);
       assert.equal(changedRow?.status, "pending");
       assert.equal(changedRow?.note, concurrentNote);
       assert.equal(changedRow?.dedupeKey, proposalContentKey(concurrentNote));
 
-      const collisionA = stored(ctx, "proj", "Collision race original A RACE_OLD.");
-      const collisionB = stored(ctx, "proj", "Collision race original B RACE_OTHER.");
+      const collisionA = stored(ctx, key, "Collision race original A RACE_OLD.");
+      const collisionB = stored(ctx, key, "Collision race original B RACE_OTHER.");
       const raceNote = "Collision race new note RACE_NEW.";
       const raceResult = await inspectWithMutation(
         ctx,
@@ -491,7 +495,7 @@ test(
         () => {
           const result = revisePendingProposal(
             ctx.db,
-            "proj",
+            key,
             collisionB.id,
             raceNote,
             collisionB.note,
@@ -505,12 +509,12 @@ test(
         raceResult.stdout,
         new RegExp(
           `Cannot revise proposal ${escapeRegExp(collisionA.id)}: new note matches pending proposal ` +
-            `${escapeRegExp(collisionB.id)} in proj\\. Both proposals were left unchanged\\.`,
+            `${escapeRegExp(collisionB.id)} in ${escapeRegExp(key)}\\. Both proposals were left unchanged\\.`,
         ),
       );
       assert.doesNotMatch(raceResult.stdout, /Revised proposal/);
-      const rowA = getProposal(ctx.db, "proj", collisionA.id);
-      const rowB = getProposal(ctx.db, "proj", collisionB.id);
+      const rowA = getProposal(ctx.db, key, collisionA.id);
+      const rowB = getProposal(ctx.db, key, collisionB.id);
       assert.equal(rowA?.status, "pending");
       assert.equal(rowA?.note, "Collision race original A RACE_OLD.");
       assert.equal(rowB?.status, "pending");
@@ -531,10 +535,11 @@ test(
     try {
       const project = join(ctx.dir, "proj");
       mkdirSync(project);
+    const key = repoKey(project);
 
       const approvalTarget = stored(
         ctx,
-        "proj",
+        key,
         "Original approval wording STALE_APPROVAL_OLD.",
       );
       const revisedApprovalNote = "Revised in session B STALE_APPROVAL_NEW.";
@@ -568,10 +573,10 @@ test(
       assert.doesNotMatch(approvalResult.stdout, /Approved proposal;/);
       assert.equal(countMemories(ctx), 0);
       assert.deepEqual(
-        fetchRepoContext(ctx.db, "proj", 10, undefined, { recordAccess: false }),
+        fetchRepoContext(ctx.db, key, 10, undefined, { recordAccess: false }),
         [],
       );
-      const approvalAfter = getProposal(ctx.db, "proj", approvalTarget.id);
+      const approvalAfter = getProposal(ctx.db, key, approvalTarget.id);
       assert.equal(approvalAfter?.status, "pending");
       assert.equal(approvalAfter?.note, revisedApprovalNote);
       assert.equal(approvalAfter?.dedupeKey, proposalContentKey(revisedApprovalNote));
@@ -581,7 +586,7 @@ test(
 
       const rejectionTarget = stored(
         ctx,
-        "proj",
+        key,
         "Original rejection wording STALE_REJECT_OLD.",
       );
       const revisedRejectionNote = "Revised before reject STALE_REJECT_NEW.";
@@ -609,7 +614,7 @@ test(
         ),
       );
       assert.doesNotMatch(rejectionResult.stdout, /Rejected proposal;/);
-      const rejectionAfter = getProposal(ctx.db, "proj", rejectionTarget.id);
+      const rejectionAfter = getProposal(ctx.db, key, rejectionTarget.id);
       assert.equal(rejectionAfter?.status, "pending");
       assert.equal(rejectionAfter?.note, revisedRejectionNote);
       assert.equal(rejectionAfter?.dedupeKey, proposalContentKey(revisedRejectionNote));

@@ -49,7 +49,8 @@ import {
   type ProposalHistoryStatus,
   type ProposalRevisionResult,
 } from "./proposals.js";
-import { listRepos } from "./repo.js";
+import { adoptLegacy, formatKeyTable, formatPreview, listAdoptableKeys, previewAdopt } from "./legacy.js";
+import { canonicalRepoName, listRepos } from "./repo.js";
 import { parseTags } from "./context.js";
 import { scrubSecrets } from "./secrets.js";
 import { groundTemporalReferences } from "./temporal.js";
@@ -98,6 +99,8 @@ export interface InspectorState {
   pendingSupersede: PendingSupersedeDecision | null;
   /** Retirement waiting for a confirmation on the next line, or null. */
   pendingRetire: PendingRetireDecision | null;
+  /** Legacy adoption waiting for a `y` on the next line, or null. */
+  pendingAdopt: { from: string; to: string; ids?: number[] } | null;
 }
 
 export interface InspectorOptions {
@@ -113,7 +116,7 @@ export interface InspectorResult {
 }
 
 export function createInspectorState(scope: string | null): InspectorState {
-  return { scope, pendingDelete: null, pendingProposal: null, pendingSupersede: null, pendingRetire: null };
+  return { scope, pendingDelete: null, pendingProposal: null, pendingSupersede: null, pendingRetire: null, pendingAdopt: null };
 }
 
 const DEFAULT_LIST_LIMIT = 20;
@@ -134,6 +137,9 @@ export const INSPECTOR_HELP = [
   "  supersede <old> <new> tombstone an outdated memory with its replacement after a y/N confirmation",
   "  history <id>        lifecycle status, timestamps, full note and recorded changelog of a live or superseded memory in scope",
   "  retire <id>         retire a memory without a replacement after a y/N confirmation (pinned needs an extra acknowledgement)",
+  "  legacy              list stored keys that are not this repository (legacy folder keys first)",
+  "  legacy show <key>   read-only list of the notes stored under a key",
+  "  legacy adopt <key> [--ids 1,4] [--dry-run]  move a key's memories (or only the listed ids) into this repository after a y/N confirmation",
   "  proposals           list pending memory proposals in scope",
   "  proposal <id>       show one proposal in full",
   "  proposal-next       open the oldest pending proposal and its next commands",
@@ -1686,6 +1692,135 @@ function confirmProposalDecision(
   return formatProposalDecision(pending.action, result);
 }
 
+const LEGACY_SHOW_LIMIT = 50;
+
+/**
+ * Split on whitespace, keeping "double-quoted" runs (with \" escapes) as one
+ * word, so keys that contain spaces can be named. Null for an unclosed quote.
+ */
+function splitWords(arg: string): string[] | null {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quoted = false;
+  for (let i = 0; i < arg.length; i += 1) {
+    const ch = arg[i];
+    if (quoted) {
+      if (ch === "\\" && i + 1 < arg.length) word += arg[++i];
+      else if (ch === '"') quoted = false;
+      else word += ch;
+    } else if (ch === '"') {
+      quoted = true;
+      inWord = true;
+    } else if (/\s/.test(ch)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += ch;
+      inWord = true;
+    }
+  }
+  if (quoted) return null;
+  if (inWord) words.push(word);
+  return words;
+}
+
+function parseAdoptArgs(arg: string): { key: string; ids?: number[]; dryRun: boolean } | string {
+  const words = splitWords(arg);
+  if (words === null) return "Unclosed quote. Quote a key that contains spaces: legacy adopt \"My Project\"";
+  let key = "";
+  let ids: number[] | undefined;
+  let dryRun = false;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === "--dry-run") {
+      dryRun = true;
+    } else if (word === "--ids" || word.startsWith("--ids=")) {
+      const raw = word.includes("=") ? word.slice(word.indexOf("=") + 1) : words[++i] ?? "";
+      const parts = raw.split(",").filter(Boolean);
+      const parsed = parts.map((part) => (/^\d+$/.test(part) ? Number(part) : NaN));
+      if (parts.length === 0 || parsed.some((n) => !Number.isSafeInteger(n) || n < 1)) {
+        return "--ids needs a comma-separated list of memory ids, for example --ids 1,4,9.";
+      }
+      ids = parsed;
+    } else if (word.startsWith("-")) {
+      return `Unknown option ${word}. Usage: legacy adopt <key> [--ids 1,4] [--dry-run]`;
+    } else if (!key) {
+      key = word;
+    } else {
+      return "Give one key. Usage: legacy adopt <key> [--ids 1,4] [--dry-run]";
+    }
+  }
+  if (!key) return "Missing key. Usage: legacy adopt <key> [--ids 1,4] [--dry-run]";
+  return { key, ids, dryRun };
+}
+
+function currentRepoKey(options: InspectorOptions): string | { error: string } {
+  try {
+    return canonicalRepoName(options.workspace ?? process.cwd()).canonical;
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not verify the repository identity." };
+  }
+}
+
+/** `legacy`, `legacy show <key>`, `legacy adopt <key> [--ids ...] [--dry-run]`. */
+function cmdLegacy(db: Database.Database, state: InspectorState, arg: string, options: InspectorOptions): string[] {
+  const current = currentRepoKey(options);
+  if (typeof current !== "string") return [current.error];
+  const space = arg.search(/\s/);
+  const sub = (space === -1 ? arg : arg.slice(0, space)).toLowerCase();
+  const rest = space === -1 ? "" : arg.slice(space + 1).trim();
+
+  if (sub === "") {
+    return [
+      ...formatKeyTable(listAdoptableKeys(db, current), current),
+      "Review a key with `legacy show <key>`; adopt it into this repository with `legacy adopt <key>`.",
+    ];
+  }
+  if (sub === "show") {
+    const words = splitWords(rest);
+    if (words === null) return ['Unclosed quote. Quote a key that contains spaces: legacy show "My Project"'];
+    if (words.length !== 1) return ['Missing key. Usage: legacy show <key> (quote a key that contains spaces)'];
+    const key = words[0];
+    const rows = db
+      .prepare("SELECT rowid AS row_id, type, note, valid_to FROM memories WHERE repo = ? ORDER BY rowid LIMIT ?")
+      .all(key, LEGACY_SHOW_LIMIT + 1) as Array<{ row_id: number; type: string; note: string; valid_to: number | null }>;
+    if (rows.length === 0) return [`No memories are stored under "${safeOneLine(key, 120)}".`];
+    const lines = [`Memories stored under "${safeOneLine(key, 120)}" (read-only):`];
+    for (const row of rows.slice(0, LEGACY_SHOW_LIMIT)) {
+      lines.push(`  #${row.row_id} ${row.type}${row.valid_to === null ? "" : " (superseded)"}: ${safeOneLine(row.note, 100)}`);
+    }
+    if (rows.length > LEGACY_SHOW_LIMIT) lines.push(`  ... more than ${LEGACY_SHOW_LIMIT}; use \`legacy adopt ${safeOneLine(key, 60)} --dry-run\` for totals.`);
+    return lines;
+  }
+  if (sub === "adopt") {
+    const parsed = parseAdoptArgs(rest);
+    if (typeof parsed === "string") return [parsed];
+    const preview = previewAdopt(db, parsed.key, current, parsed.ids);
+    if (typeof preview === "string") return [preview];
+    const lines = formatPreview(preview);
+    if (parsed.dryRun) return [...lines, "Dry run: nothing was changed."];
+    state.pendingAdopt = { from: parsed.key, to: current, ids: parsed.ids };
+    return [...lines, "Type y to adopt, anything else to cancel:"];
+  }
+  return [`Unknown legacy command: ${safeOneLine(sub, 40)}. Use \`legacy\`, \`legacy show <key>\` or \`legacy adopt <key>\`.`];
+}
+
+function confirmAdopt(db: Database.Database, state: InspectorState, answer: string): string[] {
+  const pending = state.pendingAdopt;
+  state.pendingAdopt = null;
+  if (pending === null) return [];
+  if (!/^(y|yes)$/i.test(answer.trim())) return ["Cancelled. Nothing was adopted."];
+  const result = adoptLegacy(db, pending.from, pending.to, pending.ids);
+  if (result.status === "error") return [result.message];
+  const lines = [`Adopted ${result.preview.memories} memor${result.preview.memories === 1 ? "y" : "ies"} from "${safeOneLine(pending.from, 120)}" into "${safeOneLine(pending.to, 120)}".`];
+  if (result.proposalsMoved > 0) lines.push(`Moved ${result.proposalsMoved} proposal(s).`);
+  if (result.edgesTombstoned > 0) lines.push(`Tombstoned ${result.edgesTombstoned} relationship(s) that joined moved and unmoved memories.`);
+  lines.push("Run `fossel compact` or `dedupe_repo` later if duplicates now exist; nothing was merged.");
+  return lines;
+}
+
 /** Handle one line of input. Never throws on bad input; errors come back as text. */
 export function runInspectorCommand(
   db: Database.Database,
@@ -1706,6 +1841,9 @@ export function runInspectorCommand(
   }
   if (state.pendingRetire !== null) {
     return { lines: confirmRetire(db, state, line), quit: false };
+  }
+  if (state.pendingAdopt !== null) {
+    return { lines: confirmAdopt(db, state, line), quit: false };
   }
 
   const trimmed = line.trim();
@@ -1748,6 +1886,8 @@ export function runInspectorCommand(
         return { lines: cmdHistory(db, state, arg, paint), quit: false };
       case "retire":
         return { lines: cmdRetirePreview(db, state, arg, paint), quit: false };
+      case "legacy":
+        return { lines: cmdLegacy(db, state, arg, options), quit: false };
       case "proposals":
       case "pending":
         return { lines: cmdProposals(db, state, paint), quit: false };
@@ -1790,6 +1930,10 @@ export function finishInspector(state: InspectorState): string[] {
   if (state.pendingRetire !== null) {
     state.pendingRetire = null;
     return ["Input ended before confirmation. Nothing was retired."];
+  }
+  if (state.pendingAdopt !== null) {
+    state.pendingAdopt = null;
+    return ["Input ended before confirmation. Nothing was adopted."];
   }
   return [];
 }

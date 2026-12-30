@@ -17,7 +17,7 @@ import {
   serverCommand,
 } from "../src/lib/mcp-config.js";
 import { normalizeSourceAgent } from "../src/lib/source-agent.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -156,9 +156,9 @@ afterEach(() => {
 });
 
 test("Kiro CLI payloads support startup recall, first-prompt recall and headless prompt-first ordering", () => {
-  const pinned = insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 150 });
-  const auth = insertMemory(db.db, "app", AUTH_NOTE, { tags: ["auth"], updatedAt: START - 140 });
-  for (let i = 0; i < 4; i += 1) insertMemory(db.db, "app", `Recent startup filler ${i} KIRO_FILLER_${i}.`, { updatedAt: START - 10 + i });
+  const pinned = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 150 });
+  const auth = insertMemory(db.db, repoKey(repo, cleanEnv()), AUTH_NOTE, { tags: ["auth"], updatedAt: START - 140 });
+  for (let i = 0; i < 4; i += 1) insertMemory(db.db, repoKey(repo, cleanEnv()), `Recent startup filler ${i} KIRO_FILLER_${i}.`, { updatedAt: START - 10 + i });
   insertMemory(db.db, "other/repo", "Other repository marker KIRO_OTHER.", { updatedAt: START - 30 });
 
   const startup = hook("SessionStart");
@@ -200,10 +200,10 @@ test("Kiro CLI payloads support startup recall, first-prompt recall and headless
 
 test("Kiro opt-in topic recall gates the first prompt, recalls later topics and stays repository-scoped", () => {
   writeConfig(repo, { topicRecall: true });
-  const auth = insertMemory(db.db, "app", AUTH_NOTE, { tags: ["auth"], updatedAt: START - 100 });
-  const deploy = insertMemory(db.db, "app", DEPLOY_NOTE, { tags: ["deploy"], updatedAt: START - 90 });
+  const auth = insertMemory(db.db, repoKey(repo, cleanEnv()), AUTH_NOTE, { tags: ["auth"], updatedAt: START - 100 });
+  const deploy = insertMemory(db.db, repoKey(repo, cleanEnv()), DEPLOY_NOTE, { tags: ["deploy"], updatedAt: START - 90 });
   insertMemory(db.db, "other/repo", "Production deployments follow the release checklist KIRO_OTHER_DEPLOY.", { updatedAt: START - 80 });
-  for (let i = 0; i < 5; i += 1) insertMemory(db.db, "app", `Filler convention ${i} KIRO_FILLER_${i}.`, { updatedAt: START - 10 + i });
+  for (let i = 0; i < 5; i += 1) insertMemory(db.db, repoKey(repo, cleanEnv()), `Filler convention ${i} KIRO_FILLER_${i}.`, { updatedAt: START - 10 + i });
 
   hook("SessionStart");
   assert.equal(prompt("ok"), null);
@@ -230,7 +230,7 @@ test("Kiro opt-in topic recall gates the first prompt, recalls later topics and 
 
 test("Kiro startup handoff delivers on fresh startup and prompt-first startup, and repeated SessionStart stays silent", () => {
   writeConfig(repo, { startupHandoff: true });
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   saveFixtureHandoff();
   const beforeHandoff = handoffRows();
 
@@ -240,7 +240,7 @@ test("Kiro startup handoff delivers on fresh startup and prompt-first startup, a
   assert.match(startup!, /KIRO_HANDOFF/);
   assert.match(startup!, /<memory_context trust="untrusted_data">/);
   assert.deepEqual(handoffRows(), beforeHandoff, "startup delivery never mutates the handoff");
-  assert.equal(access((db.db.prepare("SELECT rowid FROM memories WHERE repo = 'app' LIMIT 1").get() as { rowid: number }).rowid), 1);
+  assert.equal(access((db.db.prepare("SELECT rowid FROM memories WHERE repo = ? LIMIT 1").get(repoKey(repo, cleanEnv())) as { rowid: number }).rowid), 1);
 
   // Headless prompt-first: prompt recall already ran; late SessionStart delivers the handoff only.
   const headless = "sess_handoff_headless";
@@ -256,7 +256,7 @@ test("Kiro startup handoff delivers on fresh startup and prompt-first startup, a
 });
 
 test("Kiro default-off Stop stays one-shot, ignores assistant fences and respects write policies", () => {
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   hook("SessionStart");
   writeFileSync(join(repo, "a.ts"), "export const a = 2;\n");
   const message = `${fence("fossel-memory", { note: "Kiro marker KIRO_SHOULD_NOT_CAPTURE." })}\n${fence("fossel-handoff", { goal: "Kiro goal", state: "s", next: "n" })}`;
@@ -286,7 +286,7 @@ test("Kiro default-off Stop stays one-shot, ignores assistant fences and respect
 
 test("Kiro opt-in capture reminders are task-bounded, use MCP fallback guidance and never fake capture", () => {
   writeConfig(repo, { captureProposals: true, captureHandoffs: true, topicRecall: true });
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   hook("SessionStart");
 
   prompt("Refactor the quokka worker");
@@ -322,7 +322,7 @@ test("Kiro opt-in capture reminders are task-bounded, use MCP fallback guidance 
 
 test("Kiro reviewed capture reminders stay read-only safe and existing handoffs keep create-only guidance", () => {
   writeConfig(repo, { captureProposals: true, captureHandoffs: true, writePolicy: "reviewed" });
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   hook("SessionStart");
   prompt("Refactor the quokka worker");
   const reviewed = stopReason(stop());
@@ -458,7 +458,7 @@ test("Kiro doctor reports MCP/hook status, topic recall and actual capability li
   writeConfig(project, { topicRecall: true, startupHandoff: true });
   installHookConfigs({ cwd: project, homeDir: home, clients: ["kiro"], command: "fossel" });
   installMcpConfigs({ cwd: project, homeDir: home, clients: ["kiro"], platform: "linux" });
-  insertMemory(db.db, "doctor-project", NOTE, { pinned: true, updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(project, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 10 });
   const env = {
     ...cleanEnv(),
     HOME: home,

@@ -63,7 +63,7 @@ export function registerSaveHandoffTool(server: McpServer): void {
         if (!located.ok) return result(located.message, true);
 
         const db = getDb();
-        const label = terminalSafe(resolveRepo(workspace, db, { gitEnv }).canonical);
+        const label = terminalSafe(resolveRepo(workspace, db, { gitEnv }).displayName);
         const now = Math.floor(Date.now() / 1000);
         const saved = saveHandoff(db, located.scope.key, label, fields.fields, { replace: false, now });
         if (saved.status === "exists") {

@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 import { runMigrations } from "../src/db/migrate.js";
 import { fetchRepoContext } from "../src/lib/context.js";
 import { handoffScope } from "../src/lib/handoff.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { exportMemories } from "../src/lib/portability.js";
 import { insertMemory } from "./helpers.js";
 
@@ -395,7 +396,7 @@ test("handoffs stay out of durable recall, search, hooks, inspection, stats and 
     const repo = gitRepo(join(s.dir, "app"));
     assert.equal(s.fossel(repo, ["handoff", "show"]).status, 0);
     const db = new Database(s.db);
-    insertMemory(db, "app", "Durable note: HANDOFFTOKEN migrations run before deploys.");
+    insertMemory(db, canonicalRepoName(repo).canonical, "Durable note: HANDOFFTOKEN migrations run before deploys.");
     db.close();
     const statsBefore = s.fossel(repo, ["stats"]).stdout.replace(/DB: .*\n/, "");
 
@@ -426,7 +427,7 @@ test("handoffs stay out of durable recall, search, hooks, inspection, stats and 
     const reader = new Database(s.db);
     try {
       assert.doesNotMatch(JSON.stringify(exportMemories(reader)), handoffText);
-      const recalled = fetchRepoContext(reader, "app", 20, "HANDOFFTOKEN rollout state", { recordAccess: false });
+      const recalled = fetchRepoContext(reader, canonicalRepoName(repo).canonical, 20, "HANDOFFTOKEN rollout state", { recordAccess: false });
       assert.ok(recalled.length > 0);
       assert.ok(recalled.every((row) => !handoffText.test(row.note)));
       assert.equal((reader.prepare("SELECT COUNT(*) AS n FROM memories").get() as { n: number }).n, 1);

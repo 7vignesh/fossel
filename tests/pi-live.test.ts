@@ -9,7 +9,7 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { runMigrations } from "../src/db/migrate.js";
 import { installPiExtension } from "../src/lib/pi-extension.js";
-import { insertMemory } from "./helpers.js";
+import { insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -201,13 +201,14 @@ test("live installed Pi runs the generated extension end to end with an isolated
   mkdirSync(join(repo, ".fossel"), { recursive: true });
   writeFileSync(join(repo, ".fossel", "config.json"), JSON.stringify({ topicRecall: true, captureProposals: true, captureHandoffs: true }));
 
+  const key = repoKey(repo, cleanEnv());
   const realNow = Math.floor(Date.now() / 1000);
   const db = new Database(dbPath);
   runMigrations(db);
-  insertMemory(db, "app", "Quokka workers use the zephyr lattice runbook PI_LIVE_STARTUP.", { pinned: true, updatedAt: realNow - 1000 });
-  insertMemory(db, "app", "Authentication tokens refresh in the session middleware PI_LIVE_AUTH.", { tags: ["auth"], updatedAt: realNow - 900 });
+  insertMemory(db, key, "Quokka workers use the zephyr lattice runbook PI_LIVE_STARTUP.", { pinned: true, updatedAt: realNow - 1000 });
+  insertMemory(db, key, "Authentication tokens refresh in the session middleware PI_LIVE_AUTH.", { tags: ["auth"], updatedAt: realNow - 900 });
   for (let i = 0; i < 5; i += 1) {
-    insertMemory(db, "app", `Live filler convention ${i} PI_LIVE_FILLER_${i}.`, { updatedAt: realNow - 500 + i });
+    insertMemory(db, key, `Live filler convention ${i} PI_LIVE_FILLER_${i}.`, { updatedAt: realNow - 500 + i });
   }
   insertMemory(db, "other/repo", "Other repository live marker PI_LIVE_OTHER_REPO.", { updatedAt: realNow - 400 });
   db.close();
@@ -256,7 +257,7 @@ test("live installed Pi runs the generated extension end to end with an isolated
 
     const verifyDb = new Database(dbPath, { readonly: true });
     try {
-      const proposals = verifyDb.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = 'app'").all() as Array<{ note: string; status: string; source_client: string }>;
+      const proposals = verifyDb.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = ?").all(key) as Array<{ note: string; status: string; source_client: string }>;
       assert.equal(proposals.length, 1);
       assert.equal(proposals[0].status, "pending");
       assert.equal(proposals[0].source_client, "pi");

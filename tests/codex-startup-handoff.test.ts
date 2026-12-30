@@ -11,7 +11,7 @@ import {
   saveHandoff,
   STARTUP_HANDOFF_TEXT_LIMIT,
 } from "../src/lib/handoff.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
 const cliPath = join(process.cwd(), "src", "cli.ts");
@@ -140,7 +140,7 @@ afterEach(() => {
 });
 
 test("a CLI-saved handoff arrives in the next opted-in Codex startup alongside durable recall", { timeout: 180_000 }, () => {
-  const durableId = insertMemory(db.db, "app", "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: OLD });
+  const durableId = insertMemory(db.db, repoKey(repo, BASE_ENV), "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: OLD });
   writeConfig(repo, { startupHandoff: true });
   save(repo, "Finish startup handoff GOAL_MARKER", "State line STATE_MARKER", "Next line NEXT_MARKER");
 
@@ -180,7 +180,7 @@ test("a CLI-saved handoff arrives in the next opted-in Codex startup alongside d
 });
 
 test("startup handoff is default-off and applies to Claude Code only when opted in", { timeout: 180_000 }, () => {
-  insertMemory(db.db, "app", "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: OLD });
+  insertMemory(db.db, repoKey(repo, BASE_ENV), "Startup durable convention DURABLE_STARTUP_MARKER.", { updatedAt: OLD });
   const baseline = codexStartup(repo, "baseline");
   assert.match(baseline, /DURABLE_STARTUP_MARKER/);
   assert.doesNotMatch(baseline, /HANDOFF_MARKER/);
@@ -217,9 +217,9 @@ test("startup handoff is default-off and applies to Claude Code only when opted 
 });
 
 test("Codex startup handoffs stay isolated between same-name repositories and shared by linked worktrees", { timeout: 180_000 }, () => {
-  insertMemory(db.db, "app", "Shared-label durable memory DURABLE_SAME_NAME.", { updatedAt: OLD });
   const a = makeRepo(join(dir, "a", "app"));
   const b = makeRepo(join(dir, "b", "app"));
+  insertMemory(db.db, repoKey(b, BASE_ENV), "Shared-label durable memory DURABLE_SAME_NAME.", { updatedAt: OLD });
   writeConfig(a, { startupHandoff: true });
   writeConfig(b, { startupHandoff: true });
 
@@ -242,7 +242,7 @@ test("Codex startup handoffs stay isolated between same-name repositories and sh
   writeConfig(mainRepo, { startupHandoff: true });
   git(mainRepo, "add", ".fossel/config.json");
   git(mainRepo, "commit", "-qm", "opt in");
-  insertMemory(db.db, "wt-main", "Worktree durable memory DURABLE_WORKTREE.", { updatedAt: OLD });
+  insertMemory(db.db, repoKey(mainRepo, BASE_ENV), "Worktree durable memory DURABLE_WORKTREE.", { updatedAt: OLD });
   const worktree = join(dir, "wt-feature");
   git(mainRepo, "worktree", "add", "-q", "-b", "feature", worktree);
   mkdirSync(join(mainRepo, "src", "deep"), { recursive: true });
@@ -289,7 +289,7 @@ test("startup handoff fields and block are bounded without shrinking the durable
   assert.ok(longLabel.slice(longLabel.indexOf("Active handoff for ")).length <= STARTUP_HANDOFF_TEXT_LIMIT);
 
   const budgetRepo = makeRepo(join(dir, "budget"));
-  const memoryId = insertMemory(db.db, "budget", "Budget synthetic note", { updatedAt: OLD });
+  const memoryId = insertMemory(db.db, repoKey(budgetRepo, BASE_ENV), "Budget synthetic note", { updatedAt: OLD });
   const short = codexStartup(budgetRepo, "budget-short");
   db.db.prepare("UPDATE memories SET note = ? WHERE rowid = ?").run(`Budget synthetic note${"x".repeat(9000 - short.length)}`, memoryId);
   const baseline = codexStartup(budgetRepo, "budget-baseline");
