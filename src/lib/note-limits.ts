@@ -74,6 +74,22 @@ export function displayQuery(query: string | undefined): string | undefined {
   return `${head}...`;
 }
 
+/**
+ * The batch-wide size rule for `remember`: every item is measured as stored
+ * (storedNoteLength) before any is saved, so one oversized item rejects the
+ * whole batch. Returns the rejection text, or null when every item fits.
+ */
+export function batchSizeRejection(notes: string[], now?: Date): string | null {
+  const oversized = notes
+    .map((note, index) => ({ index, length: storedNoteLength(note, now) }))
+    .filter((item) => item.length > MAX_NOTE_LENGTH);
+  if (oversized.length === 0) return null;
+  return (
+    "Rejected batch: nothing was saved. " +
+    oversized.map((item) => `Item ${item.index + 1}: ${noteTooLongMessage(item.length)}`).join(" ")
+  );
+}
+
 /** Error text for a note over the limit; never echoes the note. */
 export function noteTooLongMessage(length: number, subject = "note"): string {
   return `${subject} is too long: ${length} characters (max ${MAX_NOTE_LENGTH} characters). Save one self-contained fact per note.`;
