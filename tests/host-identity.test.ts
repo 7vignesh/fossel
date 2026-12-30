@@ -16,6 +16,7 @@ import { approvePendingProposal, submitPendingProposal } from "../src/lib/propos
 import { rememberNote } from "../src/lib/remember.js";
 import {
   LegacyRepoKeyError,
+  RepoIdentityError,
   canonicalRepoName,
   isLegacyRepoKey,
   normalizeGitRemote,
@@ -79,6 +80,67 @@ test("equivalent spellings of one remote share a key; hosts, ports and path case
   // Percent-encoded paths decode; `~` stays reserved for local keys.
   assert.equal(normalizeGitRemote("https://git.example.com/acme/My%20App.git"), "git.example.com/acme/My App");
   assert.equal(normalizeGitRemote("https://git.example.com/~alice/app.git"), "git.example.com/%7Ealice/app");
+  assert.equal(normalizeGitRemote("https://git.example.com/acme/100%25.git"), "git.example.com/acme/100%25");
+});
+
+test("literal %7E and ~ in a remote path stay different keys", () => {
+  const tilde = normalizeGitRemote("git@git.example.com:acme/a~b.git");
+  const literal = normalizeGitRemote("git@git.example.com:acme/a%7Eb.git");
+  assert.equal(tilde, "git.example.com/acme/a%7Eb");
+  assert.equal(literal, "git.example.com/acme/a%257Eb");
+  assert.notEqual(tilde, literal);
+  // A URL's own percent-encoding is decoded first, so it still names the `~` path.
+  assert.equal(normalizeGitRemote("https://git.example.com/acme/a%7Eb.git"), tilde);
+});
+
+test("a host-qualified key that an older release used for another repository is not used until claimed", { skip }, () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    // 3.5.0 keyed `https://gitlab.com/github.com/acme/app` as `github.com/acme/app`.
+    insertMemory(t.db, "github.com/acme/app", "GITLAB_NOTE from the nested GitLab group");
+    t.db.prepare("INSERT INTO legacy_repo_keys (key, recorded_at) VALUES ('github.com/acme/app', 1)").run();
+    const hub = checkout(s.dir, "hub", "https://github.com/acme/app.git");
+    const lab = checkout(s.dir, "lab", "https://gitlab.com/github.com/acme/app.git");
+    assert.equal(resolveRepo(lab, t.db).canonical, "gitlab.com/github.com/acme/app");
+
+    // The GitHub checkout cannot read or write the colliding key.
+    assert.throws(() => resolveRepo(hub, t.db), RepoIdentityError);
+    assert.throws(() => resolveRepoArg(undefined, hub, t.db), RepoIdentityError);
+
+    // Its owner moves the rows from the GitLab checkout; the mark clears and the key is free.
+    const state = createInspectorState(null);
+    const run = (workspace: string, line: string) => runInspectorCommand(t.db, state, line, { workspace }).lines.join("\n");
+    run(lab, "legacy adopt github.com/acme/app");
+    assert.match(run(lab, "y"), /Adopted 1 memory/);
+    assert.equal(count(t.db, "gitlab.com/github.com/acme/app"), 1);
+    assert.equal(resolveRepo(hub, t.db).canonical, "github.com/acme/app");
+    assert.equal(count(t.db, "github.com/acme/app"), 0, "the GitHub repository sees none of the GitLab rows");
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
+});
+
+test("a repository can explicitly claim older rows stored under its own key", { skip }, () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    insertMemory(t.db, "github.com/acme/app", "Older row under this exact key");
+    t.db.prepare("INSERT INTO legacy_repo_keys (key, recorded_at) VALUES ('github.com/acme/app', 1)").run();
+    const hub = checkout(s.dir, "hub", "https://github.com/acme/app.git");
+    const state = createInspectorState(null);
+    const run = (line: string) => runInspectorCommand(t.db, state, line, { workspace: hub }).lines.join("\n");
+    assert.match(run("legacy adopt github.com/acme/app --ids 1"), /claim it whole/);
+    assert.match(run("legacy adopt github.com/acme/app"), /Type y to adopt/);
+    assert.match(run("y"), /Adopted 1 memory/);
+    assert.equal(resolveRepo(hub, t.db).canonical, "github.com/acme/app");
+    assert.equal(isLegacyRepoKey(t.db, "github.com/acme/app"), false);
+    assert.equal(count(t.db, "github.com/acme/app"), 1);
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
 });
 
 test("local and malformed remotes are not remote identities", () => {

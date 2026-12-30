@@ -126,8 +126,16 @@ export function previewAdopt(
   ids?: number[],
 ): AdoptPreview | string {
   if (!from || !to) return "A source key and a destination repository are required.";
-  if (from === to) return "The source key is the current repository; nothing to adopt.";
   const selected = parseIds(ids);
+  if (from === to) {
+    // The current key itself is marked legacy: an earlier release stored rows
+    // under this exact string that may belong to another repository. Adopting
+    // it whole is the explicit claim that they belong here; to keep only some,
+    // first move the others from their own checkout.
+    const marked = Boolean(db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(from));
+    if (!marked) return "The source key is the current repository; nothing to adopt.";
+    if (selected) return `"${terminalSafe(from)}" is this repository's own key: claim it whole, or move the rows that are not yours from their own checkout first.`;
+  }
 
   let rows = db
     .prepare("SELECT rowid AS row_id, id, type, note, valid_to FROM memories WHERE repo = ? ORDER BY rowid")
@@ -252,9 +260,14 @@ export function adoptLegacy(
     }
     db.prepare("INSERT OR IGNORE INTO repo_aliases (alias, canonical, created_at) VALUES (?, ?, ?)").run(to, to, now);
     // The destination is a current repository key: adopting legacy rows into
-    // it never makes it legacy. The source keeps its legacy mark, so any rows
-    // left under it (a selective adoption) stay hidden from agents.
+    // it never makes it legacy. The source keeps its mark while rows remain
+    // under it (a selective adoption), so they stay hidden from agents; once
+    // it is empty the mark is cleared, so a repository whose key equals it can
+    // use it again.
     db.prepare("DELETE FROM legacy_repo_keys WHERE key = ?").run(to);
+    if (!db.prepare("SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1").get(from, from)) {
+      db.prepare("DELETE FROM legacy_repo_keys WHERE key = ?").run(from);
+    }
     return { status: "adopted", preview, proposalsMoved, edgesTombstoned };
   });
 

@@ -448,7 +448,7 @@ const CLI_STEPS = [
     setup: (ctx) => {
       for (const id of ["docsdup0000000000001", "docsdup0000000000002"]) {
         ctx.db(
-          `INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('${id}', 'acme/storefront', 'general', 'Run the linter before every commit', '[]', 1, 1, 0, '{}', 'run the linter before every commit')`,
+          `INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('${id}', 'github.com/acme/storefront', 'general', 'Run the linter before every commit', '[]', 1, 1, 0, '{}', 'run the linter before every commit')`,
         );
       }
     },

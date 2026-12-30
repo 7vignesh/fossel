@@ -56,7 +56,8 @@ export interface ParsedGitRemote {
  * The repository path of a remote, or null when it is not a usable identity.
  * Leading and trailing slashes and one `.git` suffix are dropped. Empty,
  * `.`/`..`, backslash and control-character segments are refused. `~` is
- * reserved for local keys and is stored percent-encoded.
+ * reserved for local keys, so it is stored percent-encoded; `%` is encoded
+ * first, so a literal `a%7Eb` and `a~b` stay two keys.
  */
 function remotePath(raw: string): string | null {
   const path = raw.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
@@ -65,7 +66,7 @@ function remotePath(raw: string): string | null {
   if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || /[\\\x00-\x1f\x7f]/.test(segment))) {
     return null;
   }
-  return segments.map((segment) => segment.replace(/~/g, "%7E")).join("/");
+  return segments.map((segment) => segment.replace(/%/g, "%25").replace(/~/g, "%7E")).join("/");
 }
 
 /**
@@ -380,6 +381,21 @@ export function resolveRepo(
   options: { gitEnv?: NodeJS.ProcessEnv; persistAliases?: boolean } = {},
 ): ResolvedRepo {
   const { canonical, label, displayName, legacyKey, source, gitRemote, folder } = canonicalRepoName(cwd, options);
+
+  // An older release could have stored another repository's rows under this
+  // exact string (`gitlab.com/github.com/acme/app` was keyed
+  // `github.com/acme/app`). While such rows remain, the key is not this
+  // repository's alone, so nothing is read or written under it until a person
+  // reviews them with `fossel inspect legacy`: moving them out from their own
+  // checkout, or `legacy adopt <this key>` to claim them, clears the mark.
+  if (
+    db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(canonical) &&
+    hasStoredRows(db, canonical)
+  ) {
+    throw new RepoIdentityError(
+      `Repository key "${safeKey(canonical)}" holds memories saved by an earlier Fossel release that may belong to another repository, so it is not used until they are reviewed. Ask the user to run \`fossel inspect legacy show ${safeKey(canonical)}\`, then claim them with \`fossel inspect legacy adopt ${safeKey(canonical)}\` or move them from the checkout they belong to.`,
+    );
+  }
 
   if (options.persistAliases !== false) {
     upsertAlias(db, canonical, canonical);
