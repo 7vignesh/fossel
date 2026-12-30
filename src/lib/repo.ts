@@ -13,6 +13,8 @@ export interface ResolvedRepo {
   displayName: string;
   /** Basename of the working directory, when the key was resolved from one. */
   folder?: string;
+  /** The key an earlier release used, when the key was resolved from a working directory. */
+  legacyKey?: string;
   cwd: string;
   gitRemote: string | null;
   source: "git-remote" | "local-git" | "directory" | "alias" | "input";
@@ -30,59 +32,102 @@ interface AliasRow {
   canonical: string;
 }
 
-const REMOTE_PATTERNS: Array<RegExp> = [
-  // git@github.com:owner/repo.git, git@gitlab.com:group/sub/repo.git
-  /^[^@\s]+@([^:]+):([^\s]+?)(?:\.git)?$/,
-  // ssh://git@github.com/owner/repo.git
-  /^ssh:\/\/[^@/]+@([^/]+)\/([^\s]+?)(?:\.git)?$/,
-  // https://github.com/owner/repo.git, http://gitlab.com/group/sub/repo
-  /^https?:\/\/(?:[^@/]+@)?([^/]+)\/([^\s]+?)(?:\.git)?$/,
-  // git://github.com/owner/repo.git
-  /^git:\/\/([^/]+)\/([^\s]+?)(?:\.git)?$/,
-];
+/**
+ * A host as it may appear in a key: a DNS name or SSH config alias (letters,
+ * digits, `.`, `-`, `_`) or a bracketed IPv6 literal. Anything else is not a
+ * usable identity.
+ */
+const HOST_PATTERN = /^(?:\[[0-9a-f:.]+\]|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9_])?)$/i;
+
+/** Default port per URL scheme; a remote on its scheme's default port omits it. */
+const DEFAULT_PORTS: Record<string, string> = { ssh: "22", git: "9418", http: "80", https: "443" };
+const SCHEME_ALIASES: Record<string, string> = { "git+ssh": "ssh", "ssh+git": "ssh" };
 
 export interface ParsedGitRemote {
-  /** Lower-cased host. */
+  /** Lower-cased host, IPv6 literals in brackets. */
   host: string;
-  /** `owner/repo`, `group/sub/repo`, or a single segment for host-root remotes. */
+  /** Non-default port, or null. */
+  port: string | null;
+  /** `owner/repo`, `group/sub/repo`, or one segment; case and spelling kept. */
   path: string;
 }
 
-/** Parse a git remote URL into host and path. Returns null when it cannot be parsed. */
-export function parseGitRemote(remoteUrl: string): ParsedGitRemote | null {
-  const trimmed = remoteUrl.trim();
-  if (!trimmed) {
+/**
+ * The repository path of a remote, or null when it is not a usable identity.
+ * Leading and trailing slashes and one `.git` suffix are dropped. Empty,
+ * `.`/`..`, backslash and control-character segments are refused. `~` is
+ * reserved for local keys and is stored percent-encoded.
+ */
+function remotePath(raw: string): string | null {
+  const path = raw.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+  if (!path) return null;
+  const segments = path.split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || /[\\\x00-\x1f\x7f]/.test(segment))) {
     return null;
   }
-
-  for (const pattern of REMOTE_PATTERNS) {
-    const match = pattern.exec(trimmed);
-    if (!match) {
-      continue;
-    }
-
-    const path = match[2]
-      ?.replace(/^\/+/, "")
-      .replace(/\\/g, "/")
-      .replace(/\.git$/i, "")
-      .replace(/\/+$/, "");
-
-    if (!path) {
-      continue;
-    }
-
-    return { host: (match[1] ?? "").toLowerCase(), path };
-  }
-
-  return null;
+  return segments.map((segment) => segment.replace(/~/g, "%7E")).join("/");
 }
 
 /**
- * Normalize a git remote URL to "owner/repo" (or "group/sub/repo" for nested
- * GitLab paths). Returns null when the URL cannot be parsed.
+ * Parse a git remote into host, port and path. Recognized forms: `scheme://`
+ * URLs for ssh (also `git+ssh`, `ssh+git`), git, http and https, and the
+ * scp-like `[user@]host:path`. User names and credentials are discarded.
+ * Local paths, `file://` remotes and anything malformed return null, so the
+ * caller falls back to the physical repository identity.
+ */
+export function parseGitRemote(remoteUrl: string): ParsedGitRemote | null {
+  const trimmed = remoteUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(trimmed)?.[1]?.toLowerCase();
+  if (scheme) {
+    const kind = SCHEME_ALIASES[scheme] ?? scheme;
+    if (!(kind in DEFAULT_PORTS)) return null;
+    const rest = trimmed.slice(scheme.length + 3);
+    let url: URL;
+    try {
+      // Parsed as https so every scheme gets the same host and port rules.
+      url = new URL(`https://${rest}`);
+    } catch {
+      return null;
+    }
+    if (!HOST_PATTERN.test(url.hostname) || url.search || url.hash) return null;
+    // The path is read from the original text: `new URL` would resolve `..`
+    // and collapse it into a different repository.
+    const slash = rest.indexOf("/");
+    if (slash === -1) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rest.slice(slash));
+    } catch {
+      return null;
+    }
+    const path = remotePath(decoded);
+    if (!path) return null;
+    // `new URL` drops 443 for https; read the port from the original text.
+    const port = /^[^/]*?:(\d+)(?:\/|$)/.exec(rest.replace(/^[^@/]*@/, ""))?.[1] ?? null;
+    const significant = port && String(Number(port)) !== DEFAULT_PORTS[kind] ? String(Number(port)) : null;
+    return { host: url.hostname.toLowerCase(), port: significant, path };
+  }
+
+  // scp-like: `[user@]host:path`. A one-letter "host" is a Windows drive
+  // (`C:\repo`, `C:/repo`), and a `/` before the colon makes it a local path.
+  const scp = /^(?:[^@/:]+@)?(\[[0-9a-f:.]+\]|[^@/:[\]]+):(.+)$/i.exec(trimmed);
+  if (!scp || scp[1].length < 2 || !HOST_PATTERN.test(scp[1])) return null;
+  const path = remotePath(scp[2]);
+  if (!path) return null;
+  return { host: scp[1].toLowerCase(), port: null, path };
+}
+
+/**
+ * The host-qualified repository key for a git remote: `host[:port]/path`, for
+ * example `github.com/acme/app`. SSH, HTTPS and git:// spellings of one
+ * repository give one key; hosts, non-default ports and path case stay
+ * distinct. Returns null when the remote is not a usable identity.
  */
 export function normalizeGitRemote(remoteUrl: string): string | null {
-  return parseGitRemote(remoteUrl)?.path ?? null;
+  const parsed = parseGitRemote(remoteUrl);
+  return parsed ? `${parsed.host}${parsed.port ? `:${parsed.port}` : ""}/${parsed.path}` : null;
 }
 
 function readGitRemote(cwd: string, env?: NodeJS.ProcessEnv): string | null {
@@ -177,12 +222,38 @@ function shortHash(input: string): string {
 }
 
 /**
- * True for keys the old folder-name fallback could have produced: no `/` (so
- * not `owner/repo`) and no `~` (so not a hashed local key). Rows under such a
- * key cannot be attributed to a checkout.
+ * True when the text before the first `/` reads as a host: it contains a `.`
+ * or a `:port`, is a bracketed IPv6 literal, or is `localhost`. Hosts without
+ * a dot (SSH config aliases such as `github-work`) are spelled like the first
+ * segment of an older key, so they are not recognized here; see isLegacyRepoKey.
  */
-export function isLegacyRepoKey(key: string): boolean {
-  return !key.includes("/") && !key.includes("~");
+function hasHostSegment(key: string): boolean {
+  const slash = key.indexOf("/");
+  if (slash <= 0 || slash === key.length - 1) return false;
+  const host = key.slice(0, slash);
+  return host.startsWith("[") || host.includes(".") || /:\d+$/.test(host) || host.toLowerCase() === "localhost";
+}
+
+/**
+ * True for keys that cannot be attributed to one repository: keys an earlier
+ * release wrote (bare folder names such as `proj`, host-less remote paths such
+ * as `acme/app`) and any key of that shape written since.
+ *
+ * - `name~hash` local keys are never legacy.
+ * - A key without a host-shaped first segment is legacy by shape.
+ * - A host-shaped key is legacy when it was stored before host-qualified keys
+ *   (recorded by migration 021, or imported from an older export), because an
+ *   older key such as `my.group/app` looks like a host. Everything else is a
+ *   current host-qualified key.
+ *
+ * A key on a dot-less host (an SSH alias such as `github-work/acme/app`) reads
+ * as legacy here, so another workspace naming it explicitly is refused rather
+ * than guessed; the workspace's own key always resolves.
+ */
+export function isLegacyRepoKey(db: Database.Database, key: string): boolean {
+  if (key.includes("~")) return false;
+  if (!hasHostSegment(key)) return true;
+  return Boolean(db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(key));
 }
 
 /** Readable part of a key: the text before `~<hash>`, or the last `/` segment. */
@@ -192,7 +263,7 @@ export function repoKeyLabel(key: string): string {
   return key.split("/").at(-1) ?? key;
 }
 
-function fetchAliases(db: Database.Database, canonical: string): string[] {
+export function fetchAliases(db: Database.Database, canonical: string): string[] {
   const rows = db
     .prepare("SELECT alias FROM repo_aliases WHERE canonical = ? ORDER BY alias")
     .all(canonical) as Array<{ alias: string }>;
@@ -200,7 +271,7 @@ function fetchAliases(db: Database.Database, canonical: string): string[] {
   // Bare names are legacy folder aliases: they no longer resolve, so they are not listed.
   return rows
     .map((row) => row.alias)
-    .filter((alias) => alias === canonical || alias.includes("/") || alias.includes("~"));
+    .filter((alias) => alias === canonical || !isLegacyRepoKey(db, alias));
 }
 
 /**
@@ -242,11 +313,17 @@ export interface CanonicalRepoName {
   /** Key-safe readable part of `canonical`. */
   label: string;
   /**
-   * Unsanitized display name: `owner/repo` for remote keys, else the main
-   * checkout's (or directory's) folder name exactly as on disk. Handoffs show
-   * this, as they did before physical repository keys.
+   * Unsanitized display name: the remote's repository path (`acme/app`) for
+   * remote keys, else the main checkout's (or directory's) folder name exactly
+   * as on disk. Handoffs show this, as they did before host-qualified keys.
    */
   displayName: string;
+  /**
+   * The key an earlier release stored this repository's memories under: the
+   * host-less remote path (`acme/app`, or `app` for a one-segment path) or the
+   * bare folder name. Used only for count-only notices; never resolved.
+   */
+  legacyKey: string;
   source: "git-remote" | "local-git" | "directory";
   gitRemote: string | null;
   folder: string;
@@ -255,14 +332,14 @@ export interface CanonicalRepoName {
 /**
  * The canonical repo key for a working directory, computed without touching
  * the database. Order of precedence:
- *   1. git remote with a multi-segment path -> `owner/repo`, unchanged from
- *      earlier releases. Linked worktrees share the main checkout's remote.
- *   2. git remote with a single-segment path -> `name~<12 hex of host/path>`.
- *      The bare `name` is indistinguishable from a legacy folder key, so it
- *      is never used.
- *   3. no usable remote -> `folder~<12 hex of the physical scope>`: the Git
- *      common directory (shared by worktrees and subdirectories) or, outside
- *      Git, the directory itself.
+ *   1. a usable `origin` remote -> `host[:port]/path` (normalizeGitRemote),
+ *      for example `github.com/acme/app`. Linked worktrees share the main
+ *      checkout's remote. Earlier releases dropped the host (`acme/app`);
+ *      rows under that key are legacy and are never resolved from here.
+ *   2. no usable remote (none, a local path, `file://`, malformed) ->
+ *      `folder~<12 hex of the physical scope>`: the Git common directory
+ *      (shared by worktrees and subdirectories) or, outside Git, the
+ *      directory itself.
  * Throws RepoIdentityError when the checkout cannot be verified.
  *
  * `gitEnv` overrides the environment Git runs with; by default it is inherited.
@@ -272,21 +349,11 @@ export function canonicalRepoName(
   options: { gitEnv?: NodeJS.ProcessEnv } = {},
 ): CanonicalRepoName {
   const gitRemote = readGitRemote(cwd, options.gitEnv);
-  const parsed = gitRemote ? parseGitRemote(gitRemote) : null;
+  const remoteKey = gitRemote ? normalizeGitRemote(gitRemote) : null;
   const folder = detectFolderName(cwd);
-  if (parsed) {
-    if (parsed.path.includes("/")) {
-      return { canonical: parsed.path, label: parsed.path, displayName: parsed.path, source: "git-remote", gitRemote, folder };
-    }
-    const label = sanitizeLabel(parsed.path);
-    return {
-      canonical: `${label}~${shortHash(`remote:${parsed.host}/${parsed.path}`)}`,
-      label,
-      displayName: parsed.path,
-      source: "git-remote",
-      gitRemote,
-      folder,
-    };
+  if (remoteKey) {
+    const path = remoteKey.slice(remoteKey.indexOf("/") + 1);
+    return { canonical: remoteKey, label: path, displayName: path, legacyKey: path, source: "git-remote", gitRemote, folder };
   }
   const located = physicalRepoScope(cwd, options.gitEnv);
   if (!located.ok) throw new RepoIdentityError(located.message);
@@ -296,6 +363,7 @@ export function canonicalRepoName(
     canonical: `${label}~${shortHash(located.scope.key)}`,
     label,
     displayName: name.length > 0 ? name : folder,
+    legacyKey: label,
     source: located.scope.kind === "git" ? "local-git" : "directory",
     gitRemote,
     folder,
@@ -311,7 +379,7 @@ export function resolveRepo(
   db: Database.Database,
   options: { gitEnv?: NodeJS.ProcessEnv; persistAliases?: boolean } = {},
 ): ResolvedRepo {
-  const { canonical, label, displayName, source, gitRemote, folder } = canonicalRepoName(cwd, options);
+  const { canonical, label, displayName, legacyKey, source, gitRemote, folder } = canonicalRepoName(cwd, options);
 
   if (options.persistAliases !== false) {
     upsertAlias(db, canonical, canonical);
@@ -322,6 +390,7 @@ export function resolveRepo(
     label,
     displayName,
     folder,
+    legacyKey,
     cwd,
     gitRemote,
     source,
@@ -342,21 +411,22 @@ function safeKey(key: string): string {
 }
 
 function legacyKeyMessage(key: string): string {
-  return `Repository key "${safeKey(key)}" is a legacy folder key. Its memories are not available to agents. Ask the user to review them with \`fossel inspect legacy\`.`;
+  return `Repository key "${safeKey(key)}" is a legacy key from an earlier Fossel release (a folder name or a remote path without its Git host). Its memories are not available to agents. Ask the user to review them with \`fossel inspect legacy\`.`;
 }
 
 /**
  * Resolve a caller-supplied repo string to its canonical form. When the input
  * is empty, fall back to the workspace-derived canonical key.
  *
- * - A bare name (no `/` or `~`) resolves only to the workspace itself, when it
- *   equals the workspace's folder or repository name. Any other bare name that
- *   holds stored rows is a legacy folder key and is refused, so an agent cannot
- *   reach legacy rows by naming them. Bare aliases are ignored.
- * - `owner/repo` and `name~hash` inputs resolve through an exact alias, or are
- *   their own key, as before. Tightening unknown explicit keys is tracked in
- *   #331 and is deliberately not part of the identity change.
- * - Nothing is aliased by name similarity.
+ * - A legacy-shaped name (a bare `proj` or a host-less `acme/app`, see
+ *   isLegacyRepoKey) resolves only to the workspace itself, when it equals the
+ *   workspace's folder name, repository name or repository path. Any other
+ *   such name that holds stored rows is refused, so an agent cannot reach
+ *   legacy rows by naming them. Aliases of these names are ignored.
+ * - Host-qualified (`github.com/acme/app`) and `name~hash` inputs resolve
+ *   through an exact alias, or are their own key.
+ * - Nothing is aliased by name similarity, and no legacy key is ever mapped to
+ *   a host.
  *
  * `trusted` is for callers that already hold a stored key (proposal approval):
  * it skips the legacy refusal.
@@ -374,16 +444,16 @@ export function resolveRepoArg(
     return resolveRepo(cwd, db, { persistAliases });
   }
 
-  if (isLegacyRepoKey(trimmed)) {
-    // Bare names are never resolved through aliases. One that names the
-    // workspace's own folder or repository means the workspace; one that holds
-    // stored rows is legacy data and is refused. An unused bare name stays its
-    // own key, as before; tightening that is tracked in #331.
+  if (isLegacyRepoKey(db, trimmed)) {
+    // Legacy-shaped names are never resolved through aliases. One that names
+    // the workspace (its folder name, repository name or host-less repository
+    // path, as earlier releases spelled it) means the workspace; one that holds
+    // stored rows is legacy data and is refused. An unused one stays its own
+    // key, as before; the #331 write boundary refuses writes to it.
     if (!options.trusted) {
       const workspace = resolveRepo(cwd, db, { persistAliases });
-      // The cwd folder name was an alias of the workspace in earlier releases,
-      // even when it differs from the remote's repository name.
       if (
+        trimmed === workspace.canonical ||
         trimmed === workspace.label ||
         trimmed === workspace.folder ||
         trimmed === repoKeyLabel(workspace.canonical)
@@ -394,7 +464,7 @@ export function resolveRepoArg(
     }
   } else {
     const aliasRow = lookupAlias(db, trimmed);
-    if (aliasRow && !isLegacyRepoKey(aliasRow.canonical)) {
+    if (aliasRow && !isLegacyRepoKey(db, aliasRow.canonical)) {
       return {
         canonical: aliasRow.canonical,
         label: repoKeyLabel(aliasRow.canonical),

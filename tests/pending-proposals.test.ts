@@ -10,7 +10,7 @@ import { closeDb, initDb } from "../src/db/client.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { recordAccess } from "../src/lib/access.js";
 import { fetchRepoContext } from "../src/lib/context.js";
-import { exportMemories } from "../src/lib/portability.js";
+import { EXPORT_VERSION, exportMemories } from "../src/lib/portability.js";
 import {
   MAX_PROPOSAL_NOTE_LENGTH,
   MAX_PROPOSAL_TAGS,
@@ -581,7 +581,7 @@ test("pending proposals stay out of recall, FTS, access tracking and exports", (
       .get(marker) as { n: number };
     assert.equal(ftsMatches.n, 0);
     const envelope = exportMemories(ctx.db);
-    assert.equal(envelope.version, 3);
+    assert.equal(envelope.version, EXPORT_VERSION);
     assert.equal(envelope.memories.length, 1);
     assert.equal(envelope.memories[0].note, liveNote);
     assert.ok(!JSON.stringify(envelope).includes(marker));

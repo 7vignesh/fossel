@@ -35,7 +35,7 @@ function extractMemoryId(message: string): string {
 }
 
 async function main(): Promise<void> {
-  const repo = "acme/storefront";
+  const repo = "github.com/acme/storefront";
   const client = new Client({
     name: "fossel-smoke-client",
     version: "0.1.0",
@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   // Id-based tools only reach the workspace repository, so the server runs in a
   // scratch checkout whose remote resolves to the `repo` key used below.
   const workspace = mkdtempSync(join(tmpdir(), "fossel-smoke-ws-"));
-  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${repo}.git`]]) {
+  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://${repo}.git`]]) {
     const git = spawnSync("git", args, { cwd: workspace, encoding: "utf8" });
     if (git.status !== 0) throw new Error(`git ${args[0]} failed: ${git.stderr}`);
   }

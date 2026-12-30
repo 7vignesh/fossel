@@ -560,6 +560,33 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    name: "021_add_legacy_repo_keys",
+    apply: (db) => {
+      // Repository keys became host-qualified (`github.com/acme/app`). Every
+      // key already holding data was written by an earlier release and cannot
+      // be attributed to one host, so it is recorded here as legacy, including
+      // older keys that happen to look host-qualified (`my.group/app`).
+      // Local `name~hash` keys keep their meaning and are not recorded. Rows
+      // are never re-keyed; `fossel inspect legacy adopt` moves them on request.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS legacy_repo_keys (
+          key TEXT PRIMARY KEY,
+          recorded_at INTEGER NOT NULL
+        );
+      `);
+      db.prepare(
+        `
+          INSERT OR IGNORE INTO legacy_repo_keys (key, recorded_at)
+          SELECT repo, ? FROM (
+            SELECT repo FROM memories
+            UNION SELECT repo FROM memory_proposals
+          )
+          WHERE instr(repo, '~') = 0
+        `,
+      ).run(Math.floor(Date.now() / 1000));
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

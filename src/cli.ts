@@ -63,7 +63,8 @@ import {
   parseHookPayload,
   runHook,
 } from "./lib/hook.js";
-import { isLegacyRepoKey, repoKeyLabel, resolveRepo } from "./lib/repo.js";
+import { repoKeyLabel, resolveRepo, type ResolvedRepo } from "./lib/repo.js";
+import { earlierKeysFor, keyKind } from "./lib/legacy.js";
 import { gatherHealthMetrics, gatherRepoStats } from "./lib/stats.js";
 import {
   createInspectorState,
@@ -146,12 +147,22 @@ interface SiblingRepo {
 
 /**
  * Stored keys that share this repository's name but are not its key: legacy
- * folder keys and same-named repositories. They are only ever suggested for
- * review. Nothing merges them: a shared name does not mean a shared project.
+ * keys (folder names, host-less remote paths from before host-qualified keys)
+ * and same-named repositories on other hosts or checkouts. They are only ever
+ * suggested for review. Nothing merges them: a shared name does not mean a
+ * shared project.
  */
-function findSameNameKeys(canonical: string): SiblingRepo[] {
+function findSameNameKeys(resolved: ResolvedRepo): SiblingRepo[] {
   const db = getDb();
+  const canonical = resolved.canonical;
   const label = repoKeyLabel(canonical);
+  // The repository's earlier key (`acme/app` for `github.com/acme/app`) shares
+  // its whole path, not only the last segment.
+  const earlier = new Set(
+    resolved.legacyKey === undefined
+      ? []
+      : earlierKeysFor(db, { canonical, legacyKey: resolved.legacyKey, folder: resolved.folder }),
+  );
   const rows = db
     .prepare(
       `
@@ -163,12 +174,16 @@ function findSameNameKeys(canonical: string): SiblingRepo[] {
     )
     .all(canonical) as Array<{ repo: string; count: number }>;
 
-  return rows.filter((row) => row.repo && repoKeyLabel(row.repo) === label);
+  return rows.filter((row) => row.repo && (earlier.has(row.repo) || repoKeyLabel(row.repo) === label));
 }
 
 function sameNameNotice(siblings: SiblingRepo[]): string {
+  const db = getDb();
   const summary = siblings
-    .map((row) => `${terminalSafe(row.repo)} (${row.count}${isLegacyRepoKey(row.repo) ? ", legacy folder key" : ""})`)
+    .map((row) => {
+      const kind = keyKind(db, row.repo);
+      return `${terminalSafe(row.repo)} (${row.count}${kind.startsWith("legacy") ? `, ${kind}` : ""})`;
+    })
     .join(", ");
   return `Other stored keys share this repository's name and are not shown here: ${summary}. If they belong to this repository, review and adopt them explicitly with \`fossel inspect legacy\`. Nothing is merged automatically.`;
 }
@@ -210,7 +225,7 @@ function runInit(options: {
   // FOSSEL_WORKSPACE for the same purpose; the CLI doesn't need it.
   const resolved = resolveRepo(process.cwd(), db);
   const writePolicy = resolveWritePolicy(process.cwd());
-  const sameName = findSameNameKeys(resolved.canonical);
+  const sameName = findSameNameKeys(resolved);
 
   const sampleAdded = ensureSampleMemoryIfEmpty(resolved.canonical);
 
@@ -441,7 +456,7 @@ function gatherDoctorReport(): DoctorReport {
     }
 
     // Same-name keys are information, not a fault: nothing is merged for them.
-    const sameName = findSameNameKeys(resolved.canonical);
+    const sameName = findSameNameKeys(resolved);
     if (sameName.length > 0) {
       lines.push(sameNameNotice(sameName));
     } else {

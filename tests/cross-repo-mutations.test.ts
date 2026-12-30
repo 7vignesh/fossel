@@ -19,10 +19,11 @@ import { registerSupersedeMemoryTool } from "../src/tools/supersede.js";
 import { registerUpdateMemoryTool } from "../src/tools/update.js";
 import { insertMemory } from "./helpers.js";
 
-// Distinct, non-colliding repositories (#331): the workspace is acme/alpha;
-// acme/beta is another repository in the same database.
-const ALPHA = "acme/alpha";
-const BETA = "acme/beta";
+// Distinct, non-colliding repositories (#331): the workspace is
+// github.com/acme/alpha; github.com/acme/beta is another repository in the
+// same database.
+const ALPHA = "github.com/acme/alpha";
+const BETA = "github.com/acme/beta";
 const skip = spawnSync("git", ["--version"]).status !== 0;
 
 interface Fixture {
@@ -38,7 +39,7 @@ async function fixture(): Promise<Fixture> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "fossel-331-")));
   const workspace = join(dir, "alpha");
   mkdirSync(workspace);
-  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${ALPHA}.git`]]) {
+  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://${ALPHA}.git`]]) {
     assert.equal(spawnSync("git", args, { cwd: workspace }).status, 0);
   }
   const dbPath = join(dir, "m.db");
@@ -126,18 +127,18 @@ test("explicit-repo writes to another repository are refused and change nothing"
     for (const [name, args] of [
       ["remember", { repo: BETA, note: "Beta uses blue-green deploys MUST_NOT_SAVE." }],
       ["remember", { repo: BETA, notes: ["Beta batch one MUST_NOT_SAVE.", "Beta batch two MUST_NOT_SAVE."] }],
-      ["remember", { repo: "acme/unknown-repo", note: "Unknown repo MUST_NOT_SAVE." }],
+      ["remember", { repo: "github.com/acme/unknown-repo", note: "Unknown repo MUST_NOT_SAVE." }],
       ["store_context", { repo: BETA, type: "convention", note: "Beta explicit store MUST_NOT_SAVE." }],
       ["dedupe_repo", { repo: BETA, apply: true }],
     ] as const) {
       const r = await f.call(name, args);
       assert.equal(r.isError, true, `${name} must be refused: ${r.text}`);
-      assert.match(r.text, /is not this workspace's repository \(acme\/alpha\)/, name);
+      assert.match(r.text, /is not this workspace's repository \(github\.com\/acme\/alpha\)/, name);
       assert.match(r.text, /acme\/(beta|unknown-repo)/, `${name} names the target repository`);
     }
     assert.deepEqual(memories(f), before, "no memory or merge was written");
     assert.deepEqual(aliasesOf(f, BETA), [], "no alias for the refused repository");
-    assert.deepEqual(aliasesOf(f, "acme/unknown-repo"), []);
+    assert.deepEqual(aliasesOf(f, "github.com/acme/unknown-repo"), []);
   } finally {
     await f.close();
   }

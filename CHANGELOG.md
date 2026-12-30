@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Breaking
+
+- **Host-qualified repository keys (#328).** A repository with a remote is now keyed `host[:port]/path` (`github.com/acme/app`, `gitlab.com/acme/app`, `git.internal.example:2222/acme/app`), GitHub included, instead of `acme/app`. The same `owner/repo` on different hosts no longer shares memories. SSH, HTTPS and `git://` spellings of one remote give one key; hosts, non-default ports and path case stay distinct; local, `file://` and malformed remotes use the physical `folder~hash` key. Every key stored before this release is recorded as legacy (migration 021) and stays hidden until adopted with `fossel inspect legacy adopt` from the owning checkout; nothing is re-keyed or attributed to a host automatically. `get_context` shows a count-only notice, agents naming an older key from another repository are refused, and export version 4 carries `legacy_keys` (older exports import as legacy). See "Upgrading to 4.0" in the README. Back up the database before adopting.
+
 ### Changed
 
 - **Repository identity (#327).** A repository without a usable remote is now keyed `folder~<12 hex>`, a hash of its physical location (the Git common directory, shared by linked worktrees and subdirectories; the directory itself outside Git). Unrelated repositories that share a folder name no longer share memories, hook recall or id-based deletes. Keys from an `owner/repo` remote are unchanged. A remote with a single path segment now gets `name~<hash>` instead of the bare name.

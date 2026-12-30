@@ -672,7 +672,7 @@ function reviewCliSetup() {
   const dir = mkdtempSync(join(tmpdir(), "fossel-proposal-checkout-"));
   const repoA = makeTrackedRepo(dir, "repo-a", "export const deployColor = 'red';\n");
   const repoB = makeTrackedRepo(dir, "repo-b", "export const deployColor = 'blue';\n");
-  // Remotes give the checkouts `acme/repo-a` and `acme/repo-b` keys.
+  // Remotes give the checkouts `github.com/acme/repo-a` and `github.com/acme/repo-b` keys.
   gitIn(repoA.dir, "remote", "add", "origin", "https://github.com/acme/repo-a.git");
   gitIn(repoB.dir, "remote", "add", "origin", "https://github.com/acme/repo-b.git");
   const dbPath = join(dir, "memory.db");
@@ -682,21 +682,21 @@ function reviewCliSetup() {
     submitPendingProposal(
       db,
       { note: "Repo A pending proposal for initial scope." },
-      { repo: "acme/repo-a", sourceClient: "codex" },
+      { repo: "github.com/acme/repo-a", sourceClient: "codex" },
     ),
   ).id;
   const proposalB = expectStored(
     submitPendingProposal(
       db,
       { note: "Deploy color is configured in src/config.ts for this service." },
-      { repo: "acme/repo-b", sourceClient: "codex" },
+      { repo: "github.com/acme/repo-b", sourceClient: "codex" },
     ),
   ).id;
   const proposalB2 = expectStored(
     submitPendingProposal(
       db,
       { note: "Deployment settings live in src/config.ts for the blue service." },
-      { repo: "acme/repo-b", sourceClient: "codex" },
+      { repo: "github.com/acme/repo-b", sourceClient: "codex" },
     ),
   ).id;
   db.close();
@@ -732,13 +732,13 @@ test("real CLI cross-checkout approval never records file refs from the review c
   try {
     const result = s.run(
       s.repoA.dir,
-      `repo acme/repo-b\napprove ${s.ids.proposalB}\ny\nquit\n`,
+      `repo github.com/acme/repo-b\napprove ${s.ids.proposalB}\ny\nquit\n`,
     );
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Approved proposal; saved memory/);
     const state = s.withDb((db) => {
       const memory = db
-        .prepare("SELECT rowid AS row_id, repo, note FROM memories WHERE repo = 'acme/repo-b'")
+        .prepare("SELECT rowid AS row_id, repo, note FROM memories WHERE repo = 'github.com/acme/repo-b'")
         .get() as { row_id: number; repo: string; note: string } | undefined;
       const refs = memory
         ? db
@@ -747,10 +747,10 @@ test("real CLI cross-checkout approval never records file refs from the review c
             )
             .all(memory.row_id)
         : [];
-      return { memory, refs, proposalStatus: getProposal(db, "acme/repo-b", s.ids.proposalB)?.status };
+      return { memory, refs, proposalStatus: getProposal(db, "github.com/acme/repo-b", s.ids.proposalB)?.status };
     });
     assert.equal(state.proposalStatus, "approved");
-    assert.equal(state.memory?.repo, "acme/repo-b");
+    assert.equal(state.memory?.repo, "github.com/acme/repo-b");
     assert.match(state.memory?.note ?? "", /src\/config\.ts/);
     assert.deepEqual(state.refs, [], "different checkout must not contribute file refs");
     assert.ok(
@@ -763,12 +763,12 @@ test("real CLI cross-checkout approval never records file refs from the review c
         submitPendingProposal(
           db,
           { note: "Unverifiable checkout fact mentions src/config.ts." },
-          { repo: "acme/repo-b", sourceClient: "codex" },
+          { repo: "github.com/acme/repo-b", sourceClient: "codex" },
         ),
       );
       const approved = approvePendingProposal(
         db,
-        "acme/repo-b",
+        "github.com/acme/repo-b",
         pending.id,
         join(s.dir, "does-not-exist"),
       );
@@ -779,7 +779,7 @@ test("real CLI cross-checkout approval never records file refs from the review c
         .all(approved.memoryRowId);
       return { refs, repo: (db.prepare("SELECT repo FROM memories WHERE rowid = ?").get(approved.memoryRowId) as { repo: string }).repo };
     });
-    assert.deepEqual(unverifiable, { refs: [], repo: "acme/repo-b" });
+    assert.deepEqual(unverifiable, { refs: [], repo: "github.com/acme/repo-b" });
   } finally {
     s.cleanup();
   }
@@ -797,7 +797,7 @@ test("real CLI approval without capture-checkout provenance records no file refs
     const state = s.withDb((db) => {
       const memory = db
         .prepare(
-          "SELECT rowid AS row_id, repo FROM memories WHERE repo = 'acme/repo-b' ORDER BY rowid DESC LIMIT 1",
+          "SELECT rowid AS row_id, repo FROM memories WHERE repo = 'github.com/acme/repo-b' ORDER BY rowid DESC LIMIT 1",
         )
         .get() as { row_id: number; repo: string } | undefined;
       const refs = memory
@@ -809,7 +809,7 @@ test("real CLI approval without capture-checkout provenance records no file refs
         : [];
       return { memory, refs };
     });
-    assert.equal(state.memory?.repo, "acme/repo-b");
+    assert.equal(state.memory?.repo, "github.com/acme/repo-b");
     // M2.2 cannot verify the capture checkout, even when reviewing from the
     // same path, so approval records no checkout-dependent refs.
     assert.deepEqual(state.refs, []);
@@ -819,7 +819,7 @@ test("real CLI approval without capture-checkout provenance records no file refs
 
     const defaultRememberRefs = s.withDb((db) => {
       const result = rememberNote(db, s.repoB.dir, {
-        repo: "acme/repo-b",
+        repo: "github.com/acme/repo-b",
         note: "Ordinary remember still tracks src/config.ts.",
         infer: false,
         sourceAgent: "codex",

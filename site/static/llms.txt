@@ -75,7 +75,7 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 ## Architecture
 
 - Storage: one SQLite file in WAL mode; append-only named migrations in `src/db/migrate.ts`.
-- Repo identity: canonical `owner/repo` from the git remote; without one, `folder~<12 hex>` from the physical repository (shared by linked worktrees and subdirectories, separate for unrelated same-named repos). Older bare folder-name memories are kept but hidden until adopted with `fossel inspect legacy`.
+- Repo identity: canonical `host[:port]/path` from the git remote (for example `github.com/acme/app`; the same `owner/repo` on two hosts gets two keys); without one, `folder~<12 hex>` from the physical repository (shared by linked worktrees and subdirectories, separate for unrelated same-named repos). Keys from before 4.0 (host-less `owner/repo` and bare folder names) are kept but hidden until adopted with `fossel inspect legacy`.
 - Retrieval: three-tier FTS5 (AND, then OR, then stemmed prefix), optional vector search, entity matches, combined with weighted Reciprocal Rank Fusion; pinned first, recent backfill.
 - Git-aware: memories record blob SHAs of files they mention; `get_context` flags memories whose files changed.
 - Supersession: outdated facts are tombstoned (`valid_to`), never silently deleted.

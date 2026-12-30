@@ -21,23 +21,11 @@ function folder(ctx: { dir: string }, name: string): string {
   return dir;
 }
 
-test("normalizeGitRemote handles common remote URL formats", () => {
-  assert.equal(
-    normalizeGitRemote("git@github.com:7vignesh/fossel.git"),
-    "7vignesh/fossel",
-  );
-  assert.equal(
-    normalizeGitRemote("https://github.com/7vignesh/fossel.git"),
-    "7vignesh/fossel",
-  );
-  assert.equal(
-    normalizeGitRemote("https://gitlab.com/group/sub/project"),
-    "group/sub/project",
-  );
-  assert.equal(
-    normalizeGitRemote("ssh://git@github.com/owner/repo.git"),
-    "owner/repo",
-  );
+test("normalizeGitRemote keys a remote by host and path", () => {
+  assert.equal(normalizeGitRemote("git@github.com:7vignesh/fossel.git"), "github.com/7vignesh/fossel");
+  assert.equal(normalizeGitRemote("https://github.com/7vignesh/fossel.git"), "github.com/7vignesh/fossel");
+  assert.equal(normalizeGitRemote("https://gitlab.com/group/sub/project"), "gitlab.com/group/sub/project");
+  assert.equal(normalizeGitRemote("ssh://git@github.com/owner/repo.git"), "github.com/owner/repo");
   assert.equal(normalizeGitRemote(""), null);
   assert.equal(normalizeGitRemote("not a remote"), null);
 });
@@ -84,7 +72,7 @@ test("resolveRepoArg keeps unrelated input as its own canonical", () => {
   }
 });
 
-test("normalizeGitRemote keeps a single-segment path, and parseGitRemote reports the host", () => {
-  assert.equal(normalizeGitRemote("https://git.example.com/app.git"), "app");
-  assert.deepEqual(parseGitRemote("git@GitLab.com:acme/app.git"), { host: "gitlab.com", path: "acme/app" });
+test("normalizeGitRemote keeps a single-segment path under its host, and parseGitRemote reports the parts", () => {
+  assert.equal(normalizeGitRemote("https://git.example.com/app.git"), "git.example.com/app");
+  assert.deepEqual(parseGitRemote("git@GitLab.com:acme/app.git"), { host: "gitlab.com", port: null, path: "acme/app" });
 });
