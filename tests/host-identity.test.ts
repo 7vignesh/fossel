@@ -146,6 +146,40 @@ test("deleting the last older row frees the key for new memories", { skip }, () 
   }
 });
 
+test("an import that commits after the mark is read keeps its rows protected", { skip }, () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    t.db.prepare("INSERT INTO legacy_repo_keys (key, recorded_at) VALUES ('github.com/acme/app', 1)").run();
+    const hub = checkout(s.dir, "hub", "https://github.com/acme/app.git");
+    // Another process (a second connection) commits a legacy row after this
+    // resolution has seen the mark and an empty key, just before the mark is
+    // cleared: the window a check-then-delete loses.
+    const other = new Database(join(t.dir, "memory.db"));
+    let imported = false;
+    const prepare = t.db.prepare.bind(t.db);
+    (t.db as unknown as { prepare: (sql: string) => Database.Statement }).prepare = (sql: string) => {
+      if (!imported && sql.startsWith("DELETE FROM legacy_repo_keys")) {
+        imported = true;
+        insertMemory(other, "github.com/acme/app", "Imported by another process");
+      }
+      return prepare(sql);
+    };
+    try {
+      assert.throws(() => resolveRepo(hub, t.db), RepoIdentityError);
+    } finally {
+      (t.db as unknown as { prepare: unknown }).prepare = prepare;
+      other.close();
+    }
+    assert.equal(imported, true);
+    assert.equal(isLegacyRepoKey(t.db, "github.com/acme/app"), true, "the imported rows keep their mark");
+    assert.throws(() => resolveRepo(hub, t.db), RepoIdentityError);
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
+});
+
 test("a repository can explicitly claim older rows stored under its own key", { skip }, () => {
   const s = scratch();
   const t = createTestDb();

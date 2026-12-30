@@ -389,15 +389,26 @@ export function resolveRepo(
   // reviews them with `fossel inspect legacy`: moving them out from their own
   // checkout, or `legacy adopt <this key>` to claim them, clears the mark.
   if (db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(canonical)) {
-    if (hasStoredRows(db, canonical)) {
+    // When every older row is gone (deleted or moved by hand) the mark no
+    // longer protects anything; it is cleared before this repository writes
+    // here, or its own first memory would lock the key again. The emptiness
+    // check and the clear are one statement, which SQLite runs atomically, so
+    // rows another process imports at the same moment keep their mark and
+    // this resolution is refused.
+    const cleared = db
+      .prepare(
+        `DELETE FROM legacy_repo_keys WHERE key = ?
+           AND NOT EXISTS (SELECT 1 FROM memories WHERE repo = ?)
+           AND NOT EXISTS (SELECT 1 FROM memory_proposals WHERE repo = ?)`,
+      )
+      .run(canonical, canonical, canonical).changes;
+    // Nothing deleted: either rows are present (refuse), or another process
+    // removed the mark first (an adoption), which leaves the key free.
+    if (cleared === 0 && db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(canonical)) {
       throw new RepoIdentityError(
         `Repository key "${safeKey(canonical)}" holds memories saved by an earlier Fossel release that may belong to another repository, so it is not used until they are reviewed. Ask the user to run \`fossel inspect legacy show ${safeKey(canonical)}\`, then claim them with \`fossel inspect legacy adopt ${safeKey(canonical)}\` or move them from the checkout they belong to.`,
       );
     }
-    // Every older row is gone (deleted or moved by hand), so the mark no
-    // longer protects anything. Clear it before this repository writes here;
-    // otherwise its own first memory would make the key unusable again.
-    db.prepare("DELETE FROM legacy_repo_keys WHERE key = ?").run(canonical);
   }
 
   if (options.persistAliases !== false) {
