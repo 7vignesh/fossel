@@ -22,6 +22,7 @@ import { registerRememberTool } from "../src/tools/remember.js";
 import { registerSearchMemoryTool } from "../src/tools/search.js";
 import { registerStoreContextTool } from "../src/tools/store.js";
 import { registerUpdateMemoryTool } from "../src/tools/update.js";
+import { resolveRepo } from "../src/lib/repo.js";
 import { createTestDb, insertMemory } from "./helpers.js";
 
 const REPO = "acme/app";
@@ -167,15 +168,15 @@ test("remember, store_context and update_memory enforce the write guard", async 
   const store = capture(registerStoreContextTool);
   const update = capture(registerUpdateMemoryTool);
 
-  const r = await remember({ note: PAYLOADS[7], repo: REPO });
+  const r = await remember({ note: PAYLOADS[7] });
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /not saved/);
 
-  const s = await store({ note: PAYLOADS[1], repo: REPO, type: "general" });
+  const s = await store({ note: PAYLOADS[1], type: "general" });
   assert.equal(s.isError, true);
   assert.match(s.content[0].text, /instruction-override/);
 
-  const rowId = insertMemory(db, REPO, "Plain note about the build.");
+  const rowId = insertMemory(db, resolveRepo(dir, db, { persistAliases: false }).canonical, "Plain note about the build.");
   const u = await update({ id: rowId, content: PAYLOADS[9] });
   assert.equal(u.isError, true);
   assert.equal(
@@ -183,7 +184,7 @@ test("remember, store_context and update_memory enforce the write guard", async 
     "Plain note about the build.",
   );
 
-  const good = await store({ note: BENIGN[2], repo: REPO, type: "convention" });
+  const good = await store({ note: BENIGN[2], type: "convention" });
   assert.ok(!good.isError, good.content[0].text);
 });
 
@@ -191,7 +192,6 @@ test("store_context redacts context-only credentials like remember does", async 
   const store = capture(registerStoreContextTool);
   const res = await store({
     note: "Set DATABASE_PASSWORD=Zx9!kQ2mLp7vR in the staging env",
-    repo: REPO,
     type: "general",
   });
   assert.ok(!res.isError, res.content[0].text);

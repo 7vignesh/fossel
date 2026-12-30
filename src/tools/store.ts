@@ -6,7 +6,7 @@ import { normalizeText } from "../lib/dedupe.js";
 import { unsafeNoteMessage } from "../lib/injection.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { recordEntities } from "../lib/entities.js";
-import { resolveRepoArg } from "../lib/repo.js";
+import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import { scrubSecrets } from "../lib/secrets.js";
 import { detectSourceAgent } from "../lib/source-agent.js";
 import { groundTemporalReferences } from "../lib/temporal.js";
@@ -27,7 +27,7 @@ const storeContextInputSchema = {
 
 export function registerStoreContextTool(server: McpServer): void {
   const description =
-    "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.";
+    "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. Saves to the workspace repository; an explicit repo argument must name that same repository, and any other repository is refused.";
   const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "direct");
   server.registerTool(
     "store_context",
@@ -62,7 +62,7 @@ export function registerStoreContextTool(server: McpServer): void {
           };
         }
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db);
+        const resolved = resolveWriteRepo(db, getWorkspaceRoot(), repo);
         // Ground relative dates so the memory stays meaningful over time.
         const note = groundTemporalReferences(scrubSecrets(rawNote).text);
         const now = Math.floor(Date.now() / 1000);

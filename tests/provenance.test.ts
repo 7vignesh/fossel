@@ -150,7 +150,7 @@ test("remember tool uses the MCP client name as provenance", async () => {
         handler = h;
       },
     } as unknown as McpServer);
-    await handler!({ repo: REPO, note: "Use pnpm, never npm, in this repo" });
+    await handler!({ note: "Use pnpm, never npm, in this repo" });
     const row = db.prepare("SELECT source_agent FROM memories").get() as { source_agent: string };
     assert.equal(row.source_agent, "claude-code");
   } finally {

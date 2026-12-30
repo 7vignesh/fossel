@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
-import { resolveRepo } from "../lib/repo.js";
+import { notFoundInRepo, workspaceRepoKey } from "../lib/repo-boundary.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
   resolveWritePolicy,
@@ -79,18 +79,15 @@ export function registerPinMemoryTool(server: McpServer): void {
       }
       try {
         const db = getDb();
-        const target = findMemoryByAnyId(
-          db,
-          id,
-          resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
-        );
+        const repo = workspaceRepoKey(db, getWorkspaceRoot());
+        const target = findMemoryByAnyId(db, id, repo);
         if (!target) {
           return {
             isError: true,
             content: [
               {
                 type: "text",
-                text: `Memory ${id} not found.`,
+                text: notFoundInRepo(id, repo),
               },
             ],
           };
@@ -103,7 +100,7 @@ export function registerPinMemoryTool(server: McpServer): void {
             content: [
               {
                 type: "text",
-                text: `Memory ${id} not found.`,
+                text: notFoundInRepo(id, repo),
               },
             ],
           };
@@ -165,18 +162,15 @@ export function registerUnpinMemoryTool(server: McpServer): void {
       }
       try {
         const db = getDb();
-        const target = findMemoryByAnyId(
-          db,
-          id,
-          resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
-        );
+        const repo = workspaceRepoKey(db, getWorkspaceRoot());
+        const target = findMemoryByAnyId(db, id, repo);
         if (!target) {
           return {
             isError: true,
             content: [
               {
                 type: "text",
-                text: `Memory ${id} not found.`,
+                text: notFoundInRepo(id, repo),
               },
             ],
           };
@@ -189,7 +183,7 @@ export function registerUnpinMemoryTool(server: McpServer): void {
             content: [
               {
                 type: "text",
-                text: `Memory ${id} not found.`,
+                text: notFoundInRepo(id, repo),
               },
             ],
           };

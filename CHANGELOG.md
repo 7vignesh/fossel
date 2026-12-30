@@ -7,6 +7,7 @@
 - `fossel init` and `fossel doctor --fix` no longer merge repository keys that share a name; they report them. `resolveRepoArg` no longer aliases a bare name to a repository by name similarity, and refuses an explicit bare name that holds older rows.
 - `delete_memory`, `update_memory`, `pin_memory`, `unpin_memory`, `supersede_memory` and `supersedes_id` only find memories in the workspace repository.
 - If Git cannot verify a checkout, MCP tools report it and hooks stay silent instead of falling back to the folder name.
+- **Agent writes stay in the workspace repository (#331).** `remember`, `store_context` and `dedupe_repo apply=true` refuse an explicit `repo` that is not the workspace repository, with an error naming both repositories, in every write policy. Id-based tools report a memory of another repository as "not found in repository <key>". Reads, `dedupe_repo` plans, `import_memories` and `fossel inspect` are unchanged.
 
 ## [3.5.0] - 2026-12-29 - Safer writes, more lifecycle clients and local diagnostics
 

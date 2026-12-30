@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { supersedeMemory } from "../lib/memory.js";
-import { resolveRepo } from "../lib/repo.js";
+import { notFoundInRepo, workspaceRepoKey } from "../lib/repo-boundary.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
   resolveWritePolicy,
@@ -52,8 +52,9 @@ export function registerSupersedeMemoryTool(server: McpServer): void {
       }
       try {
         const db = getDb();
+        const repo = workspaceRepoKey(db, getWorkspaceRoot());
         const result = supersedeMemory(db, {
-          repo: resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
+          repo,
           id,
           supersededBy: superseded_by,
           reason,
@@ -67,7 +68,12 @@ export function registerSupersedeMemoryTool(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: result.message,
+              text:
+                result.status === "not_found"
+                  ? notFoundInRepo(id, repo)
+                  : result.status === "replacement_not_found" && superseded_by !== undefined
+                    ? notFoundInRepo(superseded_by, repo)
+                    : result.message,
             },
           ],
         };

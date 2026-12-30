@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { REMEMBER_DESCRIPTION } from "../lib/agent-guidance.js";
+import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import type { MemoryIdInput } from "../lib/memory.js";
 import {
   rememberNote,
@@ -276,6 +277,12 @@ export function registerRememberTool(server: McpServer): void {
         const call = normalizeCall(args);
         const db = getDb();
         const workspace = getWorkspaceRoot();
+        // An explicit repo must name the workspace repository; checked once, before
+        // any item is saved. Items then save to the workspace itself: passing the
+        // key on would resolve it again and could follow an imported alias away.
+        if (args.repo !== undefined) {
+          resolveWriteRepo(db, workspace, args.repo, { persistAliases: false });
+        }
         const sourceAgent = detectSourceAgent(
           process.env,
           server.server?.getClientVersion()?.name,
@@ -284,7 +291,6 @@ export function registerRememberTool(server: McpServer): void {
         if (call.mode === "single") {
           const result = rememberNote(db, workspace, {
             ...call.item,
-            repo: args.repo,
             sourceAgent,
           });
           return {
@@ -302,7 +308,6 @@ export function registerRememberTool(server: McpServer): void {
           try {
             return rememberNote(db, workspace, {
               ...item,
-              repo: args.repo,
               sourceAgent,
             });
           } catch (error) {
