@@ -25,7 +25,7 @@ To set Fossel up for the user, from inside their repository:
 Default surface (five tools; set `FOSSEL_TOOLS=all` for all 20):
 
 - `get_context`: pinned, recent and query-matching memories for the current repo. Call at session start and before non-trivial work. Each memory carries a provenance tag such as `[claude-code · 8m ago]`, and the output starts with a receipt line such as `Loaded 5 memories (3 claude-code, 2 codex) · newest 8m ago`.
-- `search_memory`: full-text search, optionally across all repos.
+- `search_memory`: full-text search in the current repository; `allRepos: true` searches every repository (unadopted memories from an earlier release are left out).
 - `remember`: save one note or a batch of up to 50. Infers type and tags, grounds relative dates, merges near-duplicates, rejects secrets, accepts `supersedes_id`.
 - `supersede_memory`: retire an outdated memory (a tombstone, history kept), optionally pointing at its replacement.
 - `delete_memory`: remove a memory saved by mistake.

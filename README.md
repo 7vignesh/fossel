@@ -501,7 +501,7 @@ Every original tool is still available for power users. By default the server ex
 | `save_handoff` | Explicitly save where an unfinished task left off: a new [handoff](#fossel-handoff) (goal, current state, next step) for the workspace's repository. Create-only; it never replaces or clears one (enable with `FOSSEL_TOOLS=core,save_handoff` or `FOSSEL_TOOLS=all`) |
 | `store_context` | Store a memory in explicit form with `type`, `note`, and `tags` |
 | `get_context` | Retrieve relevant memories, pinned first then recent |
-| `search_memory` | FTS search across notes, optional repo filter |
+| `search_memory` | FTS search in the current repository; `repo` for another one, `allRepos: true` to search every repository (memories from an earlier release that are not yet adopted are left out) |
 | `pin_memory` / `unpin_memory` | Pin important memories to always appear first |
 | `delete_memory` | Delete by id |
 | `update_memory` | Edit an existing memory by id |
