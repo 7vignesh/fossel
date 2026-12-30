@@ -1,7 +1,7 @@
 {
   "name": "fossel-git-drift-v1",
   "description": "Git-aware drift fixtures (#31). Each memory references one file and declares the drift state that file should be in at read time: 'unchanged' (committed, untouched), 'committed-change' (content changed in a later commit), 'working-tree-dirty' (edited but not committed), or 'deleted' (removed and committed). The harness builds a scratch git repo deterministically from `files`, records file refs for every memory, then applies each memory's drift state, so findStaleFileRefs can be scored without any dependency on live repo state. Queries point at the memories whose files drifted, which is the signal #30 (drift-aware ranking) will use. The 'contested' queries add lexical interference: two memories match a shared query near-equally but differ in drift state, so a drift-aware ranking change has measurable headroom (the per-state queries are 1:1 with memories and already saturate FTS at 1.0).",
-  "repo": "acme/driftlab",
+  "repo": "github.com/acme/driftlab",
   "files": {
     "src/auth/jwt.ts": "export function verifyJwt(token: string) {\n  return decode(token);\n}\n",
     "src/auth/rbac.ts": "export function canAccess(user: User, resource: string) {\n  return user.roles.includes(resource);\n}\n",

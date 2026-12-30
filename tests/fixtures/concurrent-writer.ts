@@ -11,7 +11,7 @@ let failures = 0;
 for (let i = 0; i < Number(countRaw); i += 1) {
   try {
     const r = rememberNote(db, process.cwd(), {
-      repo: "acme/concurrency",
+      repo: "github.com/acme/concurrency",
       note: `Writer ${label} lesson ${i}: module ${label}${i} needs flag ${i * 7919} enabled.`,
       infer: false,
     });

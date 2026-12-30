@@ -943,7 +943,7 @@ test("get_context traces selection with mcp delivery status and unchanged output
   const inserted = insertMemory(db.db, repoKey(repo, cleanEnv()), note);
   const stableId = assignStableId(inserted, safeId("ctx"));
   const crossNote = "Platypus workers use the other runbook CROSS_REPO_TRACE_NOTE.";
-  const crossInserted = insertMemory(db.db, "other/repo", crossNote);
+  const crossInserted = insertMemory(db.db, "github.com/other/repo", crossNote);
   const crossStableId = assignStableId(crossInserted, safeId("cross"));
   const traceDir = join(dir, "mcp-traces");
   const transport = new StdioClientTransport({
@@ -971,7 +971,7 @@ test("get_context traces selection with mcp delivery status and unchanged output
 
     const crossResult = await client.callTool({
       name: "get_context",
-      arguments: { repo: "other/repo", query: "platypus", limit: 5 },
+      arguments: { repo: "github.com/other/repo", query: "platypus", limit: 5 },
     });
     const crossText = ((crossResult.content ?? []) as Array<{ text?: string }>).map((part) => part.text ?? "").join("\n");
     assert.match(crossText, /CROSS_REPO_TRACE_NOTE/);
@@ -1003,7 +1003,7 @@ test("get_context traces selection with mcp delivery status and unchanged output
   assert.equal(raw.includes(repo), false);
   assert.equal(raw.includes(crossStableId), false);
   assert.equal(raw.includes("CROSS_REPO_TRACE_NOTE"), false);
-  assert.equal(raw.includes("other/repo"), false);
+  assert.equal(raw.includes("github.com/other/repo"), false);
 });
 
 // --- CLI --------------------------------------------------------------------

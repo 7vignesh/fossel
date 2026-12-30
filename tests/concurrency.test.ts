@@ -41,7 +41,7 @@ test("concurrent processes writing the same database never fail with SQLITE_BUSY
     }
 
     const db = initDb(dbPath);
-    const count = (db.prepare("SELECT COUNT(*) AS c FROM memories WHERE repo = 'acme/concurrency'").get() as { c: number }).c;
+    const count = (db.prepare("SELECT COUNT(*) AS c FROM memories WHERE repo = 'github.com/acme/concurrency'").get() as { c: number }).c;
     assert.equal(count, writers * perWriter);
     assert.equal(db.pragma("journal_mode", { simple: true }), "wal");
     assert.ok((db.pragma("busy_timeout", { simple: true }) as number) >= 5000);
