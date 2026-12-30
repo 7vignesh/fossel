@@ -274,9 +274,9 @@ const MCP_STEPS = [
   },
   {
     id: "search-memory-no-match",
-    title: "With no repo argument, search_memory searches every repo and reports no match plainly.",
+    title: "With allRepos: true, search_memory searches every repository and reports no match plainly.",
     tool: "search_memory",
-    args: { query: "kubernetes" },
+    args: { query: "kubernetes", allRepos: true },
   },
   {
     id: "search-memory-fallback",

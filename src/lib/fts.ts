@@ -125,8 +125,26 @@ function runMatch(
   expression: string,
   repo: string | undefined,
   limit: number,
+  repos?: string[],
 ): FtsRow[] {
   try {
+    if (repos && !repo) {
+      // Restricted to the listed keys inside the query, so excluded rows never
+      // use up the limit.
+      return db
+        .prepare(
+          `
+            SELECT m.rowid AS row_id, m.id, m.repo, m.type, m.note, m.tags,
+                   m.created_at, m.updated_at, m.pinned, bm25(memories_fts) AS rank
+            FROM memories_fts
+            JOIN memories AS m ON m.rowid = memories_fts.rowid
+            WHERE memories_fts MATCH ? AND m.repo IN (SELECT value FROM json_each(?)) AND m.valid_to IS NULL
+            ORDER BY rank
+            LIMIT ?
+          `,
+        )
+        .all(expression, JSON.stringify(repos), limit) as FtsRow[];
+    }
     if (repo) {
       return db
         .prepare(
@@ -179,6 +197,8 @@ export interface FtsSearchResult {
 
 export interface FtsSearchOptions {
   repo?: string;
+  /** Search only these repository keys (ignored when `repo` is set). */
+  repos?: string[];
   limit: number;
 }
 
@@ -227,7 +247,7 @@ export function searchFts(
 
   const andExpression = buildMatchExpression(tokens, "AND");
   if (andExpression) {
-    rows = runMatch(db, andExpression, options.repo, options.limit);
+    rows = runMatch(db, andExpression, options.repo, options.limit, options.repos);
     if (rows.length > 0) {
       matched = "AND";
       for (const row of rows) tiers.set(row.row_id, "AND");
@@ -237,7 +257,7 @@ export function searchFts(
   if (rows.length === 0 && tokens.length > 1) {
     const orExpression = buildMatchExpression(tokens, "OR");
     if (orExpression) {
-      rows = runMatch(db, orExpression, options.repo, options.limit);
+      rows = runMatch(db, orExpression, options.repo, options.limit, options.repos);
       if (rows.length > 0) {
         matched = "OR";
         for (const row of rows) tiers.set(row.row_id, "OR");
@@ -256,6 +276,7 @@ export function searchFts(
         prefixExpression,
         options.repo,
         options.limit,
+        options.repos,
       ).filter((row) => !seen.has(row.row_id));
       if (extra.length > 0) {
         rows = [...rows, ...extra].slice(0, options.limit);

@@ -6,7 +6,7 @@ import { embeddingsEnabled } from "../lib/embeddings.js";
 import { searchFts } from "../lib/fts.js";
 import { recordAccess } from "../lib/access.js";
 import { capResponseText, displayQuery, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
-import { resolveRepoArg } from "../lib/repo.js";
+import { isLegacyRepoKey, resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { vectorSearch } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -22,6 +22,7 @@ interface SearchRow extends MemoryRecord {
 const searchMemoryInputSchema = {
   query: z.string().trim().min(1, "query is required"),
   repo: z.string().trim().min(1).optional(),
+  allRepos: z.boolean().default(false),
   limit: z.number().int().positive().max(50).default(5),
   tags: z.array(z.string().trim().min(1)).optional(),
   tagMatch: z.enum(["and", "or"]).default("or"),
@@ -43,7 +44,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
     "search_memory",
     {
       description:
-        "Search memories when the user asks what Fossel remembers about a specific topic, or when you need a targeted lookup by keywords or tags rather than the broader get_context brief. Uses full-text search with optional repository and tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
+        "Search memories when the user asks what Fossel remembers about a specific topic, or when you need a targeted lookup by keywords or tags rather than the broader get_context brief. Searches the current workspace repository by default; pass `repo` for another repository, or `allRepos: true` only when the user asks to search across all their repositories (memories saved by an earlier release and not yet adopted are never included). Uses full-text search with optional tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
       inputSchema: searchMemoryInputSchema,
       annotations: {
         readOnlyHint: true,
@@ -52,16 +53,31 @@ export function registerSearchMemoryTool(server: McpServer): void {
         openWorldHint: false,
       },
     },
-    async ({ query, repo, limit, tags, tagMatch }) => {
+    async ({ query, repo, allRepos, limit, tags, tagMatch }) => {
       try {
+        if (allRepos && repo) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Pass either `repo` or `allRepos: true`, not both." }],
+          };
+        }
         const db = getDb();
         const workspace = getWorkspaceRoot();
         const policy = resolveWritePolicy(workspace);
         const bookkeeping = policyAllowsBookkeeping(policy);
-        const resolvedRepo = repo
-          ? resolveRepoArg(repo, workspace, db, {
+        // Default: the workspace repository, resolved like get_context (an
+        // unverifiable checkout is an error, never a database-wide search).
+        // Cross-repository search is explicit and leaves out legacy keys,
+        // which cannot be attributed to one repository.
+        const resolvedRepo = allRepos
+          ? undefined
+          : resolveRepoArg(repo, workspace, db, {
               persistAliases: bookkeeping,
-            }).canonical
+            }).canonical;
+        const searchRepos = allRepos
+          ? (db.prepare("SELECT DISTINCT repo FROM memories WHERE valid_to IS NULL").all() as { repo: string }[])
+              .map((row) => row.repo)
+              .filter((key) => !isLegacyRepoKey(db, key))
           : undefined;
 
         const shownQuery = displayQuery(query);
@@ -77,6 +93,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
         // Narrow AND first, broadening to OR only when AND finds nothing.
         let rows: SearchRow[] = searchFts(db, query, {
           repo: resolvedRepo,
+          repos: searchRepos,
           limit: fetchLimit,
         }).rows.filter(tagFilter);
 
@@ -122,7 +139,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
                 text: capResponseText(
                   resolvedRepo
                     ? `No memories matched "${shownQuery}" in ${resolvedRepo}.`
-                    : `No memories matched "${shownQuery}".`,
+                    : `No memories matched "${shownQuery}" in any repository.`,
                 ),
               },
             ],
@@ -131,7 +148,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
 
         const header = usedFallback
           ? `No exact match for "${shownQuery}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}; showing recent + pinned context:`
-          : `Search results for "${shownQuery}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}:`;
+          : `Search results for "${shownQuery}" ${resolvedRepo ? `in ${resolvedRepo}` : "across all repositories"}:`;
         const fitted = fitRowsToBudget(
           withDisplayNotes(rows),
           (shown) =>

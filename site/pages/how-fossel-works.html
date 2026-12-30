@@ -66,7 +66,7 @@
 <p>In text format, a search match is labelled <code>[match]</code>. A memory without that label was added as pinned or recent context.</p>
 
 <h3>What <code>search_memory</code> does differently</h3>
-<p>It runs the same FTS5 search, then falls back in order: vector search (only if embeddings are on and a repo is known), then pinned and recent memories for the repo. The fallback is only available when a <code>repo</code> is passed, and the result says so in its first line.</p>
+<p>It searches the current repository unless you pass <code>repo</code> for another one, or <code>allRepos: true</code> to search every repository. Memories saved by an earlier release and not yet adopted are never included. It runs the same FTS5 search, then falls back in order: vector search (only if embeddings are on), then pinned and recent memories for the repo. Neither fallback runs for an <code>allRepos</code> search, and the result says which one was used in its first line.</p>
 <tool-example step="search-memory-no-match"></tool-example>
 <tool-example step="search-memory-fallback"></tool-example>
 

@@ -490,7 +490,7 @@
     },
     {
       "name": "search_memory",
-      "description": "Search memories when the user asks what Fossel remembers about a specific topic, or when you need a targeted lookup by keywords or tags rather than the broader get_context brief. Uses full-text search with optional repository and tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
+      "description": "Search memories when the user asks what Fossel remembers about a specific topic, or when you need a targeted lookup by keywords or tags rather than the broader get_context brief. Searches the current workspace repository by default; pass `repo` for another repository, or `allRepos: true` only when the user asks to search across all their repositories (memories saved by an earlier release and not yet adopted are never included). Uses full-text search with optional tag filtering (tagMatch 'or' keeps any listed tag, 'and' requires all). Falls back to recent + pinned context when the query has no exact matches.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -501,6 +501,10 @@
           "repo": {
             "type": "string",
             "minLength": 1
+          },
+          "allRepos": {
+            "default": false,
+            "type": "boolean"
           },
           "limit": {
             "default": 5,

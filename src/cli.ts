@@ -272,7 +272,7 @@ function runInit(options: {
 
   console.log("Quick usage in chat:");
   console.log("  get_context        — pinned + recent + matching memories");
-  console.log("  search_memory      — full-text search across memories");
+  console.log("  search_memory      — full-text search in this repository (allRepos for all)");
   console.log("  remember           — natural-language save, one note or a batch");
   console.log("  supersede_memory   — retire an outdated memory, keep its history");
   console.log("  delete_memory      — remove a memory saved by mistake");
