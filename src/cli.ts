@@ -1133,7 +1133,11 @@ async function runInspect(args: string[] = []): Promise<void> {
   // lines, so a confirmation can follow on the terminal or on piped input.
   if (args.length > 0) {
     // Keep shell argument boundaries: a key such as "My Project" stays one word.
-    const line = args.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg)).join(" ");
+    // Quote any word the inspector's splitter would change (whitespace, quote,
+    // backslash), escaping backslashes first so the round trip is exact.
+    const line = args
+      .map((arg) => (/[\s"\\]/.test(arg) ? `"${arg.replace(/[\\"]/g, "\\$&")}"` : arg))
+      .join(" ");
     print(runInspectorCommand(db, state, line, { color, workspace: process.cwd() }).lines);
   }
   prompt();

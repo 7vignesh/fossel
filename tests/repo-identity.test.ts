@@ -631,6 +631,33 @@ test("fossel inspect legacy keeps a spaced key as one argument", { skip }, () =>
   }
 });
 
+test("fossel inspect legacy round-trips backslashes and quotes in a key exactly", { skip }, () => {
+  const s = scratch();
+  try {
+    const workspace = makeRepo(s.dir, "escapes");
+    const dbPath = join(s.dir, "memory.db");
+    const seed = new Database(dbPath);
+    runMigrations(seed);
+    const keys = ['C:\\old proj', 'say "hi" now', "a\\b"];
+    keys.forEach((key, i) => insertMemory(seed, key, `ESCAPE_NOTE_${i}`));
+    seed.close();
+    const cli = join(process.cwd(), "src", "cli.ts");
+    const tsx = join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
+    keys.forEach((key, i) => {
+      const r = spawnSync(process.execPath, [tsx, cli, "inspect", "legacy", "show", key], {
+        cwd: workspace,
+        env: { ...process.env, FOSSEL_DB_PATH: dbPath },
+        input: "quit\n",
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, new RegExp(`ESCAPE_NOTE_${i}`), key);
+    });
+  } finally {
+    s.cleanup();
+  }
+});
+
 test("the legacy notice counts only the matching key's live rows", () => {
   const t = createTestDb();
   try {
