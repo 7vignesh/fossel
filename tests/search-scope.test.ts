@@ -49,6 +49,10 @@ function seed() {
   insertMemory(db, "github.com/acme/other", "Other repo: the queue retries webhooks five times.");
   // Host-less legacy key: ambiguous between hosts, never searchable by agents.
   insertMemory(db, "acme/app", "Legacy: the queue retries webhooks from an older release.");
+  // A host-shaped key recorded as legacy (an older release's key, or an older
+  // export): only the legacy_repo_keys mark tells it apart from a current key.
+  insertMemory(db, "github.com/acme/old", "Legacy marked: the queue retries webhooks under an older key.");
+  db.prepare("INSERT INTO legacy_repo_keys (key, recorded_at) VALUES (?, ?)").run("github.com/acme/old", 0);
   return own;
 }
 
@@ -84,11 +88,12 @@ test("allRepos: true searches every current repository but never legacy keys", a
   assert.match(text, /across all repositories/);
   assert.match(text, /Own repo/);
   assert.match(text, /\[github\.com\/acme\/other\] .*\n.*Other repo/);
-  assert.doesNotMatch(text, /Legacy:/);
+  assert.doesNotMatch(text, /Legacy:|Legacy marked:/);
   // Legacy rows never use up the limit: with limit 2, both current rows still come back.
   const two = (await handler()({ query: "queue retries webhooks", allRepos: true, limit: 2 })).content[0]!.text;
   assert.match(two, /Own repo/);
   assert.match(two, /Other repo/);
+  assert.doesNotMatch(two, /Legacy:|Legacy marked:/);
   // A cross-repository keyword search records no access, as before.
   for (const row of db.prepare("SELECT rowid AS id FROM memories").all() as { id: number }[]) {
     assert.equal(accessOf(row.id), 0);
