@@ -282,7 +282,7 @@ const MCP_STEPS = [
     id: "search-memory-fallback",
     title: "With a repo argument, a query with no match falls back to recent and pinned memories.",
     tool: "search_memory",
-    args: { query: "kubernetes", repo: "acme/storefront", limit: 2 },
+    args: { query: "kubernetes", repo: "github.com/acme/storefront", limit: 2 },
   },
   {
     id: "get-repo-context",
@@ -392,20 +392,20 @@ const MCP_STEPS = [
     id: "remember-other-repo",
     title: "Memories for a second repo, used by the next two examples.",
     tool: "remember",
-    args: { repo: "acme/docs-demo", note: "Docs build runs before the site deploys" },
+    args: { repo: "github.com/acme/docs-demo", note: "Docs build runs before the site deploys" },
   },
   { id: "list-repos", title: "Every repo that has memories.", tool: "list_repos", args: {} },
   {
     id: "export-memories",
     title: "Export one repo as a JSON envelope.",
     tool: "export_memories",
-    args: { repo: "acme/docs-demo" },
+    args: { repo: "github.com/acme/docs-demo" },
   },
   {
     id: "export-memories-file",
     title: "Write the export to a file inside the workspace instead.",
     tool: "export_memories",
-    args: { repo: "acme/docs-demo", path: "backup/fossel.json" },
+    args: { repo: "github.com/acme/docs-demo", path: "backup/fossel.json" },
     before: (ctx) => mkdirSync(join(ctx.repo, "backup"), { recursive: true }),
   },
   {
@@ -448,7 +448,7 @@ const CLI_STEPS = [
     setup: (ctx) => {
       for (const id of ["docsdup0000000000001", "docsdup0000000000002"]) {
         ctx.db(
-          `INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('${id}', 'acme/storefront', 'general', 'Run the linter before every commit', '[]', 1, 1, 0, '{}', 'run the linter before every commit')`,
+          `INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('${id}', 'github.com/acme/storefront', 'general', 'Run the linter before every commit', '[]', 1, 1, 0, '{}', 'run the linter before every commit')`,
         );
       }
     },

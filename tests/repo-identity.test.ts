@@ -140,16 +140,16 @@ test("directories outside Git are keyed by their physical path", () => {
   }
 });
 
-test("multi-segment remote keys are unchanged for every checkout and host spelling", { skip }, () => {
+test("remote keys are host-qualified and equal for every checkout and spelling of one remote", { skip }, () => {
   const s = scratch();
   const t = createTestDb();
   try {
     const https = makeRepo(s.dir, "one", "https://github.com/acme/app.git");
     const ssh = makeRepo(s.dir, "two", "git@github.com:acme/app.git");
     const nested = makeRepo(s.dir, "three", "https://gitlab.com/group/sub/project");
-    assert.equal(resolveRepo(https, t.db).canonical, "acme/app");
-    assert.equal(resolveRepo(ssh, t.db).canonical, "acme/app");
-    assert.equal(resolveRepo(nested, t.db).canonical, "group/sub/project");
+    assert.equal(resolveRepo(https, t.db).canonical, "github.com/acme/app");
+    assert.equal(resolveRepo(ssh, t.db).canonical, "github.com/acme/app");
+    assert.equal(resolveRepo(nested, t.db).canonical, "gitlab.com/group/sub/project");
     assert.equal(resolveRepo(https, t.db).source, "git-remote");
   } finally {
     t.cleanup();
@@ -157,15 +157,15 @@ test("multi-segment remote keys are unchanged for every checkout and host spelli
   }
 });
 
-test("a single-segment remote never resolves to the bare legacy key", { skip }, () => {
+test("a single-segment remote keeps its host and never resolves to the bare legacy key", { skip }, () => {
   const s = scratch();
   const t = createTestDb();
   try {
     const repo = makeRepo(s.dir, "work", "https://git.internal.example/app.git");
     const resolved = canonicalRepoName(repo);
-    assert.match(resolved.canonical, /^app~[0-9a-f]{12}$/);
+    assert.equal(resolved.canonical, "git.internal.example/app");
     assert.equal(resolved.source, "git-remote");
-    assert.equal(isLegacyRepoKey(resolved.canonical), false);
+    assert.equal(isLegacyRepoKey(t.db, resolved.canonical), false);
     // Other hosts with the same single segment stay separate.
     const other = makeRepo(s.dir, "work2", "https://other.example/app.git");
     assert.notEqual(canonicalRepoName(other).canonical, resolved.canonical);
@@ -198,29 +198,29 @@ test("a checkout that Git cannot verify has no key instead of a guessed one", { 
   }
 });
 
-test("explicit repo arguments: no name-tail aliasing, legacy keys refused, owner/repo kept", { skip }, () => {
+test("explicit repo arguments: no name-tail aliasing, legacy keys refused, host-qualified keys kept", { skip }, () => {
   const s = scratch();
   const t = createTestDb();
   try {
     const local = makeRepo(s.dir, "proj");
     const remote = makeRepo(s.dir, "app", "https://github.com/acme/app.git");
     insertMemory(t.db, "proj", "legacy row under the bare folder key");
-    insertMemory(t.db, "other-org/app", "unrelated repo");
+    insertMemory(t.db, "github.com/other-org/app", "unrelated repo");
 
-    // `app` from a workspace keyed acme/app must not create an alias or reach other-org/app.
+    // `app` from a workspace keyed github.com/acme/app must not create an alias or reach other-org/app.
     const own = resolveRepoArg("app", remote, t.db);
-    assert.equal(own.canonical, "acme/app");
+    assert.equal(own.canonical, "github.com/acme/app");
     const aliasRows = t.db.prepare("SELECT alias FROM repo_aliases").all() as Array<{ alias: string }>;
     assert.ok(!aliasRows.some((row) => row.alias === "app"), "no folder alias is recorded");
-    assert.equal(resolveRepoArg("other-org/app", remote, t.db).canonical, "other-org/app");
+    assert.equal(resolveRepoArg("github.com/other-org/app", remote, t.db).canonical, "github.com/other-org/app");
 
     // The legacy key is refused for an agent, whichever workspace asks.
     const elsewhere = makeRepo(s.dir, "elsewhere");
     assert.throws(() => resolveRepoArg("proj", elsewhere, t.db), LegacyRepoKeyError);
     // A workspace whose own name is `proj` means itself, not the legacy rows.
     assert.equal(resolveRepoArg("proj", local, t.db).canonical, resolveRepo(local, t.db).canonical);
-    // An explicit owner/repo key that exists keeps resolving.
-    assert.equal(resolveRepoArg("acme/app", elsewhere, t.db).canonical, "acme/app");
+    // An explicit host-qualified key that exists keeps resolving.
+    assert.equal(resolveRepoArg("github.com/acme/app", elsewhere, t.db).canonical, "github.com/acme/app");
     // Existing bare aliases are ignored, not honoured.
     t.db.prepare("INSERT INTO repo_aliases (alias, canonical, created_at) VALUES ('storefront', 'acme/shop', 1)").run();
     insertMemory(t.db, "storefront", "legacy storefront note");
@@ -236,12 +236,12 @@ test("the legacy notice is count-only and shows no note text", () => {
   try {
     insertMemory(t.db, "proj", "SECRET_CLIENT_DETAIL must not be echoed");
     insertMemory(t.db, "proj", "second legacy row");
-    const notice = legacyNoticeFor(t.db, "proj~0123456789ab");
+    const notice = legacyNoticeFor(t.db, { canonical: "proj~0123456789ab", legacyKey: "proj" });
     assert.ok(notice);
     assert.match(notice, /2 older memories/);
     assert.match(notice, /fossel inspect legacy/);
     assert.ok(!notice.includes("SECRET_CLIENT_DETAIL"));
-    assert.equal(legacyNoticeFor(t.db, "unrelated~0123456789ab"), null);
+    assert.equal(legacyNoticeFor(t.db, { canonical: "unrelated~0123456789ab", legacyKey: "unrelated" }), null);
   } finally {
     t.cleanup();
   }
@@ -322,7 +322,7 @@ test("the workspace's own memory is still mutable by id", { skip }, async () => 
   const workspace = makeRepo(s.dir, "alpha", "https://github.com/acme/alpha.git");
   const setup = new Database(dbPath);
   runMigrations(setup);
-  const own = insertMemory(setup, "acme/alpha", "Alpha note to delete.");
+  const own = insertMemory(setup, "github.com/acme/alpha", "Alpha note to delete.");
   setup.close();
   const h = await connect(registerDeleteMemoryTool, workspace, dbPath);
   try {
@@ -337,14 +337,14 @@ test("the workspace's own memory is still mutable by id", { skip }, async () => 
 test("supersedes_id and superseded_by are limited to the memory's repository", () => {
   const t = createTestDb();
   try {
-    const a = insertMemory(t.db, "acme/alpha", "Alpha fact");
-    const b = insertMemory(t.db, "acme/beta", "Beta fact");
-    assert.equal(findMemoryByAnyId(t.db, b, "acme/alpha"), null);
-    const foreignTarget = rememberNote(t.db, "/tmp", { repo: "acme/alpha", note: "Alpha replaces something", supersedesId: b });
+    const a = insertMemory(t.db, "github.com/acme/alpha", "Alpha fact");
+    const b = insertMemory(t.db, "github.com/acme/beta", "Beta fact");
+    assert.equal(findMemoryByAnyId(t.db, b, "github.com/acme/alpha"), null);
+    const foreignTarget = rememberNote(t.db, "/tmp", { repo: "github.com/acme/alpha", note: "Alpha replaces something", supersedesId: b });
     assert.equal(foreignTarget.status, "rejected");
-    const crossReplacement = supersedeMemory(t.db, { id: a, supersededBy: b, repo: "acme/alpha" });
+    const crossReplacement = supersedeMemory(t.db, { id: a, supersededBy: b, repo: "github.com/acme/alpha" });
     assert.equal(crossReplacement.status, "replacement_not_found");
-    const ok = supersedeMemory(t.db, { id: a, repo: "acme/alpha" });
+    const ok = supersedeMemory(t.db, { id: a, repo: "github.com/acme/alpha" });
     assert.equal(ok.status, "superseded");
   } finally {
     t.cleanup();
@@ -510,10 +510,17 @@ test("inspector: legacy listing is read-only; adopt needs confirmation; cancel c
 });
 
 test("local key format and legacy classification", () => {
-  assert.equal(isLegacyRepoKey("proj"), true);
-  assert.equal(isLegacyRepoKey("acme/app"), false);
-  assert.equal(isLegacyRepoKey("proj~0123456789ab"), false);
-  assert.match("proj~0123456789ab", LOCAL_KEY);
+  const t = createTestDb();
+  try {
+    assert.equal(isLegacyRepoKey(t.db, "proj"), true);
+    assert.equal(isLegacyRepoKey(t.db, "acme/app"), true, "a host-less remote path is legacy");
+    assert.equal(isLegacyRepoKey(t.db, "github.com/acme/app"), false);
+    assert.equal(isLegacyRepoKey(t.db, "git.internal:2222/acme/app"), false);
+    assert.equal(isLegacyRepoKey(t.db, "proj~0123456789ab"), false);
+    assert.match("proj~0123456789ab", LOCAL_KEY);
+  } finally {
+    t.cleanup();
+  }
 });
 
 // ---- review follow-ups -------------------------------------------------------
@@ -523,11 +530,14 @@ test("a workspace folder name that differs from the remote repo name still means
   const t = createTestDb();
   try {
     const repo = makeRepo(s.dir, "work-api", "https://github.com/acme/api.git");
-    assert.equal(resolveRepoArg("work-api", repo, t.db).canonical, "acme/api");
+    assert.equal(resolveRepoArg("work-api", repo, t.db).canonical, "github.com/acme/api");
     // Even when older rows sit under the folder name, the workspace is meant, not the legacy rows.
     insertMemory(t.db, "work-api", "legacy folder-key row");
-    assert.equal(resolveRepoArg("work-api", repo, t.db).canonical, "acme/api");
-    assert.equal(resolveRepoArg("api", repo, t.db).canonical, "acme/api");
+    assert.equal(resolveRepoArg("work-api", repo, t.db).canonical, "github.com/acme/api");
+    assert.equal(resolveRepoArg("api", repo, t.db).canonical, "github.com/acme/api");
+    // The repository's earlier host-less key also means the workspace itself, never its legacy rows.
+    insertMemory(t.db, "acme/api", "legacy host-less row");
+    assert.equal(resolveRepoArg("acme/api", repo, t.db).canonical, "github.com/acme/api");
   } finally {
     t.cleanup();
     s.cleanup();
@@ -665,10 +675,10 @@ test("the legacy notice counts only the matching key's live rows", () => {
     const gone = insertMemory(t.db, "proj", "superseded legacy");
     t.db.prepare("UPDATE memories SET valid_to = 1 WHERE rowid = ?").run(gone);
     insertMemory(t.db, "other", "unrelated legacy");
-    assert.match(legacyNoticeFor(t.db, "proj~0123456789ab") ?? "", /1 older memory/);
-    // A remote repo named proj may be where those rows came from; the notice is count-only.
-    assert.match(legacyNoticeFor(t.db, "acme/proj") ?? "", /1 older memory/);
-    assert.equal(legacyNoticeFor(t.db, "unrelated~0123456789ab"), null);
+    assert.match(legacyNoticeFor(t.db, { canonical: "proj~0123456789ab", legacyKey: "proj" }) ?? "", /1 older memory/);
+    // A remote checkout in a folder named proj may be where those rows came from; the notice is count-only.
+    assert.match(legacyNoticeFor(t.db, { canonical: "github.com/acme/app", legacyKey: "acme/app", folder: "proj" }) ?? "", /1 older memory/);
+    assert.equal(legacyNoticeFor(t.db, { canonical: "unrelated~0123456789ab", legacyKey: "unrelated" }), null);
   } finally {
     t.cleanup();
   }

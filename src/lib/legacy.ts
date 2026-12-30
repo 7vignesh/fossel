@@ -1,10 +1,11 @@
 /**
  * Legacy repository keys and their explicit, user-controlled adoption.
  *
- * Before physical repository identity, a repository without a usable remote was
- * keyed by its folder name (`proj`). Rows under such a key cannot be attributed
- * to one checkout, so they are never resolved from a workspace and never shown
- * to agents. A person can review them and adopt them into the current
+ * Earlier releases keyed a repository without a usable remote by its folder
+ * name (`proj`), and a repository with a remote by its path without the Git
+ * host (`acme/app`). Rows under such a key cannot be attributed to one
+ * checkout or host, so they are never resolved from a workspace and never
+ * shown to agents. A person can review them and adopt them into the current
  * repository with `fossel inspect legacy`.
  */
 
@@ -16,7 +17,7 @@ import {
   memoryLifecycleFingerprint,
 } from "./memory.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
-import { isLegacyRepoKey, repoKeyLabel } from "./repo.js";
+import { isLegacyRepoKey } from "./repo.js";
 
 export interface RepoKeyCount {
   repo: string;
@@ -64,28 +65,53 @@ export function listAdoptableKeys(db: Database.Database, exclude?: string): Repo
       `,
     )
     .all() as RepoKeyCount[];
+  const legacy = new Map(rows.map((row) => [row.repo, isLegacyRepoKey(db, row.repo)]));
   return rows
     .filter((row) => row.repo !== exclude)
-    .sort((a, b) => Number(isLegacyRepoKey(b.repo)) - Number(isLegacyRepoKey(a.repo)) || a.repo.localeCompare(b.repo));
+    .sort((a, b) => Number(legacy.get(b.repo)) - Number(legacy.get(a.repo)) || a.repo.localeCompare(b.repo));
 }
 
 /** Legacy keys only. */
 export function listLegacyKeys(db: Database.Database): RepoKeyCount[] {
-  return listAdoptableKeys(db).filter((row) => isLegacyRepoKey(row.repo));
+  return listAdoptableKeys(db).filter((row) => isLegacyRepoKey(db, row.repo));
 }
 
 /**
- * Count-only notice for agents: a legacy key whose name equals this
- * repository's folder or repository name holds rows this repository cannot
- * see. Returns null when there is nothing to report. Never includes note text.
+ * The legacy keys an earlier release could have stored this repository's
+ * memories under, given the earlier key from canonicalRepoName: the host-less
+ * remote path (`acme/app`) and, for a remote checkout, also its folder name,
+ * which 3.5.0 and earlier used when the remote could not be read. Only keys
+ * that are legacy and differ from the current key are returned.
  */
-export function legacyNoticeFor(db: Database.Database, canonical: string): string | null {
-  const label = repoKeyLabel(canonical);
-  if (!isLegacyRepoKey(label)) return null;
-  // One indexed lookup on the matching key; no database-wide scan.
-  const live = (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ? AND valid_to IS NULL").get(label) as { n: number }).n;
-  if (live === 0) return null;
-  return `Fossel: ${live} older memor${live === 1 ? "y" : "ies"} saved under the folder name "${terminalSafe(label)}" ${live === 1 ? "is" : "are"} not shown for this repository. Ask the user to review them with \`fossel inspect legacy\`.`;
+export function earlierKeysFor(db: Database.Database, current: { canonical: string; legacyKey: string; folder?: string }): string[] {
+  const keys = new Set([current.legacyKey, current.folder].filter((key): key is string => Boolean(key)));
+  return [...keys].filter((key) => key !== current.canonical && isLegacyRepoKey(db, key));
+}
+
+/**
+ * Count-only notice for agents: older keys this repository may have used
+ * (see earlierKeysFor) hold live rows that this repository cannot see.
+ * Returns null when there is nothing to report. Never includes note text, and
+ * never says which repository the rows belong to: a host-less key can hold
+ * memories of same-named repositories on several hosts.
+ */
+export function legacyNoticeFor(db: Database.Database, current: { canonical: string; legacyKey: string; folder?: string }): string | null {
+  const count = db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ? AND valid_to IS NULL");
+  // One indexed lookup per candidate key; no database-wide scan.
+  const found = earlierKeysFor(db, current)
+    .map((key) => ({ key, live: (count.get(key) as { n: number }).n }))
+    .filter((entry) => entry.live > 0);
+  if (found.length === 0) return null;
+  const live = found.reduce((sum, entry) => sum + entry.live, 0);
+  const keys = found.map((entry) => `"${terminalSafe(entry.key)}"`).join(" and ");
+  return `Fossel: ${live} older memor${live === 1 ? "y" : "ies"} saved by an earlier Fossel release under ${keys} ${live === 1 ? "is" : "are"} not shown for this repository, because that key does not say which Git host or checkout ${live === 1 ? "it" : "they"} came from. Ask the user to review and adopt ${live === 1 ? "it" : "them"} with \`fossel inspect legacy\`.`;
+}
+
+/** Kind of a stored key, as shown in `fossel inspect legacy`. */
+export function keyKind(db: Database.Database, key: string): string {
+  if (key.includes("~")) return "local checkout key";
+  if (!isLegacyRepoKey(db, key)) return "remote key";
+  return key.includes("/") ? "legacy remote key (no host)" : "legacy folder key";
 }
 
 function parseIds(ids: number[] | undefined): number[] | undefined {
@@ -100,8 +126,16 @@ export function previewAdopt(
   ids?: number[],
 ): AdoptPreview | string {
   if (!from || !to) return "A source key and a destination repository are required.";
-  if (from === to) return "The source key is the current repository; nothing to adopt.";
   const selected = parseIds(ids);
+  if (from === to) {
+    // The current key itself is marked legacy: an earlier release stored rows
+    // under this exact string that may belong to another repository. Adopting
+    // it whole is the explicit claim that they belong here; to keep only some,
+    // first move the others from their own checkout.
+    const marked = Boolean(db.prepare("SELECT 1 FROM legacy_repo_keys WHERE key = ?").get(from));
+    if (!marked) return "The source key is the current repository; nothing to adopt.";
+    if (selected) return `"${terminalSafe(from)}" is this repository's own key: claim it whole, or move the rows that are not yours from their own checkout first.`;
+  }
 
   let rows = db
     .prepare("SELECT rowid AS row_id, id, type, note, valid_to FROM memories WHERE repo = ? ORDER BY rowid")
@@ -225,6 +259,15 @@ export function adoptLegacy(
       rebindCorrections(db, from, to, fingerprintsBefore);
     }
     db.prepare("INSERT OR IGNORE INTO repo_aliases (alias, canonical, created_at) VALUES (?, ?, ?)").run(to, to, now);
+    // The destination is a current repository key: adopting legacy rows into
+    // it never makes it legacy. The source keeps its mark while rows remain
+    // under it (a selective adoption), so they stay hidden from agents; once
+    // it is empty the mark is cleared, so a repository whose key equals it can
+    // use it again.
+    db.prepare("DELETE FROM legacy_repo_keys WHERE key = ?").run(to);
+    if (!db.prepare("SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1").get(from, from)) {
+      db.prepare("DELETE FROM legacy_repo_keys WHERE key = ?").run(from);
+    }
     return { status: "adopted", preview, proposalsMoved, edgesTombstoned };
   });
 
@@ -276,12 +319,11 @@ function rebindCorrections(
   }
 }
 
-export function formatKeyTable(rows: RepoKeyCount[], current: string): string[] {
+export function formatKeyTable(db: Database.Database, rows: RepoKeyCount[], current: string): string[] {
   if (rows.length === 0) return ["No other repository keys hold memories."];
   const lines = ["key | kind | live | superseded | proposals"];
   for (const row of rows) {
-    const kind = isLegacyRepoKey(row.repo) ? "legacy folder key" : row.repo.includes("~") ? "local checkout key" : "remote key";
-    lines.push(`${terminalSafe(row.repo)} | ${kind} | ${row.live} | ${row.superseded} | ${row.proposals}`);
+    lines.push(`${terminalSafe(row.repo)} | ${keyKind(db, row.repo)} | ${row.live} | ${row.superseded} | ${row.proposals}`);
   }
   lines.push(`Current repository: ${terminalSafe(current)}`);
   return lines;

@@ -25,7 +25,7 @@ import { registerUpdateMemoryTool } from "../src/tools/update.js";
 import { resolveRepo } from "../src/lib/repo.js";
 import { createTestDb, insertMemory } from "./helpers.js";
 
-const REPO = "acme/app";
+const REPO = "github.com/acme/app";
 
 type ToolResponse = { isError?: boolean; content: Array<{ type: string; text: string }> };
 type Handler = (args: Record<string, unknown>) => Promise<ToolResponse>;

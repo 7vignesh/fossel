@@ -8,7 +8,7 @@ import { closeDb, getDb, initDb } from "../src/db/client.js";
 import { registerSearchMemoryTool } from "../src/tools/search.js";
 import { insertMemory } from "./helpers.js";
 
-const REPO = "acme/storefront";
+const REPO = "github.com/acme/storefront";
 
 type SearchArgs = {
   query: string;

@@ -7,7 +7,7 @@
   <tbody>
     <tr><td><code>memories</code></td><td>The notes. One row per memory, with its repo key, type, tags (a JSON array), pin flag, access counters, a normalized copy of the text, and <code>valid_from</code> / <code>valid_to</code> for supersession.</td></tr>
     <tr><td><code>memories_fts</code></td><td>An FTS5 index over each memory's repo, note and tags, kept in sync by triggers. Tags are searchable.</td></tr>
-    <tr><td><code>repo_aliases</code></td><td>Maps spellings of a repo key (such as an <code>owner/repo</code> form) to the canonical one.</td></tr>
+    <tr><td><code>repo_aliases</code></td><td>Maps spellings of a repo key (such as a <code>host/owner/repo</code> form) to the canonical one.</td></tr>
     <tr><td><code>memory_embeddings</code></td><td>One vector per memory, written only when <code>FOSSEL_EMBEDDINGS</code> is on.</td></tr>
     <tr><td><code>memory_entities</code></td><td>Entities found in notes: files, packages, services, functions, identifiers and tickets.</td></tr>
     <tr><td><code>memory_file_refs</code></td><td>For each file path a note mentions, the git blob hash of that file when the note was written.</td></tr>
@@ -20,7 +20,7 @@
 <p>Every memory belongs to one repo, and every tool works on one repo at a time. Fossel works out which one like this:</p>
 <ol>
   <li>It takes the workspace folder: <code>FOSSEL_WORKSPACE</code> if set, otherwise the server's working directory.</li>
-  <li>It reads <code>git remote get-url origin</code> and reduces the URL to <code>owner/repo</code>. HTTPS, SSH (<code>ssh://</code> and <code>git@host:path</code>) and <code>git://</code> remotes all work, and nested GitLab paths keep every segment. This is the canonical key, for example <code>acme/storefront</code>.</li>
+  <li>It reads <code>git remote get-url origin</code> and reduces the URL to <code>host/path</code>, keeping a non-default port. HTTPS, SSH (<code>ssh://</code> and <code>git@host:path</code>) and <code>git://</code> spellings of one remote give one key, nested GitLab paths keep every segment, and the same <code>owner/repo</code> on two hosts gets two keys. This is the canonical key, for example <code>github.com/acme/storefront</code>. Keys from before 4.0 had no host; they are kept as legacy keys and recovered with <code>fossel inspect legacy</code>.</li>
   <li>With no usable remote, the key is the folder name plus a short hash of the physical repository, for example <code>proj~1a2b3c4d5e6f</code>. Linked worktrees and subdirectories of one clone share it; another repository with the same folder name does not.</li>
   <li>It records the canonical key as its own alias. Folder names are not aliases.</li>
 </ol>

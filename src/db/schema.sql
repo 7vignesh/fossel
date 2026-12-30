@@ -70,6 +70,16 @@ CREATE TABLE IF NOT EXISTS repo_aliases (
   created_at INTEGER NOT NULL
 );
 
+-- Repository keys stored before keys became host-qualified (migration 021),
+-- or imported from an older export. They cannot be attributed to one host or
+-- checkout, so agents never resolve them; `fossel inspect legacy adopt` moves
+-- their rows on request. Host-less keys (`acme/app`, `proj`) are legacy by
+-- shape whether or not they are listed here.
+CREATE TABLE IF NOT EXISTS legacy_repo_keys (
+  key TEXT PRIMARY KEY,
+  recorded_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_repo_aliases_canonical
   ON repo_aliases (canonical);
 

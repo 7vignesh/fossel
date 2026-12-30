@@ -92,10 +92,13 @@ export function registerGetContextTool(server: McpServer): void {
         // has to cut a delivered memory or its staleness warning.
         // Shown once per upgrade across every client and pane, never again.
         const upgradeNotice = takeUpdateNotice();
-        // Count-only pointer to older rows saved under this folder's bare name.
+        // Count-only pointer to older rows saved under a key an earlier release
+        // used for this repository (host-less remote path or folder name).
         // Never includes note text, and only for the workspace repository.
         const legacyNotice =
-          repo === undefined && rows.length === 0 ? legacyNoticeFor(db, resolved.canonical) : null;
+          repo === undefined && rows.length === 0 && resolved.legacyKey !== undefined
+            ? legacyNoticeFor(db, { canonical: resolved.canonical, legacyKey: resolved.legacyKey, folder: resolved.folder })
+            : null;
         const notice = [legacyNotice, upgradeNotice].filter(Boolean).join("\n\n") || null;
         const reserve = notice ? Math.min(notice.length + 2, MCP_RESPONSE_TEXT_LIMIT) : 0;
         const fitted = fitRowsToBudget(

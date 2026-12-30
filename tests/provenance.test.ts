@@ -21,7 +21,7 @@ import {
 import { registerRememberTool } from "../src/tools/remember.js";
 import { createTestDb } from "./helpers.js";
 
-const REPO = "acme/app";
+const REPO = "github.com/acme/app";
 
 function git(cwd: string, ...args: string[]): void {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -51,7 +51,7 @@ test("worktree, main checkout and subdirectory share the remote key", { skip: !g
   const r = makeRepoWithWorktree("git@github.com:acme/shop-api.git");
   try {
     for (const cwd of [r.main, r.worktree, r.sub]) {
-      assert.equal(resolveRepo(cwd, t.db).canonical, "acme/shop-api", cwd);
+      assert.equal(resolveRepo(cwd, t.db).canonical, "github.com/acme/shop-api", cwd);
     }
   } finally {
     t.cleanup();

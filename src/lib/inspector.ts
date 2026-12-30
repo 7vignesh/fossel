@@ -1774,7 +1774,7 @@ function cmdLegacy(db: Database.Database, state: InspectorState, arg: string, op
 
   if (sub === "") {
     return [
-      ...formatKeyTable(listAdoptableKeys(db, current), current),
+      ...formatKeyTable(db, listAdoptableKeys(db, current), current),
       "Review a key with `legacy show <key>`; adopt it into this repository with `legacy adopt <key>`.",
     ];
   }

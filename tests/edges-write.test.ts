@@ -11,12 +11,12 @@ import { runDoctor } from "../src/cli.js";
 import { normalizeEdge, recordEdge, repointEdges } from "../src/lib/edges.js";
 import { resolveRepo } from "../src/lib/repo.js";
 import { applyMerges, fetchMergeCandidates, planMerges } from "../src/lib/merge.js";
-import { exportMemories, importMemories } from "../src/lib/portability.js";
+import { EXPORT_VERSION, exportMemories, importMemories } from "../src/lib/portability.js";
 import { registerRememberTool } from "../src/tools/remember.js";
 import { registerSupersedeMemoryTool } from "../src/tools/supersede.js";
 import { createTestDb, insertMemory } from "./helpers.js";
 
-const REPO = "acme/app";
+const REPO = "github.com/acme/app";
 
 type ToolResponse = { isError?: boolean; content: Array<{ type: string; text: string }> };
 type Handler = (args: Record<string, unknown>) => Promise<ToolResponse>;
@@ -62,7 +62,7 @@ beforeEach(() => {
   // Id-based tools act only inside the workspace repository, so the workspace resolves to REPO.
   const workspace = join(dir, "app");
   mkdirSync(workspace);
-  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${REPO}.git`]]) {
+  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://${REPO}.git`]]) {
     assert.equal(spawnSync("git", args, { cwd: workspace }).status, 0);
   }
   process.env.FOSSEL_WORKSPACE = workspace;
@@ -298,7 +298,7 @@ test("export includes edges and import restores them idempotently", () => {
     src.db.prepare("DELETE FROM memories WHERE id = ?").run(otherId);
 
     const envelope = exportMemories(src.db);
-    assert.equal(envelope.version, 3);
+    assert.equal(envelope.version, EXPORT_VERSION);
     assert.equal(envelope.edges.length, 2);
 
     const first = importMemories(dst.db, JSON.parse(JSON.stringify(envelope)), dst.dir);

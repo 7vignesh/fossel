@@ -16,6 +16,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { MAX_NOTE_LENGTH } from "./note-limits.js";
+import { isLegacyRepoKey } from "./repo.js";
 import { normalizeText } from "./dedupe.js";
 import { indexMemoryEmbedding } from "./vector-index.js";
 import { recordFileRefs } from "./file-refs.js";
@@ -26,7 +27,11 @@ export const EXPORT_FORMAT = "fossel-export";
 // v2 added access_count / last_accessed_at. Older (v1) envelopes import fine:
 // the access fields are optional and default to created_at / 0.
 // v3 added `edges`. v1/v2 envelopes have none and import fine.
-export const EXPORT_VERSION = 3;
+// v4 (host-qualified repository keys) added `legacy_keys`: the exported
+// repository keys this database treats as legacy. Every key in a v1-v3
+// envelope was written before host-qualified keys, so all of them import as
+// legacy (local `name~hash` keys excepted), the same rule as migration 021.
+export const EXPORT_VERSION = 4;
 
 export const exportedMemorySchema = z.object({
   id: z.string().min(1),
@@ -74,6 +79,8 @@ const exportEnvelopeSchema = z.object({
   // Absent before v3. Rows are validated one at a time on import, like
   // memories, so one bad edge does not reject the whole file.
   edges: z.array(z.unknown()).optional(),
+  // Absent before v4.
+  legacy_keys: z.array(z.string()).optional(),
 });
 
 export interface ExportedMemory {
@@ -116,11 +123,14 @@ export interface ExportEnvelope {
   memories: ExportedMemory[];
   aliases: ExportedAlias[];
   edges: ExportedEdge[];
+  /** Exported repository keys that are legacy (see isLegacyRepoKey). */
+  legacy_keys: string[];
 }
 
-type ImportEnvelope = Omit<ExportEnvelope, "memories" | "edges"> & {
+type ImportEnvelope = Omit<ExportEnvelope, "memories" | "edges" | "legacy_keys"> & {
   memories: unknown[];
   edges?: unknown[];
+  legacy_keys?: string[];
 };
 
 /** A memory row as it arrives from an import envelope (access fields optional
@@ -198,6 +208,8 @@ export function exportMemories(db: Database.Database, repo?: string): ExportEnve
     memories.map((row) => row.id),
   );
 
+  const legacyKeys = [...new Set(memories.map((row) => row.repo))].filter((key) => isLegacyRepoKey(db, key)).sort();
+
   return {
     format: EXPORT_FORMAT,
     version: EXPORT_VERSION,
@@ -208,6 +220,7 @@ export function exportMemories(db: Database.Database, repo?: string): ExportEnve
     })),
     aliases,
     edges,
+    legacy_keys: legacyKeys,
   };
 }
 
@@ -217,6 +230,12 @@ export interface ImportResult {
   memoriesFailed: number;
   /** Memories not imported because their note exceeds MAX_NOTE_LENGTH. */
   memoriesTooLong: number;
+  /**
+   * Legacy memories not imported because their key already holds current
+   * memories here: storing them there would expose them as current, and
+   * marking the key legacy would hide the current ones.
+   */
+  memoriesLegacyConflict: number;
   aliasesImported: number;
   aliasesSkipped: number;
   edgesImported: number;
@@ -236,6 +255,7 @@ export function importMemories(
     memoriesSkipped: 0,
     memoriesFailed: 0,
     memoriesTooLong: 0,
+    memoriesLegacyConflict: 0,
     aliasesImported: 0,
     aliasesSkipped: 0,
     edgesImported: 0,
@@ -261,6 +281,22 @@ export function importMemories(
       VALUES (?, ?, ?)
     `,
   );
+
+  // Keys an older release wrote, or that the exporting database treats as
+  // legacy, stay legacy here. A key that already holds current rows in this
+  // database keeps its current meaning: its legacy rows are refused (counted
+  // in memoriesLegacyConflict), so an import neither hides existing memories
+  // nor exposes ambiguous ones as current.
+  const envelopeLegacy = new Set(
+    validEnvelope.version < 4
+      ? validEnvelope.memories
+          .map((memory) => (memory && typeof memory === "object" ? (memory as { repo?: unknown }).repo : undefined))
+          .filter((key): key is string => typeof key === "string" && key.length > 0 && !key.includes("~"))
+      : (validEnvelope.legacy_keys ?? []).filter((key) => key.length > 0 && !key.includes("~")),
+  );
+  const keyHasRows = db.prepare("SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1");
+  const recordLegacyKey = db.prepare("INSERT OR IGNORE INTO legacy_repo_keys (key, recorded_at) VALUES (?, ?)");
+  const legacyKeyState = new Map<string, "legacy" | "conflict">();
 
   // Same additive rule as memories: an edge that already exists is skipped,
   // never overwritten. A live edge still has to pass the table's same-repo
@@ -298,6 +334,25 @@ export function importMemories(
     if (memory.note.length > MAX_NOTE_LENGTH) {
       result.memoriesTooLong += 1;
       return;
+    }
+    if (envelopeLegacy.has(memory.repo)) {
+      // Decided once per key, before this import adds any row to it.
+      let state = legacyKeyState.get(memory.repo);
+      if (!state) {
+        if (isLegacyRepoKey(db, memory.repo)) {
+          state = "legacy";
+        } else if (keyHasRows.get(memory.repo, memory.repo)) {
+          state = "conflict";
+        } else {
+          recordLegacyKey.run(memory.repo, Math.floor(Date.now() / 1000));
+          state = "legacy";
+        }
+        legacyKeyState.set(memory.repo, state);
+      }
+      if (state === "conflict") {
+        result.memoriesLegacyConflict += 1;
+        return;
+      }
     }
 
     insertMemory.run(

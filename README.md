@@ -349,7 +349,7 @@ mistake; use `supersede_memory` when it was true but is no longer.
 Your data is yours. Export everything Fossel knows as a portable JSON file:
 
 ```json
-{ "repo": "7vignesh/fossel" }
+{ "repo": "github.com/7vignesh/fossel" }
 ```
 
 The envelope contains memories (including superseded ones), repo aliases, and
@@ -525,7 +525,7 @@ Every original tool is still available for power users. By default the server ex
 
 ```json
 {
-  "repo": "7vignesh/fossel",
+  "repo": "github.com/7vignesh/fossel",
   "type": "convention",
   "note": "Use pnpm workspaces for all package scripts.",
   "tags": ["pnpm", "workspaces"]
@@ -541,7 +541,7 @@ Every original tool is still available for power users. By default the server ex
 `summarize_repo_context`:
 
 ```json
-{ "repo": "acme/storefront" }
+{ "repo": "github.com/acme/storefront" }
 ```
 
 ```md
@@ -560,8 +560,8 @@ Bug Fixes
 `dedupe_repo` (dry run, then apply):
 
 ```json
-{ "repo": "7vignesh/fossel", "apply": false }
-{ "repo": "7vignesh/fossel", "apply": true, "threshold": 0.85 }
+{ "repo": "github.com/7vignesh/fossel", "apply": false }
+{ "repo": "github.com/7vignesh/fossel", "apply": true, "threshold": 0.85 }
 ```
 
 ---
@@ -570,34 +570,48 @@ Bug Fixes
 
 Fossel resolves one key per repository, in this order:
 
-1. `git remote get-url origin` with an `owner/repo` path (or `group/sub/repo`) → that path. Unchanged from earlier releases, so existing remote-based memories keep working. Separate clones of the same remote share memories.
-2. `git remote get-url origin` with a single-segment path (for example `https://host/app.git`) → `app~<12 hex>`, a hash of the host and path. The bare name `app` is never used, because it is indistinguishable from a legacy folder key.
-3. No usable remote → `folder~<12 hex>`, a hash of the **physical repository**: the Git common directory inside Git (so every subdirectory and linked `git worktree` of one clone shares it), or the directory itself outside Git. This is the identity handoffs already use.
+1. `git remote get-url origin` → `host[:port]/path`, for example `github.com/acme/app`, `gitlab.com/group/sub/project` or `git.internal.example:2222/acme/app`. Separate clones of the same remote share memories. The same `owner/repo` on two hosts gets two keys.
+2. No usable remote (none, a local path or `file://` remote, or a URL Fossel cannot read as a host and path) → `folder~<12 hex>`, a hash of the **physical repository**: the Git common directory inside Git (so every subdirectory and linked `git worktree` of one clone shares it), or the directory itself outside Git. This is the identity handoffs already use.
 
-Two unrelated repositories that happen to share a folder name therefore get different keys. If Git cannot verify a checkout (Git missing, unsafe ownership), Fossel does not guess: MCP reads and writes report that the identity could not be verified, and hooks stay silent.
+Spellings of one remote normalize to one key: HTTPS and HTTP, `git@host:path` and `ssh://`, `git+ssh://` and `git://`; credentials and user names are dropped, the host is lowercased, a scheme's default port (22, 80, 443, 9418) and a trailing `.git` are removed. A non-default port, the host itself and the case of the repository path are kept, because they can name different repositories. Paths with `..`, empty segments, query strings or control characters are not used as identities.
 
-**Explicit `repo` arguments.** `repo: "owner/repo"` and `repo: "name~hash"` keys behave as before. A bare name means this workspace only when it equals the workspace's folder name or repository name (so `work-api` still works in a folder `work-api` whose remote is `acme/api`). A bare name that holds older rows is refused (see below). Nothing is aliased by name similarity, so `app` no longer links to `acme/app`; existing bare aliases in the database are ignored.
+Two unrelated repositories that happen to share a folder name or an `owner/repo` path therefore get different keys. If Git cannot verify a checkout (Git missing, unsafe ownership), Fossel does not guess: MCP reads and writes report that the identity could not be verified, and hooks stay silent.
 
-**Moving or renaming a no-remote checkout** changes its key, exactly as it changes its handoff scope. Its memories stay under the old key and are recovered with `fossel inspect legacy adopt <old-key>`. Adding a remote later also changes the key (to `owner/repo`); adopt the old `folder~hash` key the same way. A remote-based key is not affected by moves.
+**Explicit `repo` arguments.** Host-qualified keys (`github.com/acme/app`) and `name~hash` keys are used as given. A name without a host (`acme/app`, `app`, `work-api`) means this workspace only when it equals the workspace's repository path, repository name or folder name, so `repo: "acme/app"` keeps working inside that checkout. Any other such name that holds older rows is refused (see below). Nothing is aliased by name similarity, and aliases that point at an older key are ignored.
 
-### Older folder-name memories (upgrade note)
+**Moving or renaming a no-remote checkout** changes its key, exactly as it changes its handoff scope. Its memories stay under the old key and are recovered with `fossel inspect legacy adopt <old-key>`. Adding or changing a remote also changes the key (for example from `folder~hash` to `github.com/acme/app`, or from one host to another); adopt the old key the same way. A remote-based key is not affected by moves.
 
-Releases before 3.6.0 keyed repositories without a usable remote by folder name (`proj`). Those rows cannot be attributed to one checkout, so they are **kept, not moved, and not shown** to any repository or agent: no automatic alias, no fallback read. `get_context` in a repository with no memories of its own adds a one-line, count-only pointer when an older key has the same name. Review and adopt them yourself:
+### Upgrading to 4.0: host-qualified keys (breaking)
+
+Up to 3.5.0, a repository with a remote was keyed by its path alone (`acme/app`), so `github.com/acme/app`, `gitlab.com/acme/app` and a self-hosted `acme/app` shared one memory store, and repositories without a remote were keyed by folder name (`proj`). From 4.0 every remote key includes its host, **GitHub included**. A key written before 4.0 cannot say which host or checkout its rows came from, so Fossel never assigns it to one:
+
+- Older rows are **kept, not moved, and not shown** to any repository or agent: no automatic alias, no fallback read. The first database open after upgrading records every existing key as legacy (migration 021); nothing is re-keyed or edited.
+- `get_context` in a repository with no memories of its own adds a one-line, count-only notice when an older key matches it (its host-less path or its folder name). The notice never shows note text and does not claim which host the rows came from. `fossel init` and `fossel doctor` list the same keys.
+- An agent that names an older key from another repository is refused; inside the matching checkout the name means the new key, never the old rows.
+
+Upgrade procedure:
 
 ```text
-fossel inspect legacy                          # list keys with counts
-fossel inspect legacy show proj                # read the notes (terminal only)
-fossel inspect legacy adopt proj --dry-run     # preview
-fossel inspect legacy adopt proj               # confirm with y
+cp ~/.fossel/memory.db ~/.fossel/memory.db.bak   # or run export_memories first
+cd ~/code/app                                   # the checkout that owns the old rows
+fossel inspect legacy                           # list keys with counts and kinds
+fossel inspect legacy show acme/app             # read the notes (terminal only)
+fossel inspect legacy adopt acme/app --dry-run  # preview into github.com/acme/app
+fossel inspect legacy adopt acme/app            # confirm with y
+```
+
+If the same `owner/repo` existed on more than one host, the old key holds both repositories' memories: run `legacy show`, then adopt only the right rows from each checkout with `--ids`. The same commands recover older folder-name keys:
+
+```text
 fossel inspect legacy adopt proj --ids 1,4,9   # only some rows (a key that mixed two projects)
 fossel inspect legacy adopt "My Project"       # quote a key that contains spaces
 ```
 
-Run it from the repository that owns the rows. Adoption is one transaction, re-keys rows in place (ids, history, pins, supersession, file references, embeddings, entities and relationships stay attached), does not edit note text, and records an `adopted` entry in each row's history. With `--ids`, a relationship between a moved and an unmoved memory is tombstoned, and the preview says so. Pending proposals move only with a whole-key adoption; a pending correction whose target was unchanged moves with its binding intact and can still be approved. Nothing is deduplicated; run `fossel compact` afterwards if needed. `fossel init` and `fossel doctor --fix` no longer merge keys: they only report other keys that share this repository's name.
+Run adoption from the repository that owns the rows. It is one transaction, re-keys rows in place (ids, history, pins, supersession, file references, embeddings, entities and relationships stay attached), does not edit note text, and records an `adopted` entry in each row's history. With `--ids`, a relationship between a moved and an unmoved memory is tombstoned, and the preview says so. Pending proposals move only with a whole-key adoption; a pending correction whose target was unchanged moves with its binding intact and can still be approved. Nothing is deduplicated; run `fossel compact` afterwards if needed. `fossel init` and `fossel doctor --fix` never merge keys: they only report other keys that share this repository's name.
 
-**Rollback.** Before adopting, copy the database file or run `export_memories`. To undo an adoption, run `fossel inspect legacy adopt <new-key>` from a repository whose key is the old one, or restore the copy. Downgrading to 3.5.0 still sees untouched legacy rows, but not rows written under `folder~hash` keys.
+**Rollback.** Before adopting, copy the database file or run `export_memories`. To undo an adoption, restore the copy, or run `fossel inspect legacy adopt <new-key>` from a checkout whose key is the old one. Downgrading to 3.5.0 reads untouched legacy rows as before, but not rows written or adopted under host-qualified or `folder~hash` keys; restore the pre-upgrade copy instead.
 
-**Export/import.** The envelope is unchanged and import never re-keys. Rows under a key no local repository resolves to (legacy keys, or `folder~hash` keys from another machine) are imported and stay unreachable until adopted; `fossel inspect legacy` lists them.
+**Export/import.** Export version 4 lists the exported keys that are legacy (`legacy_keys`). Import never re-keys. Every key in an older (v1-v3) export was written before host-qualified keys, so its rows import as legacy and stay hidden until adopted. When that key already holds current memories in this database, its older rows are refused instead (the import reports how many): storing them there would show them as current. To recover them, import the file into an empty database and review them with `fossel inspect legacy`. Rows under a key no local repository resolves to (legacy keys, or `folder~hash` keys from another machine) stay unreachable until adopted; `fossel inspect legacy` lists them.
 
 ---
 
