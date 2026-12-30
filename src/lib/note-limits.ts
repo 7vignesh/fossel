@@ -13,6 +13,10 @@
  * the full text.
  */
 
+import { scrubSecrets } from "./secrets.js";
+import { groundTemporalReferences } from "./temporal.js";
+import { MEMORY_CONTEXT_CLOSE, MEMORY_CONTEXT_OPEN } from "./untrusted.js";
+
 /** Largest accepted note, in UTF-16 code units. */
 export const MAX_NOTE_LENGTH = 4000;
 
@@ -24,6 +28,51 @@ export const MAX_NOTE_LENGTH = 4000;
  * omission line. Hooks keep their own, smaller budgets.
  */
 export const MCP_RESPONSE_TEXT_LIMIT = 16_000;
+
+/**
+ * Length of a note as it would be stored: after secret redaction and date
+ * grounding, the same transforms rememberNote and store_context apply. Lets a
+ * batch check every item's final size before saving any of them.
+ */
+export function storedNoteLength(note: string, now?: Date): number {
+  return groundTemporalReferences(scrubSecrets(note.trim()).text, now).length;
+}
+
+/**
+ * Bound a whole response, including headers and notices, to `limit`
+ * characters. Row budgets already leave room for their own framing; this is
+ * the final guard for text the row budget does not see (empty-result messages
+ * that echo a long query, upgrade notices). The cut is surrogate-safe and
+ * marked, and keeps an untrusted-data block closed.
+ */
+export function capResponseText(text: string, limit = MCP_RESPONSE_TEXT_LIMIT): string {
+  if (text.length <= limit) return text;
+  // Close the untrusted block only when the cut lands inside it.
+  const opensInside = (head: string) => head.lastIndexOf(MEMORY_CONTEXT_OPEN) > head.lastIndexOf(MEMORY_CONTEXT_CLOSE);
+  const marker = "\n\n[Fossel response truncated]";
+  const closing = `${marker}\n${MEMORY_CONTEXT_CLOSE}`;
+  let tail = marker;
+  let head = text.slice(0, Math.max(0, limit - tail.length));
+  if (opensInside(head)) {
+    tail = closing;
+    head = text.slice(0, Math.max(0, limit - tail.length));
+  }
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  return `${head}${tail}`.slice(0, limit);
+}
+
+/**
+ * A query as echoed in a response header: at most 200 characters, the rule
+ * hooks already used. A long query then never costs delivered memories.
+ */
+export function displayQuery(query: string): string;
+export function displayQuery(query: string | undefined): string | undefined;
+export function displayQuery(query: string | undefined): string | undefined {
+  if (query === undefined || query.length <= 200) return query;
+  let head = query.slice(0, 197);
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  return `${head}...`;
+}
 
 /** Error text for a note over the limit; never echoes the note. */
 export function noteTooLongMessage(length: number, subject = "note"): string {

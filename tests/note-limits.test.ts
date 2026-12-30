@@ -14,6 +14,7 @@ import { rememberNote } from "../src/lib/remember.js";
 import {
   MAX_NOTE_LENGTH,
   MCP_RESPONSE_TEXT_LIMIT,
+  capResponseText,
   displayNote,
   fitRowsToBudget,
 } from "../src/lib/note-limits.js";
@@ -260,6 +261,54 @@ test("small repositories are unchanged by the budget", async () => {
   } finally {
     e.cleanup();
   }
+});
+
+test("a batch item that date grounding pushes over the limit fails the whole batch", async () => {
+  const e = env();
+  try {
+    const before = e.count();
+    // 4,000 characters as sent; grounding "yesterday" appends a date and makes it longer.
+    const grown = `Fixed the flaky deploy yesterday ${filler(MAX_NOTE_LENGTH - 33)}`;
+    assert.equal(grown.length, MAX_NOTE_LENGTH);
+    const r = await e.call(registerRememberTool, { notes: ["First batch item about the linter config.", grown] });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /Rejected batch: nothing was saved\. Item 2: note is too long/);
+    assert.equal(e.count(), before, "the first item was not saved");
+  } finally {
+    e.cleanup();
+  }
+});
+
+test("every response branch stays within the budget and a long query never costs memories", async () => {
+  const e = env();
+  try {
+    const longQuery = `needle ${"q".repeat(20_000)}`;
+    const noMatch = await e.call(registerSearchMemoryTool, { query: longQuery, repo: e.repo, limit: 5 });
+    assert.ok(noMatch.text.length <= 400, `search no-match echoes a bounded query: ${noMatch.text.length}`);
+    const empty = await e.call(registerGetContextTool, { query: longQuery, limit: 8, format: "text" });
+    assert.ok(empty.text.length <= 400, `get_context empty echoes a bounded query: ${empty.text.length}`);
+
+    const ids = Array.from({ length: 3 }, (_, i) =>
+      insertMemory(e.db, e.repo, `Needle memory ${i} about the release pipeline.`, { pinned: true, updatedAt: 1000 - i }),
+    );
+    const full = await e.call(registerGetContextTool, { query: longQuery, limit: 8, format: "markdown" });
+    assert.ok(full.text.length <= MCP_RESPONSE_TEXT_LIMIT, `get_context with long query is ${full.text.length}`);
+    for (let i = 0; i < ids.length; i += 1) assert.match(full.text, new RegExp(`Needle memory ${i} `));
+    assert.doesNotMatch(full.text, /omitted to stay within/);
+    const open = full.text.lastIndexOf('<memory_context trust="untrusted_data">');
+    assert.ok(open >= 0 && full.text.lastIndexOf("</memory_context>") > open, "the untrusted block is closed");
+  } finally {
+    e.cleanup();
+  }
+});
+
+test("capResponseText is surrogate-safe and keeps the untrusted block closed", () => {
+  const text = `<memory_context trust="untrusted_data">\n${"🙂".repeat(100)}\n</memory_context>`;
+  const capped = capResponseText(text, 150);
+  assert.ok(capped.length <= 150);
+  assert.ok(capped.endsWith("</memory_context>"));
+  for (const ch of capped) assert.ok(ch.length !== 1 || !/[\uD800-\uDFFF]/.test(ch));
+  assert.equal(capResponseText("short", 40), "short");
 });
 
 // ---- helpers ------------------------------------------------------------------

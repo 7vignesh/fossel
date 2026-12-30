@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, type MemoryRecord, MEMORY_TYPES, type MemoryType } from "../db/client.js";
-import { fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
+import { capResponseText, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -101,7 +101,7 @@ export function registerGetRepoContextTool(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: fitted.text,
+              text: capResponseText(fitted.text),
             },
           ],
         };

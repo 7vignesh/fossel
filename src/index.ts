@@ -9,7 +9,7 @@ import { getDb, initDb } from "./db/client.js";
 import { serverInstructionsFor } from "./lib/agent-guidance.js";
 import { recordAccess } from "./lib/access.js";
 import { fetchRepoContext, formatContext } from "./lib/context.js";
-import { fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "./lib/note-limits.js";
+import { capResponseText, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "./lib/note-limits.js";
 import { resolveRepo } from "./lib/repo.js";
 import { resolveToolSelection, type ToolName } from "./lib/tool-surface.js";
 import { getVersion } from "./lib/version.js";
@@ -105,7 +105,7 @@ function registerStartupContextResource(server: McpServer): void {
           (shown) => formatContext(shown, { repo: resolved.canonical, format: "markdown" }),
           MCP_RESPONSE_TEXT_LIMIT,
         );
-        const text = rows.length === 0 ? formatContext(rows, { repo: resolved.canonical, format: "markdown" }) : fitted.text;
+        const text = capResponseText(rows.length === 0 ? formatContext(rows, { repo: resolved.canonical, format: "markdown" }) : fitted.text);
         if (bookkeeping) recordAccess(db, fitted.delivered.map((row) => row.row_id));
 
         return {

@@ -444,7 +444,7 @@ Agent-facing retrieval responses have a **16,000-character budget**
 (`get_context`, `search_memory`, `get_repo_context`, `summarize_repo_context`
 and the startup resource); hooks keep their 9,000 / 2,500 budgets. Memories
 are kept whole in ranking order until the next one would not fit; the rest are
-dropped and counted in a closing `[Fossel: N more memories omitted ...]` line.
+dropped and counted in a closing `[Fossel: N more memories omitted ...]` line. Headers echo at most 200 characters of the query (the existing hook rule), and every response, notices included, ends at the budget with `[Fossel response truncated]` as a last resort.
 16,000 fits four notes at the maximum size, and is about six times the
 largest benchmark response (2,603 characters for 50 memories).
 

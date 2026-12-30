@@ -4,6 +4,7 @@ import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPaylo
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
 import { fetchRepoContext, formatBoundedContext, type BoundedContext, type ContextRow } from "./context.js";
+import { displayQuery } from "./note-limits.js";
 import {
   createContextTraceStats,
   createDecisionTraceRecorder,
@@ -503,11 +504,9 @@ function formatRows(
   const ids = rows.map((row) => row.row_id);
   const staleRefs = findStaleFileRefs(db, ids, cwd);
   const unverifiedRefs = findUnverifiedFileRefs(db, ids);
-  const displayQuery =
-    query && query.length > 200 ? `${query.slice(0, 197)}...` : query;
   const options = {
     repo,
-    query: displayQuery,
+    query: displayQuery(query),
     format: "markdown" as const,
     staleRefs,
     unverifiedRefs,

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { recordAccess } from "../lib/access.js";
 import { fetchRepoContextWithRefs, formatContext } from "../lib/context.js";
-import { fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
+import { capResponseText, displayQuery, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import {
   createContextTraceStats,
   createDecisionTraceRecorder,
@@ -81,18 +81,19 @@ export function registerGetContextTool(server: McpServer): void {
           db,
           rows.map((row) => row.row_id),
         );
+        const shownQuery = displayQuery(query);
         const sourceAgents = fetchSourceAgents(
           db,
           rows.map((row) => row.row_id),
         );
         const fitted = fitRowsToBudget(
           withDisplayNotes(rows),
-          (shown) => formatContext(shown, { repo: resolved.canonical, query, format, staleRefs, unverifiedRefs, sourceAgents }),
+          (shown) => formatContext(shown, { repo: resolved.canonical, query: shownQuery, format, staleRefs, unverifiedRefs, sourceAgents }),
           MCP_RESPONSE_TEXT_LIMIT,
         );
         const text =
           rows.length === 0
-            ? formatContext(rows, { repo: resolved.canonical, query, format })
+            ? formatContext(rows, { repo: resolved.canonical, query: shownQuery, format })
             : fitted.text;
         if (bookkeeping) recordAccess(db, fitted.delivered.map((row) => row.row_id));
 
@@ -150,7 +151,8 @@ export function registerGetContextTool(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: notice ? `${text}\n\n${notice}` : text,
+              // The notice and empty-result text sit outside the row budget.
+              text: capResponseText(notice ? `${text}\n\n${notice}` : text),
             },
           ],
         };

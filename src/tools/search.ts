@@ -5,7 +5,7 @@ import { fetchRepoContext, makeTagFilter } from "../lib/context.js";
 import { embeddingsEnabled } from "../lib/embeddings.js";
 import { searchFts } from "../lib/fts.js";
 import { recordAccess } from "../lib/access.js";
-import { fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
+import { capResponseText, displayQuery, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { vectorSearch } from "../lib/vector-index.js";
@@ -64,6 +64,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
             }).canonical
           : undefined;
 
+        const shownQuery = displayQuery(query);
         const tagFilter = makeTagFilter(tags, tagMatch);
         const tagFilterActive = (tags ?? []).some(
           (tag) => tag.trim().length > 0,
@@ -118,17 +119,19 @@ export function registerSearchMemoryTool(server: McpServer): void {
             content: [
               {
                 type: "text",
-                text: resolvedRepo
-                  ? `No memories matched "${query}" in ${resolvedRepo}.`
-                  : `No memories matched "${query}".`,
+                text: capResponseText(
+                  resolvedRepo
+                    ? `No memories matched "${shownQuery}" in ${resolvedRepo}.`
+                    : `No memories matched "${shownQuery}".`,
+                ),
               },
             ],
           };
         }
 
         const header = usedFallback
-          ? `No exact match for "${query}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}; showing recent + pinned context:`
-          : `Search results for "${query}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}:`;
+          ? `No exact match for "${shownQuery}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}; showing recent + pinned context:`
+          : `Search results for "${shownQuery}"${resolvedRepo ? ` in ${resolvedRepo}` : ""}:`;
         const fitted = fitRowsToBudget(
           withDisplayNotes(rows),
           (shown) =>
@@ -152,7 +155,7 @@ export function registerSearchMemoryTool(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: fitted.delivered.length > 0 ? fitted.text : `${header}\n\n${fitted.text}`,
+              text: capResponseText(fitted.delivered.length > 0 ? fitted.text : `${header}\n\n${fitted.text}`),
             },
           ],
         };

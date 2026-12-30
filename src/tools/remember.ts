@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { REMEMBER_DESCRIPTION } from "../lib/agent-guidance.js";
-import { MAX_NOTE_LENGTH, noteTooLongMessage } from "../lib/note-limits.js";
+import { MAX_NOTE_LENGTH, noteTooLongMessage, storedNoteLength } from "../lib/note-limits.js";
 import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import type { MemoryIdInput } from "../lib/memory.js";
 import {
@@ -307,8 +307,10 @@ export function registerRememberTool(server: McpServer): void {
 
         // Size is checked for every item before any is saved, so an oversized
         // item never leaves the batch half written.
+        // Measured as stored (after redaction and date grounding), so an item
+        // that grounding pushes over the limit is caught before anything saves.
         const oversized = call.items
-          .map((item, index) => ({ index, length: item.note.trim().length }))
+          .map((item, index) => ({ index, length: storedNoteLength(item.note) }))
           .filter((item) => item.length > MAX_NOTE_LENGTH);
         if (oversized.length > 0) {
           return {
