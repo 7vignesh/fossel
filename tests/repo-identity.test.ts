@@ -14,6 +14,7 @@ import { handoffScope } from "../src/lib/handoff.js";
 import { adoptLegacy, legacyNoticeFor, previewAdopt } from "../src/lib/legacy.js";
 import { findMemoryByAnyId, supersedeMemory } from "../src/lib/memory.js";
 import { recordEdge } from "../src/lib/edges.js";
+import { approvePendingProposal, getProposal, submitPendingProposal } from "../src/lib/proposals.js";
 import { rememberNote } from "../src/lib/remember.js";
 import {
   LegacyRepoKeyError,
@@ -513,4 +514,135 @@ test("local key format and legacy classification", () => {
   assert.equal(isLegacyRepoKey("acme/app"), false);
   assert.equal(isLegacyRepoKey("proj~0123456789ab"), false);
   assert.match("proj~0123456789ab", LOCAL_KEY);
+});
+
+// ---- review follow-ups -------------------------------------------------------
+
+test("a workspace folder name that differs from the remote repo name still means the workspace", { skip }, () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    const repo = makeRepo(s.dir, "work-api", "https://github.com/acme/api.git");
+    assert.equal(resolveRepoArg("work-api", repo, t.db).canonical, "acme/api");
+    // Even when older rows sit under the folder name, the workspace is meant, not the legacy rows.
+    insertMemory(t.db, "work-api", "legacy folder-key row");
+    assert.equal(resolveRepoArg("work-api", repo, t.db).canonical, "acme/api");
+    assert.equal(resolveRepoArg("api", repo, t.db).canonical, "acme/api");
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
+});
+
+test("adoption reads its selection under the write lock and moves only rows of the source key", () => {
+  const t = createTestDb();
+  try {
+    const legacy = insertMemory(t.db, "proj", "Legacy row about to be replaced");
+    const preview = previewAdopt(t.db, "proj", TARGET, [legacy]);
+    assert.ok(typeof preview !== "string");
+    // Between preview and adoption another writer deletes the row and reuses its rowid for another repo.
+    t.db.prepare("DELETE FROM memories WHERE rowid = ?").run(legacy);
+    t.db
+      .prepare("INSERT INTO memories (rowid, id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, 'foreign-reused', 'acme/other', 'general', 'Other repo row', '[]', 1, 1, 0, '{}', 'other repo row')")
+      .run(legacy);
+    const result = adoptLegacy(t.db, "proj", TARGET, [legacy]);
+    assert.equal(result.status, "error");
+    const row = t.db.prepare("SELECT repo FROM memories WHERE rowid = ?").get(legacy) as { repo: string };
+    assert.equal(row.repo, "acme/other");
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("a pending correction adopted with its key can still be approved; a stale one stays stale", () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    const target = insertMemory(t.db, "proj", "Deploy with the old script");
+    const stale = insertMemory(t.db, "proj", "Cache TTL is 60 seconds");
+    const submit = (note: string, id: number) => {
+      const r = submitPendingProposal(t.db, { note, type: "convention", supersedes_id: id }, { repo: "proj", sourceClient: "codex" });
+      assert.equal(r.status, "stored", JSON.stringify(r));
+      return (r as { proposal: { id: string } }).proposal.id;
+    };
+    const valid = submit("Deploy with the new pipeline", target);
+    const staleProposal = submit("Cache TTL is 120 seconds", stale);
+    // The second target changes after its correction was proposed.
+    t.db.prepare("UPDATE memories SET note = 'Cache TTL is 90 seconds' WHERE rowid = ?").run(stale);
+
+    assert.equal(adoptLegacy(t.db, "proj", TARGET).status, "adopted");
+
+    const approved = approvePendingProposal(t.db, TARGET, valid, s.dir);
+    assert.equal(approved.status, "approved", JSON.stringify(approved));
+    const old = t.db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(target) as { valid_to: number | null };
+    assert.notEqual(old.valid_to, null, "the adopted target is superseded by the approved correction");
+
+    const rejected = approvePendingProposal(t.db, TARGET, staleProposal, s.dir);
+    assert.equal(rejected.status, "stale");
+    assert.equal(getProposal(t.db, TARGET, staleProposal)?.status, "pending");
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
+});
+
+test("legacy keys that contain spaces can be shown and adopted when quoted", { skip }, () => {
+  const s = scratch();
+  const t = createTestDb();
+  try {
+    const workspace = makeRepo(s.dir, "My-Project");
+    const current = resolveRepo(workspace, t.db).canonical;
+    insertMemory(t.db, "My Project", "Spaced legacy note");
+    const state = createInspectorState(null);
+    const run = (line: string) => runInspectorCommand(t.db, state, line, { workspace }).lines.join("\n");
+    assert.match(run('legacy show "My Project"'), /Spaced legacy note/);
+    assert.match(run('legacy adopt "My Project" --dry-run'), /Dry run: nothing was changed/);
+    assert.match(run('legacy adopt "My Project'), /Unclosed quote/);
+    run('legacy adopt "My Project"');
+    assert.match(run("y"), /Adopted 1 memory/);
+    assert.equal((t.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ?").get(current) as { n: number }).n, 1);
+  } finally {
+    t.cleanup();
+    s.cleanup();
+  }
+});
+
+test("fossel inspect legacy keeps a spaced key as one argument", { skip }, () => {
+  const s = scratch();
+  try {
+    const workspace = makeRepo(s.dir, "spaced");
+    const dbPath = join(s.dir, "memory.db");
+    const seed = new Database(dbPath);
+    runMigrations(seed);
+    insertMemory(seed, "My Project", "CLI spaced legacy note");
+    seed.close();
+    const cli = join(process.cwd(), "src", "cli.ts");
+    const tsx = join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
+    const r = spawnSync(process.execPath, [tsx, cli, "inspect", "legacy", "show", "My Project"], {
+      cwd: workspace,
+      env: { ...process.env, FOSSEL_DB_PATH: dbPath },
+      input: "quit\n",
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /CLI spaced legacy note/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("the legacy notice counts only the matching key's live rows", () => {
+  const t = createTestDb();
+  try {
+    insertMemory(t.db, "proj", "live legacy");
+    const gone = insertMemory(t.db, "proj", "superseded legacy");
+    t.db.prepare("UPDATE memories SET valid_to = 1 WHERE rowid = ?").run(gone);
+    insertMemory(t.db, "other", "unrelated legacy");
+    assert.match(legacyNoticeFor(t.db, "proj~0123456789ab") ?? "", /1 older memory/);
+    // A remote repo named proj may be where those rows came from; the notice is count-only.
+    assert.match(legacyNoticeFor(t.db, "acme/proj") ?? "", /1 older memory/);
+    assert.equal(legacyNoticeFor(t.db, "unrelated~0123456789ab"), null);
+  } finally {
+    t.cleanup();
+  }
 });

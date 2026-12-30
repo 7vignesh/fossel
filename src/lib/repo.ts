@@ -9,6 +9,10 @@ export interface ResolvedRepo {
   canonical: string;
   /** Human-readable name: `owner/repo` for remote keys, the folder name for local ones. */
   label: string;
+  /** Unsanitized display name (see CanonicalRepoName); the key itself for explicit inputs. */
+  displayName: string;
+  /** Basename of the working directory, when the key was resolved from one. */
+  folder?: string;
   cwd: string;
   gitRemote: string | null;
   source: "git-remote" | "local-git" | "directory" | "alias" | "input";
@@ -159,15 +163,13 @@ function sanitizeLabel(name: string): string {
   return cleaned.length > 0 ? cleaned : "repo";
 }
 
-/** Folder name of the main checkout (or of the directory outside Git). */
-function scopeLabel(scope: RepoScope): string {
-  const name =
-    scope.kind === "directory"
-      ? basename(scope.path)
-      : basename(scope.path) === ".git"
-        ? basename(dirname(scope.path))
-        : basename(scope.path).replace(/\.git$/i, "");
-  return sanitizeLabel(name);
+/** Raw folder name of the main checkout (or of the directory outside Git), for display. */
+function scopeName(scope: RepoScope): string {
+  return scope.kind === "directory"
+    ? basename(scope.path)
+    : basename(scope.path) === ".git"
+      ? basename(dirname(scope.path))
+      : basename(scope.path).replace(/\.git$/i, "");
 }
 
 function shortHash(input: string): string {
@@ -237,7 +239,14 @@ function lookupAlias(db: Database.Database, alias: string): AliasRow | null {
 
 export interface CanonicalRepoName {
   canonical: string;
+  /** Key-safe readable part of `canonical`. */
   label: string;
+  /**
+   * Unsanitized display name: `owner/repo` for remote keys, else the main
+   * checkout's (or directory's) folder name exactly as on disk. Handoffs show
+   * this, as they did before physical repository keys.
+   */
+  displayName: string;
   source: "git-remote" | "local-git" | "directory";
   gitRemote: string | null;
   folder: string;
@@ -267,12 +276,13 @@ export function canonicalRepoName(
   const folder = detectFolderName(cwd);
   if (parsed) {
     if (parsed.path.includes("/")) {
-      return { canonical: parsed.path, label: parsed.path, source: "git-remote", gitRemote, folder };
+      return { canonical: parsed.path, label: parsed.path, displayName: parsed.path, source: "git-remote", gitRemote, folder };
     }
     const label = sanitizeLabel(parsed.path);
     return {
       canonical: `${label}~${shortHash(`remote:${parsed.host}/${parsed.path}`)}`,
       label,
+      displayName: parsed.path,
       source: "git-remote",
       gitRemote,
       folder,
@@ -280,10 +290,12 @@ export function canonicalRepoName(
   }
   const located = physicalRepoScope(cwd, options.gitEnv);
   if (!located.ok) throw new RepoIdentityError(located.message);
-  const label = scopeLabel(located.scope);
+  const name = scopeName(located.scope);
+  const label = sanitizeLabel(name);
   return {
     canonical: `${label}~${shortHash(located.scope.key)}`,
     label,
+    displayName: name.length > 0 ? name : folder,
     source: located.scope.kind === "git" ? "local-git" : "directory",
     gitRemote,
     folder,
@@ -299,7 +311,7 @@ export function resolveRepo(
   db: Database.Database,
   options: { gitEnv?: NodeJS.ProcessEnv; persistAliases?: boolean } = {},
 ): ResolvedRepo {
-  const { canonical, label, source, gitRemote } = canonicalRepoName(cwd, options);
+  const { canonical, label, displayName, source, gitRemote, folder } = canonicalRepoName(cwd, options);
 
   if (options.persistAliases !== false) {
     upsertAlias(db, canonical, canonical);
@@ -308,6 +320,8 @@ export function resolveRepo(
   return {
     canonical,
     label,
+    displayName,
+    folder,
     cwd,
     gitRemote,
     source,
@@ -367,7 +381,13 @@ export function resolveRepoArg(
     // own key, as before; tightening that is tracked in #331.
     if (!options.trusted) {
       const workspace = resolveRepo(cwd, db, { persistAliases });
-      if (trimmed === workspace.label || trimmed === repoKeyLabel(workspace.canonical)) {
+      // The cwd folder name was an alias of the workspace in earlier releases,
+      // even when it differs from the remote's repository name.
+      if (
+        trimmed === workspace.label ||
+        trimmed === workspace.folder ||
+        trimmed === repoKeyLabel(workspace.canonical)
+      ) {
         return { ...workspace, source: "alias" };
       }
       if (hasStoredRows(db, trimmed)) throw new LegacyRepoKeyError(legacyKeyMessage(trimmed));
@@ -378,6 +398,7 @@ export function resolveRepoArg(
       return {
         canonical: aliasRow.canonical,
         label: repoKeyLabel(aliasRow.canonical),
+        displayName: aliasRow.canonical,
         cwd,
         gitRemote: null,
         source: "alias",
@@ -391,6 +412,7 @@ export function resolveRepoArg(
   return {
     canonical: trimmed,
     label: repoKeyLabel(trimmed),
+    displayName: trimmed,
     cwd,
     gitRemote: null,
     source: "input",

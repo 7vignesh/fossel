@@ -1694,8 +1694,41 @@ function confirmProposalDecision(
 
 const LEGACY_SHOW_LIMIT = 50;
 
+/**
+ * Split on whitespace, keeping "double-quoted" runs (with \" escapes) as one
+ * word, so keys that contain spaces can be named. Null for an unclosed quote.
+ */
+function splitWords(arg: string): string[] | null {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quoted = false;
+  for (let i = 0; i < arg.length; i += 1) {
+    const ch = arg[i];
+    if (quoted) {
+      if (ch === "\\" && i + 1 < arg.length) word += arg[++i];
+      else if (ch === '"') quoted = false;
+      else word += ch;
+    } else if (ch === '"') {
+      quoted = true;
+      inWord = true;
+    } else if (/\s/.test(ch)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += ch;
+      inWord = true;
+    }
+  }
+  if (quoted) return null;
+  if (inWord) words.push(word);
+  return words;
+}
+
 function parseAdoptArgs(arg: string): { key: string; ids?: number[]; dryRun: boolean } | string {
-  const words = arg.split(/\s+/).filter(Boolean);
+  const words = splitWords(arg);
+  if (words === null) return "Unclosed quote. Quote a key that contains spaces: legacy adopt \"My Project\"";
   let key = "";
   let ids: number[] | undefined;
   let dryRun = false;
@@ -1746,16 +1779,19 @@ function cmdLegacy(db: Database.Database, state: InspectorState, arg: string, op
     ];
   }
   if (sub === "show") {
-    if (!rest) return ["Missing key. Usage: legacy show <key>"];
+    const words = splitWords(rest);
+    if (words === null) return ['Unclosed quote. Quote a key that contains spaces: legacy show "My Project"'];
+    if (words.length !== 1) return ['Missing key. Usage: legacy show <key> (quote a key that contains spaces)'];
+    const key = words[0];
     const rows = db
       .prepare("SELECT rowid AS row_id, type, note, valid_to FROM memories WHERE repo = ? ORDER BY rowid LIMIT ?")
-      .all(rest, LEGACY_SHOW_LIMIT + 1) as Array<{ row_id: number; type: string; note: string; valid_to: number | null }>;
-    if (rows.length === 0) return [`No memories are stored under "${safeOneLine(rest, 120)}".`];
-    const lines = [`Memories stored under "${safeOneLine(rest, 120)}" (read-only):`];
+      .all(key, LEGACY_SHOW_LIMIT + 1) as Array<{ row_id: number; type: string; note: string; valid_to: number | null }>;
+    if (rows.length === 0) return [`No memories are stored under "${safeOneLine(key, 120)}".`];
+    const lines = [`Memories stored under "${safeOneLine(key, 120)}" (read-only):`];
     for (const row of rows.slice(0, LEGACY_SHOW_LIMIT)) {
       lines.push(`  #${row.row_id} ${row.type}${row.valid_to === null ? "" : " (superseded)"}: ${safeOneLine(row.note, 100)}`);
     }
-    if (rows.length > LEGACY_SHOW_LIMIT) lines.push(`  ... more than ${LEGACY_SHOW_LIMIT}; use \`legacy adopt ${safeOneLine(rest, 60)} --dry-run\` for totals.`);
+    if (rows.length > LEGACY_SHOW_LIMIT) lines.push(`  ... more than ${LEGACY_SHOW_LIMIT}; use \`legacy adopt ${safeOneLine(key, 60)} --dry-run\` for totals.`);
     return lines;
   }
   if (sub === "adopt") {

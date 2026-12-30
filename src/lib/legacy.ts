@@ -10,6 +10,11 @@
 
 import type Database from "better-sqlite3";
 import { clearIdfCache } from "./idf.js";
+import {
+  getMemoryLifecycleRecord,
+  getMemoryLifecycleRecordByStableId,
+  memoryLifecycleFingerprint,
+} from "./memory.js";
 import { safeMultiline, terminalSafe } from "./inspector.js";
 import { isLegacyRepoKey, repoKeyLabel } from "./repo.js";
 
@@ -33,7 +38,7 @@ export interface AdoptPreview {
   splitEdges: number;
   /** Superseded memories whose replacement stays behind (selective adoption only). */
   splitSupersessions: number;
-  rows: Array<{ row_id: number; type: string; note: string; valid_to: number | null }>;
+  rows: Array<{ row_id: number; id: string; type: string; note: string; valid_to: number | null }>;
 }
 
 export type AdoptResult =
@@ -76,9 +81,11 @@ export function listLegacyKeys(db: Database.Database): RepoKeyCount[] {
  */
 export function legacyNoticeFor(db: Database.Database, canonical: string): string | null {
   const label = repoKeyLabel(canonical);
-  const match = listLegacyKeys(db).find((row) => row.repo === label && row.live > 0);
-  if (!match) return null;
-  return `Fossel: ${match.live} older memor${match.live === 1 ? "y" : "ies"} saved under the folder name "${terminalSafe(match.repo)}" ${match.live === 1 ? "is" : "are"} not shown for this repository. Ask the user to review them with \`fossel inspect legacy\`.`;
+  if (!isLegacyRepoKey(label)) return null;
+  // One indexed lookup on the matching key; no database-wide scan.
+  const live = (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ? AND valid_to IS NULL").get(label) as { n: number }).n;
+  if (live === 0) return null;
+  return `Fossel: ${live} older memor${live === 1 ? "y" : "ies"} saved under the folder name "${terminalSafe(label)}" ${live === 1 ? "is" : "are"} not shown for this repository. Ask the user to review them with \`fossel inspect legacy\`.`;
 }
 
 function parseIds(ids: number[] | undefined): number[] | undefined {
@@ -146,7 +153,7 @@ export function previewAdopt(
     proposals,
     splitEdges,
     splitSupersessions,
-    rows: rows.map(({ row_id, type, note, valid_to }) => ({ row_id, type, note, valid_to })),
+    rows,
   };
 }
 
@@ -164,18 +171,20 @@ export function adoptLegacy(
   ids?: number[],
 ): AdoptResult {
   const selected = parseIds(ids);
-  const preview = previewAdopt(db, from, to, selected);
-  if (typeof preview === "string") return { status: "error", message: preview };
 
+  // The selection is read inside the write transaction: another writer cannot
+  // delete a chosen row and reuse its rowid for another repository in between.
   const tx = db.transaction((): AdoptResult => {
+    const preview = previewAdopt(db, from, to, selected);
+    if (typeof preview === "string") return { status: "error", message: preview };
     const now = Math.floor(Date.now() / 1000);
     const moving = preview.rows.map((row) => row.row_id);
-    const wanted = new Set(moving);
-    const movingIds = new Set(
-      (db.prepare("SELECT rowid AS row_id, id FROM memories WHERE repo = ?").all(from) as Array<{ row_id: number; id: string }>)
-        .filter((row) => wanted.has(row.row_id))
-        .map((row) => row.id),
-    );
+    const movingIds = new Set(preview.rows.map((row) => row.id));
+    const fingerprintsBefore = new Map<string, string>();
+    for (const rowId of moving) {
+      const record = getMemoryLifecycleRecord(db, rowId);
+      if (record) fingerprintsBefore.set(record.id, memoryLifecycleFingerprint(record));
+    }
 
     // Live relationships that would join two repositories are tombstoned first,
     // the same way deleting an endpoint tombstones them.
@@ -192,10 +201,10 @@ export function adoptLegacy(
       }
     }
 
-    const select = db.prepare("SELECT metadata_json FROM memories WHERE rowid = ?");
-    const update = db.prepare("UPDATE memories SET repo = ?, metadata_json = ? WHERE rowid = ?");
+    const select = db.prepare("SELECT metadata_json FROM memories WHERE rowid = ? AND repo = ?");
+    const update = db.prepare("UPDATE memories SET repo = ?, metadata_json = ? WHERE rowid = ? AND repo = ?");
     for (const rowId of moving) {
-      const raw = (select.get(rowId) as { metadata_json: string }).metadata_json;
+      const raw = (select.get(rowId, from) as { metadata_json: string }).metadata_json;
       let metadata: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(raw);
@@ -206,13 +215,14 @@ export function adoptLegacy(
       const changelog = Array.isArray(metadata.changelog) ? (metadata.changelog as unknown[]) : [];
       changelog.push({ at: now, action: "adopted", from });
       metadata.changelog = changelog;
-      update.run(to, JSON.stringify(metadata), rowId);
+      update.run(to, JSON.stringify(metadata), rowId, from);
     }
 
     let proposalsMoved = 0;
     if (!selected) {
       // Pending proposals are unique per (repo, dedupe_key); a clash keeps that proposal under the old key.
       proposalsMoved = db.prepare("UPDATE OR IGNORE memory_proposals SET repo = ? WHERE repo = ?").run(to, from).changes;
+      rebindCorrections(db, from, to, fingerprintsBefore);
     }
     db.prepare("INSERT OR IGNORE INTO repo_aliases (alias, canonical, created_at) VALUES (?, ?, ?)").run(to, to, now);
     return { status: "adopted", preview, proposalsMoved, edgesTombstoned };
@@ -220,13 +230,49 @@ export function adoptLegacy(
 
   try {
     const result = tx.immediate();
-    clearIdfCache();
+    if (result.status === "adopted") clearIdfCache();
     return result;
   } catch (error) {
     return {
       status: "error",
       message: `Adoption failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`,
     };
+  }
+}
+
+/**
+ * Pending corrections moved with their key still name the old repository and
+ * the target's pre-adoption fingerprint, so approval would always call them
+ * stale. A binding that was valid just before adoption is moved to the new
+ * repository and fingerprint; one that was already stale is left untouched,
+ * so it still fails approval for its real reason.
+ */
+function rebindCorrections(
+  db: Database.Database,
+  from: string,
+  to: string,
+  fingerprintsBefore: Map<string, string>,
+): void {
+  const pending = db
+    .prepare("SELECT id, correction_target_json FROM memory_proposals WHERE repo = ? AND status = 'pending' AND correction_target_json IS NOT NULL")
+    .all(to) as Array<{ id: string; correction_target_json: string }>;
+  const write = db.prepare("UPDATE memory_proposals SET correction_target_json = ? WHERE id = ? AND repo = ?");
+  for (const row of pending) {
+    let binding: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(row.correction_target_json);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      binding = parsed as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const memoryId = typeof binding.memoryId === "string" ? binding.memoryId : "";
+    if (binding.repo !== from || binding.fingerprint !== fingerprintsBefore.get(memoryId)) continue;
+    const target = getMemoryLifecycleRecordByStableId(db, memoryId);
+    if (!target || target.repo !== to) continue;
+    binding.repo = to;
+    binding.fingerprint = memoryLifecycleFingerprint(target);
+    write.run(JSON.stringify(binding), row.id, to);
   }
 }
 

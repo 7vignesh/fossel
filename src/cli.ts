@@ -969,7 +969,7 @@ function runHandoff(args: string[]): void {
   initDb(resolveDbPath());
   try {
     const db = getDb();
-    const label = terminalSafe(resolveRepo(process.cwd(), db, { gitEnv }).label);
+    const label = terminalSafe(resolveRepo(process.cwd(), db, { gitEnv }).displayName);
     const now = Math.floor(Date.now() / 1000);
     if (parsed.action === "show") {
       const handoff = getHandoff(db, scope.key);
@@ -1132,7 +1132,9 @@ async function runInspect(args: string[] = []): Promise<void> {
   // `fossel inspect legacy ...` runs that command first, then keeps reading
   // lines, so a confirmation can follow on the terminal or on piped input.
   if (args.length > 0) {
-    print(runInspectorCommand(db, state, args.join(" "), { color, workspace: process.cwd() }).lines);
+    // Keep shell argument boundaries: a key such as "My Project" stays one word.
+    const line = args.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg)).join(" ");
+    print(runInspectorCommand(db, state, line, { color, workspace: process.cwd() }).lines);
   }
   prompt();
   for await (const line of rl) {

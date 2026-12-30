@@ -195,7 +195,7 @@ export function commitStopHandoffCapture(
     const label = terminalSafe(resolveRepo(request.checkoutCwd, db, {
       gitEnv,
       persistAliases: policyAllowsBookkeeping(policy),
-    }).label);
+    }).displayName);
     const result = saveHandoff(db, located.scope.key, label, request.fields, { replace: false });
     return { status: result.status === "exists" ? "existing" : "saved" };
   } catch {

@@ -544,7 +544,7 @@ Fossel resolves one key per repository, in this order:
 
 Two unrelated repositories that happen to share a folder name therefore get different keys. If Git cannot verify a checkout (Git missing, unsafe ownership), Fossel does not guess: MCP reads and writes report that the identity could not be verified, and hooks stay silent.
 
-**Explicit `repo` arguments.** `repo: "owner/repo"` and `repo: "name~hash"` keys behave as before. A bare name means this workspace only when it equals the workspace's folder or repository name. A bare name that holds older rows is refused (see below). Nothing is aliased by name similarity, so `app` no longer links to `acme/app`; existing bare aliases in the database are ignored.
+**Explicit `repo` arguments.** `repo: "owner/repo"` and `repo: "name~hash"` keys behave as before. A bare name means this workspace only when it equals the workspace's folder name or repository name (so `work-api` still works in a folder `work-api` whose remote is `acme/api`). A bare name that holds older rows is refused (see below). Nothing is aliased by name similarity, so `app` no longer links to `acme/app`; existing bare aliases in the database are ignored.
 
 **Moving or renaming a no-remote checkout** changes its key, exactly as it changes its handoff scope. Its memories stay under the old key and are recovered with `fossel inspect legacy adopt <old-key>`. Adding a remote later also changes the key (to `owner/repo`); adopt the old `folder~hash` key the same way. A remote-based key is not affected by moves.
 
@@ -558,9 +558,10 @@ fossel inspect legacy show proj                # read the notes (terminal only)
 fossel inspect legacy adopt proj --dry-run     # preview
 fossel inspect legacy adopt proj               # confirm with y
 fossel inspect legacy adopt proj --ids 1,4,9   # only some rows (a key that mixed two projects)
+fossel inspect legacy adopt "My Project"       # quote a key that contains spaces
 ```
 
-Run it from the repository that owns the rows. Adoption is one transaction, re-keys rows in place (ids, history, pins, supersession, file references, embeddings, entities and relationships stay attached), does not edit note text, and records an `adopted` entry in each row's history. With `--ids`, a relationship between a moved and an unmoved memory is tombstoned, and the preview says so. Pending proposals move only with a whole-key adoption. Nothing is deduplicated; run `fossel compact` afterwards if needed. `fossel init` and `fossel doctor --fix` no longer merge keys: they only report other keys that share this repository's name.
+Run it from the repository that owns the rows. Adoption is one transaction, re-keys rows in place (ids, history, pins, supersession, file references, embeddings, entities and relationships stay attached), does not edit note text, and records an `adopted` entry in each row's history. With `--ids`, a relationship between a moved and an unmoved memory is tombstoned, and the preview says so. Pending proposals move only with a whole-key adoption; a pending correction whose target was unchanged moves with its binding intact and can still be approved. Nothing is deduplicated; run `fossel compact` afterwards if needed. `fossel init` and `fossel doctor --fix` no longer merge keys: they only report other keys that share this repository's name.
 
 **Rollback.** Before adopting, copy the database file or run `export_memories`. To undo an adoption, run `fossel inspect legacy adopt <new-key>` from a repository whose key is the old one, or restore the copy. Downgrading to 3.5.0 still sees untouched legacy rows, but not rows written under `folder~hash` keys.
 
