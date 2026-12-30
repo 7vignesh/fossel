@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, type MemoryRecord, MEMORY_TYPES, type MemoryType } from "../db/client.js";
+import { capResponseText, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { wrapUntrusted } from "../lib/untrusted.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -76,32 +77,31 @@ export function registerGetRepoContextTool(server: McpServer): void {
           };
         }
 
-        const grouped = new Map<MemoryType, string[]>();
-        for (const memory of rows) {
-          const tags = parseTags(memory.tags);
-          const tagSuffix = tags.length > 0 ? ` [tags: ${tags.join(", ")}]` : "";
-          const pinPrefix = memory.pinned ? "📌 Pinned " : "";
-          const item = `- (${memory.row_id} | legacy: ${memory.id}) ${pinPrefix}${memory.note}${tagSuffix}`;
-          const existing = grouped.get(memory.type) ?? [];
-          existing.push(item);
-          grouped.set(memory.type, existing);
-        }
-
-        const sections: string[] = [];
-        for (const type of MEMORY_TYPES) {
-          const entries = grouped.get(type);
-          if (!entries || entries.length === 0) {
-            continue;
+        const render = (shown: MemoryRecord[]): string => {
+          const grouped = new Map<MemoryType, string[]>();
+          for (const memory of shown) {
+            const tags = parseTags(memory.tags);
+            const tagSuffix = tags.length > 0 ? ` [tags: ${tags.join(", ")}]` : "";
+            const pinPrefix = memory.pinned ? "📌 Pinned " : "";
+            const item = `- (${memory.row_id} | legacy: ${memory.id}) ${pinPrefix}${memory.note}${tagSuffix}`;
+            grouped.set(memory.type, [...(grouped.get(memory.type) ?? []), item]);
           }
-
-          sections.push(`${formatTypeHeading(type)}\n${entries.join("\n")}`);
-        }
+          const sections: string[] = [];
+          for (const type of MEMORY_TYPES) {
+            const entries = grouped.get(type);
+            if (entries && entries.length > 0) {
+              sections.push(`${formatTypeHeading(type)}\n${entries.join("\n")}`);
+            }
+          }
+          return wrapUntrusted(`Repository context for ${resolved.canonical}\nTotal memories: ${shown.length}\n\n${sections.join("\n\n")}`);
+        };
+        const fitted = fitRowsToBudget(withDisplayNotes(rows), render, MCP_RESPONSE_TEXT_LIMIT);
 
         return {
           content: [
             {
               type: "text",
-              text: wrapUntrusted(`Repository context for ${resolved.canonical}\nTotal memories: ${rows.length}\n\n${sections.join("\n\n")}`),
+              text: capResponseText(fitted.text),
             },
           ],
         };

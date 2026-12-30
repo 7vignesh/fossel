@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { REMEMBER_DESCRIPTION } from "../lib/agent-guidance.js";
+import { batchSizeRejection } from "../lib/note-limits.js";
 import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import type { MemoryIdInput } from "../lib/memory.js";
 import {
@@ -302,6 +303,12 @@ export function registerRememberTool(server: McpServer): void {
               },
             ],
           };
+        }
+
+        // Checked for every item before any is saved (rule in lib/note-limits).
+        const rejection = batchSizeRejection(call.items.map((item) => item.note));
+        if (rejection) {
+          return { isError: true, content: [{ type: "text", text: rejection }] };
         }
 
         const results: BatchItemResult[] = call.items.map((item) => {

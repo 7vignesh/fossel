@@ -18,6 +18,7 @@ import {
   type MemoryIdInput,
   type SupersedeResult,
 } from "./memory.js";
+import { MAX_NOTE_LENGTH, noteTooLongMessage } from "./note-limits.js";
 import { resolveRepoArg } from "./repo.js";
 import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { groundTemporalReferences } from "./temporal.js";
@@ -61,7 +62,7 @@ export interface RememberSaved {
 
 export interface RememberRejected {
   status: "rejected";
-  reason: "secret" | "injection" | "supersede_not_found";
+  reason: "secret" | "injection" | "supersede_not_found" | "too_long";
   /** Safe to show: never contains the rejected note or matched secret. */
   message: string;
 }
@@ -155,6 +156,10 @@ export function rememberNote(
 ): RememberResult {
   // Check before any write, including alias/metadata writes, and never return
   // the matched text.
+  const inputLength = input.note.trim().length;
+  if (inputLength > MAX_NOTE_LENGTH) {
+    return { status: "rejected", reason: "too_long", message: noteTooLongMessage(inputLength) };
+  }
   const secret = findSecretPattern(input.note);
   if (secret) {
     return {
@@ -179,9 +184,13 @@ export function rememberNote(
   const redactions = scrubbed.redactions;
 
   const run = db.transaction((): RememberResult => {
-    const resolved = resolveRepoArg(input.repo, workspace, db, { trusted: input.trustedRepo });
     // Ground relative dates so the memory stays meaningful over time.
     const note = groundTemporalReferences(scrubbed.text);
+    // Grounding can lengthen a note; the stored text must also fit.
+    if (note.length > MAX_NOTE_LENGTH) {
+      return { status: "rejected", reason: "too_long", message: noteTooLongMessage(note.length) };
+    }
+    const resolved = resolveRepoArg(input.repo, workspace, db, { trusted: input.trustedRepo });
     // Skip heuristic inference when the agent opted out (infer=false),
     // falling back to "general" type and the supplied tags only.
     const shouldInfer = input.infer !== false;

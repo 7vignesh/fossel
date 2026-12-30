@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb, MEMORY_TYPES, type MemoryType } from "../db/client.js";
+import { capResponseText, fitRowsToBudget, MCP_RESPONSE_TEXT_LIMIT, withDisplayNotes } from "../lib/note-limits.js";
 import { resolveRepoArg } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
@@ -71,33 +72,32 @@ export function registerSummarizeRepoContextTool(server: McpServer): void {
           };
         }
 
-        const pinnedLines = rows
-          .filter((row) => row.pinned === 1)
-          .map((row) => `- (${row.row_id}) ${row.note}`);
-
-        const sections: string[] = [`Fossel Context Summary: ${resolved.canonical}`];
-
-        if (pinnedLines.length > 0) {
-          sections.push(`📌 Pinned\n${pinnedLines.join("\n")}`);
-        }
-
-        for (const type of MEMORY_TYPES) {
-          const entries = rows
-            .filter((row) => row.type === type)
+        const render = (shown: SummaryRow[]): string => {
+          const pinnedLines = shown
+            .filter((row) => row.pinned === 1)
             .map((row) => `- (${row.row_id}) ${row.note}`);
-
-          if (entries.length === 0) {
-            continue;
+          const sections: string[] = [`Fossel Context Summary: ${resolved.canonical}`];
+          if (pinnedLines.length > 0) {
+            sections.push(`📌 Pinned\n${pinnedLines.join("\n")}`);
           }
-
-          sections.push(`${sectionTitleByType[type]}\n${entries.join("\n")}`);
-        }
+          for (const type of MEMORY_TYPES) {
+            const entries = shown
+              .filter((row) => row.type === type)
+              .map((row) => `- (${row.row_id}) ${row.note}`);
+            if (entries.length > 0) {
+              sections.push(`${sectionTitleByType[type]}\n${entries.join("\n")}`);
+            }
+          }
+          return sections.join("\n\n");
+        };
+        // Rows are already pinned-first, newest-first; the budget keeps that order.
+        const fitted = fitRowsToBudget(withDisplayNotes(rows), render, MCP_RESPONSE_TEXT_LIMIT);
 
         return {
           content: [
             {
               type: "text",
-              text: sections.join("\n\n"),
+              text: capResponseText(fitted.text),
             },
           ],
         };

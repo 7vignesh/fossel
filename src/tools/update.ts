@@ -6,6 +6,7 @@ import { unsafeNoteMessage } from "../lib/injection.js";
 import { recordEntities } from "../lib/entities.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
+import { MAX_NOTE_LENGTH, noteTooLongMessage } from "../lib/note-limits.js";
 import { notFoundInRepo, workspaceRepoKey } from "../lib/repo-boundary.js";
 import { indexMemoryEmbedding } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
@@ -104,7 +105,11 @@ export function registerUpdateMemoryTool(server: McpServer): void {
           };
         }
 
-        const rejection = content ? unsafeNoteMessage(content) : null;
+        const rejection = !content
+          ? null
+          : content.length > MAX_NOTE_LENGTH
+            ? noteTooLongMessage(content.length, "content")
+            : unsafeNoteMessage(content);
         if (rejection) {
           return {
             isError: true,

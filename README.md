@@ -425,11 +425,43 @@ memory where identifiers are the entities. No LLM, no spaCy, no model download.
 Six entity kinds are extracted via regex heuristics: `file`, `package`,
 `function`, `identifier`, `service`, `ticket`.
 
+### Note size and response budgets
+
+A memory note can be at most **4,000 characters** (JavaScript string length,
+so an emoji counts as two). Every write path enforces it: `remember` (single
+and batch), `store_context`, `update_memory`, `propose_memory`, hook proposal
+capture, proposal revision and approval, and `import_memories`. An oversized
+note is refused with an error naming the limit; a `remember` batch with any
+oversized item saves nothing; import skips the oversized rows and reports
+how many.
+
+Why 4,000: it is the proposal limit Fossel already enforced and the size cap
+topic recall already used for rollback notes. Real notes are far smaller (the
+committed benchmark fixtures peak at 342 characters, p99 159), so the limit
+only stops pasted logs and files.
+
+Agent-facing retrieval responses have a **16,000-character budget**
+(`get_context`, `search_memory`, `get_repo_context`, `summarize_repo_context`
+and the startup resource); hooks keep their 9,000 / 2,500 budgets. Memories
+are kept whole in ranking order until the next one would not fit; the rest are
+dropped and counted in a closing `[Fossel: N more memories omitted ...]` line. Headers echo at most 200 characters of the query (the existing hook rule), and every response, notices included, ends at the budget with `[Fossel response truncated]` as a last resort.
+16,000 fits four notes at the maximum size, and is about six times the
+largest benchmark response (2,603 characters for 50 memories).
+
+Rows stored before the limit existed are never deleted or rewritten. MCP
+tools show at most 4,000 characters of such a note, ending in
+`[note truncated: showing N of M characters; full text: fossel inspect show <id>]`;
+hooks cut it at their own budget with `[Fossel context truncated]`. Neither
+cut splits a surrogate pair. `fossel inspect show` and `export_memories` keep
+the full text.
+
 ### Access tracking
 
 Fossel tracks which memories are actually useful. Every time a memory is
-returned to you (via `get_context` or `search_memory`), its `access_count` is
-incremented and `last_accessed_at` is updated. This data is used as a
+delivered to you (via `get_context`, `search_memory`'s recent + pinned
+fallback, or a hook), its `access_count` is incremented and
+`last_accessed_at` is updated. Memories dropped by a response budget are not
+counted. This data is used as a
 tiebreaker in retrieval — between two equally-recent memories, the one that's
 been useful before surfaces first.
 

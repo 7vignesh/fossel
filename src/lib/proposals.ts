@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { MEMORY_TYPES, type MemoryType } from "../db/client.js";
 import { findDuplicate, normalizeText } from "./dedupe.js";
 import { findInjectionPattern, injectionMessage } from "./injection.js";
+import { MAX_NOTE_LENGTH, noteTooLongMessage } from "./note-limits.js";
 import { rememberNote } from "./remember.js";
 import {
   getMemoryLifecycleRecordByStableId,
@@ -17,7 +18,8 @@ import { findSecretPattern, scrubSecrets } from "./secrets.js";
 import { normalizeSourceAgent } from "./source-agent.js";
 import { groundTemporalReferences } from "./temporal.js";
 
-export const MAX_PROPOSAL_NOTE_LENGTH = 4000;
+/** Proposals share the durable note limit (src/lib/note-limits.ts). */
+export const MAX_PROPOSAL_NOTE_LENGTH = MAX_NOTE_LENGTH;
 export const MAX_PROPOSAL_TAGS = 5;
 export const MAX_PROPOSAL_TAG_LENGTH = 64;
 const MAX_REPOSITORY_LENGTH = 256;
@@ -226,7 +228,7 @@ function validateCandidate(candidate: unknown): ValidatedCandidate {
     return { ok: false, result: rejected("invalid", "candidate.note is required.") };
   }
   if (trimmedNote.length > MAX_PROPOSAL_NOTE_LENGTH) {
-    return { ok: false, result: rejected("invalid", "candidate.note is too long.") };
+    return { ok: false, result: rejected("invalid", noteTooLongMessage(trimmedNote.length, "candidate.note")) };
   }
   // Normalize line endings for storage and the exact-content deduplication key.
   const unixNote = trimmedNote.replace(/\r\n?/g, "\n");
@@ -253,7 +255,7 @@ function validateCandidate(candidate: unknown): ValidatedCandidate {
   // Only the scrubbed text is stored and used for the deduplication key.
   const note = scrubSecrets(unixNote).text;
   if (note.length > MAX_PROPOSAL_NOTE_LENGTH) {
-    return { ok: false, result: rejected("invalid", "candidate.note is too long.") };
+    return { ok: false, result: rejected("invalid", noteTooLongMessage(note.length, "candidate.note")) };
   }
   if (!normalizeText(note)) {
     return {

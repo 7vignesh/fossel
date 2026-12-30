@@ -3,7 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { codexContextOutput, codexHookEvent, isCodexHookArg, validCodexHookPayload } from "./codex-hook.js";
 import { getDb } from "../db/client.js";
 import { recordAccess } from "./access.js";
-import { fetchRepoContext, formatBoundedContext, formatContext, type BoundedContext, type ContextRow } from "./context.js";
+import { fetchRepoContext, formatBoundedContext, type BoundedContext, type ContextRow } from "./context.js";
+import { displayQuery } from "./note-limits.js";
 import {
   createContextTraceStats,
   createDecisionTraceRecorder,
@@ -503,19 +504,19 @@ function formatRows(
   const ids = rows.map((row) => row.row_id);
   const staleRefs = findStaleFileRefs(db, ids, cwd);
   const unverifiedRefs = findUnverifiedFileRefs(db, ids);
-  const displayQuery =
-    query && query.length > 200 ? `${query.slice(0, 197)}...` : query;
   const options = {
     repo,
-    query: displayQuery,
+    query: displayQuery(query),
     format: "markdown" as const,
     staleRefs,
     unverifiedRefs,
     sourceAgents: fetchSourceAgents(db, ids),
   };
-  return limit === undefined
-    ? { text: formatContext(rows, options), deliveredIds: ids, truncated: false }
-    : formatBoundedContext(rows, options, limit);
+  // Every hook path is bounded structurally, so only memories that are
+  // actually delivered are reported (and access-counted by the caller). Hook
+  // budgets already cut an oversized note at the budget, surrogate-safe and
+  // marked "[Fossel context truncated]", so notes are not capped again here.
+  return formatBoundedContext(rows, options, limit ?? HOOK_TEXT_LIMIT);
 }
 
 function contextOutput(client: HookClient, text: string, eventName: string): string {
@@ -1572,7 +1573,7 @@ function runHookEvent(options: RunHookOptions): string | null {
         startupHandoffEnabled(cwd);
       const ctxTrace = trace ? createContextTraceStats() : undefined;
       const rows = fetchRepoContext(db, repo, 5, undefined, {
-        recordAccess: bookkeeping && !codex && !boundedStartup,
+        recordAccess: false,
         backfillEmbeddings: bookkeeping,
         trace: ctxTrace,
       });
@@ -1660,13 +1661,20 @@ function runHookEvent(options: RunHookOptions): string | null {
         if (!text) return null;
         return client === "cursor" ? JSON.stringify({ additional_context: text }) : text;
       }
-      saveHookState(state, options.stateDir);
-      const notice = takeUpdateNotice({ env: options.env, ...options.updateNotice });
+      const noticeOptions = { env: options.env, ...options.updateNotice };
       if (rows.length === 0) {
+        saveHookState(state, options.stateDir);
+        const notice = takeUpdateNotice(noticeOptions);
         recordStartup(null);
         return notice ? contextOutput(client, notice, eventName) : null;
       }
-      const formatted = formatRows(db, repo, cwd, rows);
+      const preview = takeUpdateNotice({ ...noticeOptions, preview: true });
+      const reserve = preview ? Math.min(preview.length + 2, HOOK_TEXT_LIMIT) : 0;
+      const formatted = formatRows(db, repo, cwd, rows, undefined, HOOK_TEXT_LIMIT - reserve);
+      state.shownMemoryIds = formatted.deliveredIds;
+      saveHookState(state, options.stateDir);
+      if (bookkeeping) recordAccess(db, formatted.deliveredIds);
+      const notice = takeUpdateNotice(noticeOptions);
       recordStartup(formatted);
       return contextOutput(client, notice ? `${formatted.text}\n\n${notice}` : formatted.text, eventName);
     }
@@ -1915,18 +1923,10 @@ function runHookEvent(options: RunHookOptions): string | null {
         }));
         return null;
       }
-      if (bookkeeping) {
-        recordAccess(
-          db,
-          fresh.map((row) => row.row_id),
-        );
-      }
-      state.shownMemoryIds = uniqueIds([
-        ...state.shownMemoryIds,
-        ...fresh.map((row) => row.row_id),
-      ]);
-      saveHookState(state, options.stateDir);
       const formatted = formatRows(db, repo, cwd, fresh, prompt);
+      if (bookkeeping) recordAccess(db, formatted.deliveredIds);
+      state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...formatted.deliveredIds]);
+      saveHookState(state, options.stateDir);
       const sent = Boolean(formatted.text) && formatted.deliveredIds.length > 0;
       trace?.record(recallTraceEvent("first_prompt_recall", sent ? "emitted" : "not_emitted", {
         client,
@@ -2085,8 +2085,8 @@ function runHookEvent(options: RunHookOptions): string | null {
         }));
         return null;
       }
-      const ids = fresh.map((row) => row.row_id);
       const formatted = formatRows(db, repo, cwd, fresh, prompt);
+      const ids = formatted.deliveredIds;
       state.shownMemoryIds = uniqueIds([...state.shownMemoryIds, ...ids]);
       if (!saveHookState(state, options.stateDir)) {
         trace?.record(recallTraceEvent("first_prompt_recall", "not_emitted", {

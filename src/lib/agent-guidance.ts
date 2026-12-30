@@ -5,6 +5,7 @@
  * descriptions an agent sees.
  */
 
+import { MAX_NOTE_LENGTH } from "./note-limits.js";
 import {
   writePolicyState,
   type WritePolicyResolution,
@@ -74,7 +75,7 @@ export function serverInstructionsFor(resolution: WritePolicyResolution): string
 /** Behavioral description for the primary write tool. */
 export const REMEMBER_DESCRIPTION = [
   "Save durable repo knowledge proactively, without asking. " + STRICT_SAVE_GATE,
-  "Accepts one note, an inline note array, or a notes array (max 50). Batch items may be strings or objects with note, type, tags, infer, and supersedes_id; top-level type/tags/infer act as defaults for a batch. Returns one compact line per item with its id. Notes containing private keys, high-confidence token patterns, or obvious prompt-injection or exfiltration payloads are rejected without echoing the content; bearer tokens, NAME=secret assignments and URL passwords are replaced with [REDACTED].",
+  `Accepts one note, an inline note array, or a notes array (max 50; each note at most ${MAX_NOTE_LENGTH} characters, and a batch with an oversized note saves nothing). Batch items may be strings or objects with note, type, tags, infer, and supersedes_id; top-level type/tags/infer act as defaults for a batch. Returns one compact line per item with its id. Notes containing private keys, high-confidence token patterns, or obvious prompt-injection or exfiltration payloads are rejected without echoing the content; bearer tokens, NAME=secret assignments and URL passwords are replaced with [REDACTED].`,
   "Fossel infers type and tags, grounds relative dates, merges near-duplicates, and returns related memory ids. Pass supersedes_id when the new note replaces a known memory. If a returned related memory is outdated, call supersede_memory on it with superseded_by set to the new id; use delete_memory only for a mistaken entry.",
   "For best quality, pass clean, self-contained facts with pronouns resolved. Set infer=false only when you have already supplied explicit type/tags and want the note stored verbatim.",
 ].join("\n\n");

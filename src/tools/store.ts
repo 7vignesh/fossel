@@ -6,6 +6,7 @@ import { normalizeText } from "../lib/dedupe.js";
 import { unsafeNoteMessage } from "../lib/injection.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { recordEntities } from "../lib/entities.js";
+import { MAX_NOTE_LENGTH, noteTooLongMessage } from "../lib/note-limits.js";
 import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import { scrubSecrets } from "../lib/secrets.js";
 import { detectSourceAgent } from "../lib/source-agent.js";
@@ -54,7 +55,8 @@ export function registerStoreContextTool(server: McpServer): void {
         };
       }
       try {
-        const rejection = unsafeNoteMessage(rawNote);
+        const rejection =
+          rawNote.length > MAX_NOTE_LENGTH ? noteTooLongMessage(rawNote.length) : unsafeNoteMessage(rawNote);
         if (rejection) {
           return {
             isError: true,
@@ -65,6 +67,12 @@ export function registerStoreContextTool(server: McpServer): void {
         const resolved = resolveWriteRepo(db, getWorkspaceRoot(), repo);
         // Ground relative dates so the memory stays meaningful over time.
         const note = groundTemporalReferences(scrubSecrets(rawNote).text);
+        if (note.length > MAX_NOTE_LENGTH) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: `Rejected memory: ${noteTooLongMessage(note.length)}` }],
+          };
+        }
         const now = Math.floor(Date.now() / 1000);
         const id = nanoid();
         const normalizedTags = Array.from(
