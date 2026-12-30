@@ -38,6 +38,11 @@ export interface RememberNoteInput {
    * so checkout-dependent file-reference enrichment is skipped. Defaults true.
    */
   trackFileRefs?: boolean;
+  /**
+   * `repo` is a key already stored by Fossel (proposal approval), so it is used
+   * exactly, including legacy keys, and never reinterpreted.
+   */
+  trustedRepo?: boolean;
 }
 
 export interface RememberSaved {
@@ -174,7 +179,7 @@ export function rememberNote(
   const redactions = scrubbed.redactions;
 
   const run = db.transaction((): RememberResult => {
-    const resolved = resolveRepoArg(input.repo, workspace, db);
+    const resolved = resolveRepoArg(input.repo, workspace, db, { trusted: input.trustedRepo });
     // Ground relative dates so the memory stays meaningful over time.
     const note = groundTemporalReferences(scrubbed.text);
     // Skip heuristic inference when the agent opted out (infer=false),
@@ -190,7 +195,7 @@ export function rememberNote(
 
     let supersedeTarget: ReturnType<typeof findMemoryByAnyId> = null;
     if (input.supersedesId !== undefined) {
-      supersedeTarget = findMemoryByAnyId(db, input.supersedesId);
+      supersedeTarget = findMemoryByAnyId(db, input.supersedesId, resolved.canonical);
       if (!supersedeTarget) {
         return {
           status: "rejected",
@@ -263,6 +268,7 @@ export function rememberNote(
               id: supersedeTarget.row_id,
               supersededBy: existing.row_id,
               now,
+              repo: resolved.canonical,
             }),
           )
         : undefined;
@@ -344,6 +350,7 @@ export function rememberNote(
             id: supersedeTarget.row_id,
             supersededBy: inserted.row_id,
             now,
+            repo: resolved.canonical,
           }),
         )
       : undefined;

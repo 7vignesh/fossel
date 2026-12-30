@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { supersedeMemory } from "../lib/memory.js";
+import { resolveRepo } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
   resolveWritePolicy,
@@ -50,7 +51,9 @@ export function registerSupersedeMemoryTool(server: McpServer): void {
         };
       }
       try {
-        const result = supersedeMemory(getDb(), {
+        const db = getDb();
+        const result = supersedeMemory(db, {
+          repo: resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
           id,
           supersededBy: superseded_by,
           reason,

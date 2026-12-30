@@ -9,12 +9,16 @@ export type MemoryIdInput = number | string;
  * Look up a memory by either numeric row_id or legacy string id. Tools accept
  * both forms so users can paste whichever id format they have on hand.
  *
+ * Pass `repo` to limit the lookup to one repository key: an id that belongs to
+ * another repository is then "not found". Every MCP mutation passes it.
+ *
  * Returns `null` when nothing matches so callers can render a consistent
  * "not found" message rather than dealing with `undefined`.
  */
 export function findMemoryByAnyId(
   db: Database.Database,
   input: MemoryIdInput,
+  repo?: string,
 ): MemoryRecord | null {
   const numeric = typeof input === "number" ? input : Number(input);
   const isNumericId =
@@ -26,10 +30,10 @@ export function findMemoryByAnyId(
         `
           SELECT rowid AS row_id, id, repo, type, note, tags, created_at, updated_at, pinned
           FROM memories
-          WHERE rowid = ? AND valid_to IS NULL
+          WHERE rowid = ? AND valid_to IS NULL AND (? IS NULL OR repo = ?)
         `,
       )
-      .get(numeric) as MemoryRecord | undefined;
+      .get(numeric, repo ?? null, repo ?? null) as MemoryRecord | undefined;
     if (row) {
       return row;
     }
@@ -47,10 +51,10 @@ export function findMemoryByAnyId(
       `
         SELECT rowid AS row_id, id, repo, type, note, tags, created_at, updated_at, pinned
         FROM memories
-        WHERE id = ? AND valid_to IS NULL
+        WHERE id = ? AND valid_to IS NULL AND (? IS NULL OR repo = ?)
       `,
     )
-    .get(stringInput) as MemoryRecord | undefined;
+    .get(stringInput, repo ?? null, repo ?? null) as MemoryRecord | undefined;
 
   return stringRow ?? null;
 }
@@ -97,6 +101,11 @@ export interface SupersedeOptions {
    * invalid_scope or cycle. Callers without this binding keep the MCP contract.
    */
   expected?: { oldFingerprint: string; replacementFingerprint?: string; repo: string };
+  /**
+   * Restrict both the memory and its replacement to this repository key. A
+   * record in another repository is reported as not found.
+   */
+  repo?: string;
 }
 
 export type SupersedeStatus =
@@ -265,7 +274,7 @@ export function supersedeMemory(
   options: SupersedeOptions,
 ): SupersedeResult {
   const { id, supersededBy, reason, expected } = options;
-  const memory = findMemoryByAnyId(db, id);
+  const memory = findMemoryByAnyId(db, id, options.repo);
 
   if (!memory) {
     return {
@@ -277,7 +286,7 @@ export function supersedeMemory(
 
   let replacementRowId: number | null = null;
   if (supersededBy !== undefined) {
-    const supersededMemory = findMemoryByAnyId(db, supersededBy);
+    const supersededMemory = findMemoryByAnyId(db, supersededBy, options.repo);
     if (!supersededMemory) {
       return {
         status: "replacement_not_found",

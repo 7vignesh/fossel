@@ -444,12 +444,14 @@ const CLI_STEPS = [
     id: "cli-doctor-problem",
     title: "doctor exits 1 when it finds a problem.",
     argv: ["doctor"],
-    // Memories saved before the git remote was set live under the bare folder
-    // name. This is the situation `doctor` exists to find.
-    setup: (ctx) =>
-      ctx.db(
-        "INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('docslegacy000000001', 'storefront', 'general', 'Legacy note saved under the folder name', '[]', 1, 1, 0, '{}', 'legacy note saved under the folder name')",
-      ),
+    // Two identical notes: an exact-duplicate cluster is a problem `doctor` exits 1 on.
+    setup: (ctx) => {
+      for (const id of ["docsdup0000000000001", "docsdup0000000000002"]) {
+        ctx.db(
+          `INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('${id}', 'acme/storefront', 'general', 'Run the linter before every commit', '[]', 1, 1, 0, '{}', 'run the linter before every commit')`,
+        );
+      }
+    },
   },
   { id: "cli-doctor-fix", title: "doctor --fix applies the safe repairs.", argv: ["doctor", "--fix"] },
   {

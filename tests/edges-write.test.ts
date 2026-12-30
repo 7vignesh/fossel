@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Database from "better-sqlite3";
@@ -58,7 +59,13 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fossel-edges-write-"));
   initDb(join(dir, "memory.db"));
   prevWorkspace = process.env.FOSSEL_WORKSPACE;
-  process.env.FOSSEL_WORKSPACE = dir;
+  // Id-based tools act only inside the workspace repository, so the workspace resolves to REPO.
+  const workspace = join(dir, "app");
+  mkdirSync(workspace);
+  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${REPO}.git`]]) {
+    assert.equal(spawnSync("git", args, { cwd: workspace }).status, 0);
+  }
+  process.env.FOSSEL_WORKSPACE = workspace;
 });
 
 afterEach(() => {
@@ -152,14 +159,15 @@ test("supersede_memory without superseded_by records no edge", async () => {
   assert.deepEqual(edges(db), []);
 });
 
-test("supersede_memory across repos keeps the changelog link but writes no edge", async () => {
+test("supersede_memory refuses a replacement in another repository and writes nothing", async () => {
   const db = getDb();
   const oldRow = insertMemory(db, REPO, "JWT lives in localStorage.");
   const otherRow = insertMemory(db, "other/repo", "JWT moved to httpOnly cookies.");
 
   const res = await capture(registerSupersedeMemoryTool)({ id: oldRow, superseded_by: otherRow });
-  assert.ok(!res.isError, res.content[0]?.text);
+  assert.ok(res.isError, res.content[0]?.text);
   assert.deepEqual(edges(db), []);
+  assert.equal((db.prepare("SELECT valid_to FROM memories WHERE rowid = ?").get(oldRow) as { valid_to: number | null }).valid_to, null);
 });
 
 test("fossel doctor --fix moves an exact duplicate's edges to the survivor", () => {

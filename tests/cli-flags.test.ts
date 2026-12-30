@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { checkCommandArgs } from "../src/cli.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { normalizeText } from "../src/lib/dedupe.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -107,19 +108,20 @@ function setup() {
   const project = join(dir, "proj");
   mkdirSync(project);
   const dbPath = join(dir, "memory.db");
-  // The repo key `init` will resolve for a folder with no git remote is its name.
+  // Outside Git, the repo key `init` resolves is `proj~<hash of the physical directory>`.
+  const key = canonicalRepoName(project).canonical;
   const db = new Database(dbPath);
   runMigrations(db);
   const insert = db.prepare(
-    "INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, 'proj', 'convention', ?, '[]', 1, ?, 0, '{}', ?)",
+    "INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, ?, 'convention', ?, '[]', 1, ?, 0, '{}', ?)",
   );
-  insert.run("a", "Run the linter before commit", 2, normalizeText("Run the linter before commit"));
-  insert.run("b", "Run the linter before commit.", 1, normalizeText("Run the linter before commit."));
+  insert.run("a", key, "Run the linter before commit", 2, normalizeText("Run the linter before commit"));
+  insert.run("b", key, "Run the linter before commit.", 1, normalizeText("Run the linter before commit."));
   db.close();
   const count = (): number => {
     const reopened = new Database(dbPath);
     try {
-      return (reopened.prepare("SELECT COUNT(*) AS c FROM memories WHERE repo = 'proj'").get() as { c: number }).c;
+      return (reopened.prepare("SELECT COUNT(*) AS c FROM memories WHERE repo = ?").get(key) as { c: number }).c;
     } finally {
       reopened.close();
     }

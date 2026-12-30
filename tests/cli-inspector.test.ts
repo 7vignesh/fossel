@@ -12,6 +12,7 @@ import { normalizeText } from "../src/lib/dedupe.js";
 import { MAX_TOPIC_EXPLAIN_SNAPSHOT_BYTES, previewTopicRecall } from "../src/lib/explain.js";
 import { submitPendingProposal } from "../src/lib/proposals.js";
 import { exportMemories } from "../src/lib/portability.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { insertMemory } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -48,6 +49,8 @@ function setup(seed: Seed[] = DEFAULT_SEED) {
   const dir = mkdtempSync(join(tmpdir(), "fossel-cli-it-"));
   const project = join(dir, "proj");
   mkdirSync(project);
+  // Outside Git the key is `proj~<hash of the physical directory>`.
+  const key = canonicalRepoName(project).canonical;
   const dbPath = join(dir, "memory.db");
   const db = new Database(dbPath);
   runMigrations(db);
@@ -57,7 +60,7 @@ function setup(seed: Seed[] = DEFAULT_SEED) {
   seed.forEach((row, index) => {
     insert.run(
       `id${index}`,
-      row.repo ?? "proj",
+      row.repo ?? key,
       row.note,
       row.updatedAt ?? 100 + index,
       row.pinned ? 1 : 0,
@@ -79,6 +82,7 @@ function setup(seed: Seed[] = DEFAULT_SEED) {
   return {
     dir,
     project,
+    key,
     dbPath,
     count: (where = "1 = 1") => query<{ n: number }>(`SELECT COUNT(*) AS n FROM memories WHERE ${where}`).n,
     ftsOk: () => {
@@ -106,7 +110,7 @@ test("compact --dry-run reports the duplicate and changes nothing", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^Dry run: nothing was changed\./);
     assert.match(result.stdout, /that would be removed: 1/);
-    assert.match(result.stdout, /proj: 1/);
+    assert.match(result.stdout, /proj~[0-9a-f]{12}: 1/);
     assert.match(result.stdout, /Entries: 5 -> 4/);
     assert.equal(s.count(), 5);
     assert.equal(statSync(s.dbPath).size, before, "the database file must not change");
@@ -189,7 +193,7 @@ test("explain reports the exact tier, scores and latency", () => {
     const result = run(s.dbPath, s.project, ["explain", "pnpm workspaces"]);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Query: "pnpm workspaces"/);
-    assert.match(result.stdout, /Repo: proj/);
+    assert.match(result.stdout, /Repo: proj~[0-9a-f]{12}/);
     assert.match(result.stdout, /Lead tier: exact/);
     assert.match(result.stdout, /Latency: \d+ us/);
     assert.match(result.stdout, /exact\s+-\d+\.\d+\s+0\.0\d+\s+fts#1/);
@@ -272,7 +276,7 @@ test("inspect with scripted input lists, shows and searches without escape codes
   try {
     const result = run(s.dbPath, s.project, ["inspect"], "list\nshow 2\nsearch pnpm workspaces\nquit\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /^Fossel inspector - proj \(4 live\)/);
+    assert.match(result.stdout, /^Fossel inspector - proj~[0-9a-f]{12} \(4 live\)/);
     assert.match(result.stdout, /Alerts go to the oncall channel in Slack/);
     assert.match(result.stdout, /Memory 2 {2}\(legacy id: id1\)/);
     assert.match(result.stdout, /Lead tier: exact/);
@@ -289,7 +293,7 @@ test("inspect keeps colour off even when NO_COLOR is unset, because the output i
   try {
     const result = run(s.dbPath, s.project, ["inspect"], "repos\nquit\n", { NO_COLOR: "" });
     assert.doesNotMatch(result.stdout, /\u001b\[/);
-    assert.match(result.stdout, /proj \(current\)/);
+    assert.match(result.stdout, /proj~[0-9a-f]{12} \(current\)/);
   } finally {
     s.cleanup();
   }
@@ -300,7 +304,7 @@ test("inspect deletes only after an explicit y", () => {
   try {
     const result = run(s.dbPath, s.project, ["inspect"], "delete 2\ny\nlist\nquit\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Delete memory 2 from proj\?/);
+    assert.match(result.stdout, /Delete memory 2 from proj~[0-9a-f]{12}\?/);
     assert.match(result.stdout, /Deleted memory 2\./);
     assert.equal(s.count(), 4);
     assert.equal(s.count("rowid = 2"), 0);
@@ -340,7 +344,7 @@ test("inspect refuses to delete a memory from another repo until the scope chang
   const s = setup();
   try {
     const refused = run(s.dbPath, s.project, ["inspect"], "delete 5\ny\nquit\n");
-    assert.match(refused.stdout, /Memory 5 belongs to other\/repo, not proj/);
+    assert.match(refused.stdout, /Memory 5 belongs to other\/repo, not proj~[0-9a-f]{12}/);
     assert.equal(s.count(), 5, "the stray y must not delete anything");
 
     const switched = run(s.dbPath, s.project, ["inspect"], "repo all\ndelete 5\ny\nquit\n");
@@ -505,12 +509,12 @@ test("topic-recall explain shows bounded terminal-safe eligible matches in the c
     topicConfig(s, true);
     const db = new Database(s.dbPath);
     try {
-      assert.equal(submitPendingProposal(db, { note: "Production deployment release checklist PENDING_HIDDEN." }, { repo: "proj", sourceClient: "codex" }).status, "stored");
+      assert.equal(submitPendingProposal(db, { note: "Production deployment release checklist PENDING_HIDDEN." }, { repo: s.key, sourceClient: "codex" }).status, "stored");
     } finally { db.close(); }
     const result = topicPreview(s, TOPIC_PRIVATE_PROMPT);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Result: eligible matches/);
-    assert.match(result.stdout, /Repo: proj/);
+    assert.match(result.stdout, /Repo: proj~[0-9a-f]{12}/);
     assert.match(result.stdout, /Eligible matches: 3 \(limit 3\)/);
     assert.equal(result.stdout.split(/\r?\n/).filter((line) => /^  #\d+ /.test(line)).length, 3);
     assert.ok(result.stdout.length <= 2500);
@@ -533,7 +537,7 @@ test("topic-recall explain sees committed WAL rows while DB and WAL bytes, alias
     db.pragma("wal_autocheckpoint = 0");
     topicConfig(s, true);
     const note = "Production deployment release checklist includes WAL_VISIBLE.";
-    const row = insertMemory(db, "proj", note);
+    const row = insertMemory(db, s.key, note);
     assert.ok(!readFileSync(s.dbPath).includes(Buffer.from("WAL_VISIBLE")));
     assert.ok(readFileSync(`${s.dbPath}-wal`).includes(Buffer.from("WAL_VISIBLE")));
     const hooks = join(s.project, ".codex", "hooks.json");
@@ -617,7 +621,7 @@ test("topic-recall explain with no other connection open reads WAL-only rows and
     const writer = [
       `const db = new (require(${JSON.stringify(createRequire(import.meta.url).resolve("better-sqlite3"))}))(${JSON.stringify(s.dbPath)});`,
       `db.pragma("wal_autocheckpoint = 0");`,
-      `db.prepare("INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('walonly', 'proj', 'convention', ?, '[]', 1, 200, 0, '{}', ?)").run(${JSON.stringify(note)}, ${JSON.stringify(normalizeText(note))});`,
+      `db.prepare("INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES ('walonly', '${s.key}', 'convention', ?, '[]', 1, 200, 0, '{}', ?)").run(${JSON.stringify(note)}, ${JSON.stringify(normalizeText(note))});`,
       // An unclean exit skips the close-time checkpoint, so the committed row stays only in the WAL.
       `process.kill(process.pid, "SIGKILL");`,
     ].join("\n");
@@ -725,7 +729,7 @@ test("inspect consolidate reports stale, redundant and possibly contradicted fin
   try {
     const result = run(s.dbPath, s.project, ["inspect"], "consolidate\nquit\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Consolidation report: proj/);
+    assert.match(result.stdout, /Consolidation report: proj~[0-9a-f]{12}/);
     assert.match(result.stdout, /Analyzed 5 live memories\. Read-only; nothing was changed\./);
     assert.match(result.stdout, /\[stale\] #1\s+Old unused deploy convention/);
     assert.match(result.stdout, /Why: Never retrieved since creation \(120 days old\)/);
@@ -792,13 +796,13 @@ test("inspect supersede confirms, tombstones with history, and keeps the memory 
   try {
     const result = run(s.dbPath, s.project, ["inspect"], "supersede 2 3\ny\nrepos\nlist\nsearch yarn\nsearch yarn workspaces\nquit\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Supersede memory 2 with memory 3 in proj\?/);
+    assert.match(result.stdout, /Supersede memory 2 with memory 3 in proj~[0-9a-f]{12}\?/);
     assert.match(result.stdout, /Old \(becomes historical\): #2 \[convention\] \(live, updated 1970-01-01\)\n  Use yarn workspaces for the monorepo/);
     assert.match(result.stdout, /Replacement \(stays live\): #3 \[convention\] \(live, updated 1970-01-01\)\n  Use pnpm workspaces for the monorepo/);
     assert.match(result.stdout, /Effect: the old memory stops appearing in recall, search and context output/);
     assert.match(result.stdout, /Type y to supersede, anything else to cancel:/);
     assert.match(result.stdout, /Superseded memory 2 with memory 3\. Recall, search and context no longer return the old memory; its row and history are preserved\./);
-    assert.match(result.stdout, /proj \(current\)\s+2\s+1\s+0/, "repos counts the superseded memory");
+    assert.match(result.stdout, /proj~[0-9a-f]{12} \(current\)\s+2\s+1\s+0/, "repos counts the superseded memory");
     assert.doesNotMatch(result.stdout, /^\s*2\s+convention/m, "list omits the superseded memory");
     assert.match(result.stdout, /No memory matched in any tier/, "live recall no longer returns the superseded memory");
     const searchPart = result.stdout.slice(result.stdout.indexOf('Query: "yarn workspaces"'));
@@ -881,7 +885,7 @@ test("inspect supersede refuses bad usage, missing ids, self, cross-repo and inv
       ["supersede 1 1", /Memory 1 cannot supersede itself\. Nothing was changed\./],
       ["supersede 3 1", /Memory 3 is already superseded; nothing was changed\./],
       ["supersede 1 4", /Memory 4 is already superseded and cannot replace memory 1\. Nothing was changed\./],
-      ["supersede 1 5", /Memory 5 belongs to other\/repo, not proj\. Run `repo other\/repo` or `repo all` first\. Nothing was changed\./],
+      ["supersede 1 5", /Memory 5 belongs to other\/repo, not proj~[0-9a-f]{12}\. Run `repo other\/repo` or `repo all` first\. Nothing was changed\./],
       ["supersede 1 6", /Superseding memory 1 with memory 6 would create a supersession cycle\. Nothing was changed\./],
     ];
     for (const [line, expected] of cases) {
@@ -1065,7 +1069,7 @@ test("inspect history shows live lifecycle, complete terminal-safe note and reco
     const result = run(s.dbPath, s.project, ["inspect"], "history 1\nhistory 1\nquit\n");
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Memory 1 {2}\(legacy id: id0\)/);
-    assert.match(result.stdout, /Repo:     proj/);
+    assert.match(result.stdout, /Repo:     proj~[0-9a-f]{12}/);
     assert.match(result.stdout, /Type:     convention/);
     assert.match(result.stdout, /Status:   live \(active recall\)/);
     assert.doesNotMatch(result.stdout, /Status:   superseded/);
@@ -1136,7 +1140,7 @@ test("inspect history shows superseded status, replacement references, missing r
 
     // Repository isolation: another repo's memory is refused until the scope changes.
     const isolated = run(s.dbPath, s.project, ["inspect"], "history 4\nquit\n");
-    assert.match(isolated.stdout, /Memory 4 belongs to other\/repo, not proj\. Run `repo other\/repo` or `repo all` first\./);
+    assert.match(isolated.stdout, /Memory 4 belongs to other\/repo, not proj~[0-9a-f]{12}\. Run `repo other\/repo` or `repo all` first\./);
     assert.doesNotMatch(isolated.stdout, /OTHER_HISTORY_MARKER/);
     const all = run(s.dbPath, s.project, ["inspect"], "repo all\nhistory 4\nquit\n");
     assert.match(all.stdout, /Repo:     other\/repo/);
@@ -1183,13 +1187,13 @@ test("inspect retire confirms, preserves history and exports, excludes recall, a
   try {
     const result = run(s.dbPath, s.project, ["inspect"], "retire 1\ny\nrepos\nlist\nhistory 1\nsearch RETIRE_ONLY_TOKEN\nquit\n");
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Retire memory 1 in proj\?/);
+    assert.match(result.stdout, /Retire memory 1 in proj~[0-9a-f]{12}\?/);
     assert.match(result.stdout, /Memory \(becomes historical\): #1 \[convention\] \(live, updated \d{4}-\d{2}-\d{2}\)\n  Retire only note RETIRE_ONLY_TOKEN/);
     assert.match(result.stdout, /Effect: the memory stops appearing in recall, search and context output; its row, changelog and history are preserved as historical\. Nothing is deleted\./);
     assert.match(result.stdout, /Type y to retire, anything else to cancel:/);
     assert.doesNotMatch(result.stdout, /This memory is pinned/);
     assert.match(result.stdout, /Retired memory 1\. Active recall, search and context no longer return it; its row and history are preserved as historical\./);
-    assert.match(result.stdout, /proj \(current\)\s+1\s+1\s+0/);
+    assert.match(result.stdout, /proj~[0-9a-f]{12} \(current\)\s+1\s+1\s+0/);
     assert.match(result.stdout, /Status:   superseded \(historical; excluded from live recall and search\)/);
     assert.match(result.stdout, /Replacement: none \(retired without a replacement\)/);
     assert.match(result.stdout, /  - \d{4}-\d{2}-\d{2} superseded without a replacement/);
@@ -1257,7 +1261,7 @@ test("inspect retire cancels safely, accepts yes, and validates ids and scope", 
     const usage = run(s2.dbPath, s2.project, ["inspect"], "retire\nretire 1 2\nretire 999\nretire 2\nrepo all\nretire 1\nquit\n");
     assert.equal((usage.stdout.match(/Usage: retire <id>/g) ?? []).length, 2);
     assert.match(usage.stdout, /Memory 999 not found\. Nothing was changed\./);
-    assert.match(usage.stdout, /Memory 2 belongs to other\/repo, not proj\. Run `repo other\/repo` or `repo all` first\. Nothing was changed\./);
+    assert.match(usage.stdout, /Memory 2 belongs to other\/repo, not proj~[0-9a-f]{12}\. Run `repo other\/repo` or `repo all` first\. Nothing was changed\./);
     assert.match(usage.stdout, /Retire needs one repo\. Run `repo <key>` first \(see `repos`\)\./);
     assert.deepEqual(snapshotRows(s2.dbPath, "memories"), before, "refusals write nothing");
   } finally {

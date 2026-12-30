@@ -9,6 +9,7 @@ import { MAX_GIT_SNAPSHOT_BYTES, MAX_GIT_SNAPSHOT_ENTRIES } from "../src/lib/git
 import { installHookConfigs } from "../src/lib/hook-config.js";
 import { parseHookPayload, runHook } from "../src/lib/hook.js";
 import { PENDING_PROMPT_TTL_SECONDS } from "../src/lib/hook-state.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
 
 let dir: string;
@@ -85,7 +86,7 @@ test("no nudge without a SessionStart record, a clean tree, or after a save", ()
 
   hook("claude:SessionStart", { session_id: "s3" }, 1_000);
   writeFileSync(join(repo, "a.ts"), "export const a = 40;\n");
-  insertMemory(t.db, "app", "Saved during the session", { updatedAt: 1_500 });
+  insertMemory(t.db, canonicalRepoName(repo).canonical, "Saved during the session", { updatedAt: 1_500 });
   assert.equal(hook("claude:Stop", { session_id: "s3" }, 2_000), null, "a save after a real change suppresses the nudge");
   hook("claude:SessionStart", { session_id: "s3b" }, 3_000);
   writeFileSync(join(repo, "a.ts"), "export const a = 41;\n");
@@ -103,7 +104,7 @@ test("Cursor stop never nudges", () => {
 });
 
 test("SessionStart returns context and a broken database fails open", () => {
-  insertMemory(t.db, "app", "Use pnpm in this repo");
+  insertMemory(t.db, canonicalRepoName(repo).canonical, "Use pnpm in this repo");
   assert.match(hook("claude:SessionStart", { session_id: "s5" }) ?? "", /Use pnpm in this repo/);
   t.db.close();
   assert.equal(hook("claude:SessionStart", { session_id: "s6" }), null);
@@ -191,7 +192,7 @@ function isolatedHookCli(dbPath: string) {
 }
 
 test("fossel hook ignores malformed stdin before recall, access tracking, notices or state writes", { timeout: 180_000 }, () => {
-  const id = insertMemory(t.db, "app", "Quokka deploys use the zephyr lattice runbook");
+  const id = insertMemory(t.db, canonicalRepoName(repo).canonical, "Quokka deploys use the zephyr lattice runbook");
   const versionPath = join(t.dir, "version.json");
   const staleVersion = JSON.stringify({ last_seen_version: "0.0.1", updated_at: 1 });
   writeFileSync(versionPath, staleVersion);
@@ -273,7 +274,7 @@ const allStateText = () =>
 
 test("Cursor recall consumes the first substantive prompt once and leaves no prompt text on disk", () => {
   cursor("sessionStart", "c1");
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   const prompt = recallPrompt("PROMPT-MARKER-A1");
   assert.equal(cursor("beforeSubmitPrompt", "c1", { prompt }, 1_010), null);
   assert.equal(sessionFile("c1").state.pendingPrompt, prompt);
@@ -292,7 +293,7 @@ test("Cursor recall consumes the first substantive prompt once and leaves no pro
 });
 
 test("Cursor never stores a prompt submitted after first recall completed", () => {
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   cursor("beforeSubmitPrompt", "c2", { prompt: recallPrompt("PROMPT-MARKER-D1") }, 1_000);
   assert.ok(cursor("postToolUse", "c2", {}, 1_010));
   const done = sessionFile("c2").raw;
@@ -313,7 +314,7 @@ test("Cursor zero-match recall still clears the pending prompt", () => {
 });
 
 test("Cursor discards an expired pending prompt and captures a fresh one after it", () => {
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   const expired = 1_000 + PENDING_PROMPT_TTL_SECONDS + 1;
 
   cursor("beforeSubmitPrompt", "c4", { prompt: recallPrompt("PROMPT-MARKER-F1") }, 1_000);
@@ -335,7 +336,7 @@ test("Cursor discards an expired pending prompt and captures a fresh one after i
 });
 
 test("Cursor ignores missing, malformed or future pending timestamps and recovers on fresh input", () => {
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   const variants: Array<Record<string, unknown>> = [
     { pendingPromptAt: undefined },
     { pendingPromptAt: "1000" },
@@ -382,7 +383,7 @@ test("Cursor removes leftover prompt text from an already completed session stat
 test("Cursor keeps two conversations' pending prompts separate", () => {
   cursor("sessionStart", "ca");
   cursor("sessionStart", "cb");
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   cursor("beforeSubmitPrompt", "ca", { prompt: recallPrompt("PROMPT-MARKER-JA") }, 1_010);
   cursor("beforeSubmitPrompt", "cb", { prompt: recallPrompt("PROMPT-MARKER-JB") }, 1_010);
 
@@ -396,7 +397,7 @@ test("Cursor keeps two conversations' pending prompts separate", () => {
 });
 
 test("Cursor acknowledgements neither queue a prompt nor disturb a queued one", () => {
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   assert.equal(cursor("beforeSubmitPrompt", "k1", { prompt: "ok" }, 1_000), null);
   assert.equal(existsSync(stateDir), false, "an acknowledgement alone writes no state");
 
@@ -410,7 +411,7 @@ test("Cursor acknowledgements neither queue a prompt nor disturb a queued one", 
 });
 
 test("Cursor fails open on a corrupted session file and recovers on fresh input", () => {
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   cursor("beforeSubmitPrompt", "m1", { prompt: recallPrompt("PROMPT-MARKER-M1") }, 1_000);
   const { path } = sessionFile("m1");
   for (const garbage of ["{not json", "[]", JSON.stringify({ version: 1, sessionId: "m1" })]) {
@@ -431,7 +432,7 @@ test("fossel hook: the Cursor CLI sequence leaves no later prompt on disk", { ti
     return r.stdout;
   };
   assert.equal(send("sessionStart"), "");
-  insertMemory(t.db, "app", NOTE);
+  insertMemory(t.db, canonicalRepoName(repo).canonical, NOTE);
   assert.equal(send("beforeSubmitPrompt", { prompt: recallPrompt("PROMPT-MARKER-CLI1") }), "");
   assert.match(injected(send("postToolUse")), /zephyr lattice runbook/);
   assert.equal(send("beforeSubmitPrompt", { prompt: recallPrompt("PROMPT-MARKER-CLI2") }), "");
@@ -487,7 +488,7 @@ test("Stop reminds once for each kind of change made after SessionStart", () => 
     assert.equal(stop(label, repo, { stop_hook_active: true }), null, `${label}: an active Stop stays quiet`);
     const first = stop(label);
     assert.ok(reminded(first), label);
-    assert.match(JSON.parse(first ?? "{}").reason, /^Fossel detected repository changes in app since this session started\./);
+    assert.match(JSON.parse(first ?? "{}").reason, /^Fossel detected repository changes in app~[0-9a-f]{12} since this session started\./);
     assert.equal(stop(label), null, `${label}: at most one reminder`);
   }
 });
@@ -749,6 +750,6 @@ test("Stop after an empty commit reminds once for genuine edits, never for check
   start("empty-commit-edit-then-save");
   gitIn(repo, IN_SESSION, "commit", "-q", "--allow-empty", "-m", "another empty commit");
   edit("a.ts", "export const a = 'edited, then saved';\n");
-  insertMemory(t.db, "app", "Saved during the session", { updatedAt: START + 40 });
+  insertMemory(t.db, canonicalRepoName(repo).canonical, "Saved during the session", { updatedAt: START + 40 });
   assert.equal(stop("empty-commit-edit-then-save"), null, "memory activity suppresses the reminder");
 });

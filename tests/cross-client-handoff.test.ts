@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
-import { insertMemory } from "./helpers.js";
+import { insertMemory, repoKey } from "./helpers.js";
 
 // Fixture evidence only: real `fossel hook` CLI processes with synthetic Claude Code
 // and Codex payloads. No authenticated model session is involved.
@@ -88,11 +88,11 @@ function sandbox() {
   return { dir, dbPath, repo, run, hook, stopWith, read, stateText, cleanup };
 }
 
-function seed(dbPath: string): number {
+function seed(dbPath: string, key: string): number {
   const db = new Database(dbPath);
   try {
-    const auth = insertMemory(db, "app", AUTH_NOTE, { tags: ["auth"], updatedAt: Math.floor(Date.now() / 1000) - 1500 });
-    FILLERS.forEach((note, i) => insertMemory(db, "app", note, { updatedAt: Math.floor(Date.now() / 1000) - 10 + i }));
+    const auth = insertMemory(db, key, AUTH_NOTE, { tags: ["auth"], updatedAt: Math.floor(Date.now() / 1000) - 1500 });
+    FILLERS.forEach((note, i) => insertMemory(db, key, note, { updatedAt: Math.floor(Date.now() / 1000) - 10 + i }));
     return auth;
   } finally { db.close(); }
 }
@@ -103,7 +103,7 @@ test("cross-client: Codex Stop capture reaches Claude startup, Claude topic reca
     const app = s.repo("a/app", OPTED_IN);
     const twin = s.repo("b/app", OPTED_IN);
     s.hook("codex", "SessionStart", app, "codex-a");
-    const authId = seed(s.dbPath);
+    const authId = seed(s.dbPath, repoKey(app, cleanEnv()));
     const memoriesBefore = s.read<{ n: number }>("SELECT COUNT(*) AS n FROM memories")[0].n;
 
     assert.equal(s.stopWith("codex", app, "codex-a", { goal: "Finish token refresh GOAL_CX", state: "Middleware patched STATE_CX", next: "Add expiry tests NEXT_CX" }), "");
@@ -159,7 +159,7 @@ test("cross-client: Claude Stop capture reaches Codex startup, and disabled proj
     // Default-off project: no capture, no startup handoff, and Claude resume reloads startup context as before.
     const plain = s.repo("plain");
     const db = new Database(s.dbPath);
-    insertMemory(db, "plain", "Plain durable note PLAIN_MARKER.");
+    insertMemory(db, repoKey(plain, cleanEnv()), "Plain durable note PLAIN_MARKER.");
     db.close();
     const first = s.hook("claude", "SessionStart", plain, "plain-claude");
     assert.match(first, /PLAIN_MARKER/);

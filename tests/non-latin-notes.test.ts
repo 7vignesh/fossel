@@ -12,7 +12,7 @@ import { fetchRepoContext } from "../src/lib/context.js";
 import { findDuplicate, normalizeText, similarity } from "../src/lib/dedupe.js";
 import { applyMerges, fetchMergeCandidates, planMerges } from "../src/lib/merge.js";
 import { registerRememberTool } from "../src/tools/remember.js";
-import { insertMemory } from "./helpers.js";
+import { insertMemory, repoKey } from "./helpers.js";
 
 const REPO = "acme/app";
 
@@ -164,7 +164,7 @@ test("fossel init does not delete a distinct non-ASCII note", () => {
   const insert = db.prepare(
     "INSERT INTO memories (id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, ?, 'convention', ?, '[]', 1, ?, 0, '{}', 'jwt')",
   );
-  const repo = dir.split(/[\\/]/).at(-1) as string;
+  const repo = repoKey(dir);
   insert.run("old-1", repo, JA_JWT_1, 2);
   insert.run("old-2", repo, JA_JWT_2, 1);
   // Opening the database again runs pending migrations; 015 is already applied
@@ -187,7 +187,7 @@ test("fossel init does not delete a distinct non-ASCII note", () => {
 test("fossel init records what it removed when it merges true duplicates", () => {
   process.chdir(dir);
   const db = getDb();
-  const repo = dir.split(/[\\/]/).at(-1) as string;
+  const repo = repoKey(dir);
   insertMemory(db, repo, "Run the linter before commit", { type: "convention", updatedAt: 200 });
   insertMemory(db, repo, "Run the linter before commit.", { type: "convention", updatedAt: 100 });
 

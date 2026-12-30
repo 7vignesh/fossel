@@ -18,6 +18,7 @@ import {
   rejectPendingProposal,
   submitPendingProposal,
 } from "../src/lib/proposals.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { createTestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -460,6 +461,8 @@ function cliSetup() {
   const dir = mkdtempSync(join(tmpdir(), "fossel-proposal-cli-"));
   const project = join(dir, "proj");
   mkdirSync(project);
+  // Outside Git the workspace key is `proj~<hash of the physical directory>`.
+  const key = canonicalRepoName(project).canonical;
   const dbPath = join(dir, "memory.db");
   const db = new Database(dbPath);
   runMigrations(db);
@@ -471,7 +474,7 @@ function cliSetup() {
       submitPendingProposal(
         db,
         { note: "Approve this CLI proposal CLIAPPROVEMARKER", type: "convention", tags: ["cli"] },
-        { repo: "proj", sourceClient: "codex" },
+        { repo: key, sourceClient: "codex" },
       ),
     ).id;
     p2 = expectStored(
@@ -485,7 +488,7 @@ function cliSetup() {
       submitPendingProposal(
         db,
         { note: "Reject this CLI proposal CLIREJECTMARKER" },
-        { repo: "proj", sourceClient: "claude" },
+        { repo: key, sourceClient: "claude" },
       ),
     ).id;
   } finally {
@@ -509,6 +512,7 @@ function cliSetup() {
   return {
     dir,
     project,
+    key,
     dbPath,
     ids: { p1, p2, p3 },
     run,
@@ -522,14 +526,14 @@ test("real CLI lists and shows scoped proposals and refuses unknown or out-of-sc
   try {
     const initial = s.run("proposals\nquit\n");
     assert.equal(initial.status, 0, initial.stderr);
-    assert.match(initial.stdout, /Fossel inspector - proj \(0 live, 2 pending proposals; run "proposals"\)/);
+    assert.match(initial.stdout, /Fossel inspector - proj~[0-9a-f]{12} \(0 live, 2 pending proposals; run "proposals"\)/);
     assert.match(initial.stdout, /CLIAPPROVEMARKER/);
     const listed = s.run(
-      `repo all\nproposals\nrepo proj\nproposals\nproposal ${s.ids.p1}\nquit\n`,
+      `repo all\nproposals\nrepo ${s.key}\nproposals\nproposal ${s.ids.p1}\nquit\n`,
     );
     assert.equal(listed.status, 0, listed.stderr);
     assert.match(listed.stdout, /Proposal review needs one repo/);
-    assert.match(listed.stdout, /Scope: proj \(0 live\)/);
+    assert.match(listed.stdout, /Scope: proj~[0-9a-f]{12} \(0 live\)/);
     assert.match(listed.stdout, new RegExp(s.ids.p1));
     assert.match(listed.stdout, /CLIAPPROVEMARKER/);
     assert.doesNotMatch(listed.stdout, /OTHERREPOMARKER/);
@@ -572,14 +576,14 @@ test("real CLI confirms, cancels, approves, rejects and retries proposals safely
   try {
     const cancelled = s.run(`approve ${s.ids.p1}\nn\nproposals\nquit\n`);
     assert.equal(cancelled.status, 0, cancelled.stderr);
-    assert.match(cancelled.stdout, new RegExp(`Approve proposal ${s.ids.p1} in proj\\?`));
+    assert.match(cancelled.stdout, new RegExp(`Approve proposal ${s.ids.p1} in proj~[0-9a-f]{12}\\?`));
     assert.match(cancelled.stdout, /Cancelled\. Nothing was approved\./);
     assert.match(cancelled.stdout, /CLIAPPROVEMARKER/);
-    assert.equal(s.withDb((db) => getProposal(db, "proj", s.ids.p1)?.status), "pending");
+    assert.equal(s.withDb((db) => getProposal(db, s.key, s.ids.p1)?.status), "pending");
 
     const eof = s.run(`approve ${s.ids.p1}\n`);
     assert.match(eof.stdout, /Input ended before confirmation\. Nothing was approved\./);
-    assert.equal(s.withDb((db) => getProposal(db, "proj", s.ids.p1)?.status), "pending");
+    assert.equal(s.withDb((db) => getProposal(db, s.key, s.ids.p1)?.status), "pending");
 
     const approved = s.run(
       `approve ${s.ids.p1}\ny\nproposal ${s.ids.p1}\nproposals\nquit\n`,
@@ -591,8 +595,8 @@ test("real CLI confirms, cancels, approves, rejects and retries proposals safely
     assert.doesNotMatch(approved.stdout, /CLIAPPROVEMARKER.*\n.*\n.*CLIAPPROVEMARKER/);
     const approvedState = s.withDb((db) => ({
       memoryCount: (db.prepare("SELECT COUNT(*) AS n FROM memories").get() as { n: number }).n,
-      status: getProposal(db, "proj", s.ids.p1)?.status,
-      pending: listPendingProposals(db, "proj").map((p) => p.id),
+      status: getProposal(db, s.key, s.ids.p1)?.status,
+      pending: listPendingProposals(db, s.key).map((p) => p.id),
       otherStatus: getProposal(db, "other/repo", s.ids.p2)?.status,
     }));
     assert.equal(approvedState.memoryCount, 1);
@@ -600,7 +604,7 @@ test("real CLI confirms, cancels, approves, rejects and retries proposals safely
     assert.deepEqual(approvedState.pending, [s.ids.p3]);
     assert.equal(approvedState.otherStatus, "pending");
     const recalled = s.withDb((db) =>
-      fetchRepoContext(db, "proj", 10, undefined, { recordAccess: false }).map((r) => r.note),
+      fetchRepoContext(db, s.key, 10, undefined, { recordAccess: false }).map((r) => r.note),
     );
     assert.deepEqual(recalled, ["Approve this CLI proposal CLIAPPROVEMARKER"]);
 
@@ -620,10 +624,10 @@ test("real CLI confirms, cancels, approves, rejects and retries proposals safely
     assert.deepEqual(retryState, { count: 1, updated: 5555 });
 
     const cancelReject = s.run(`reject ${s.ids.p3}\nn\nproposal ${s.ids.p3}\nquit\n`);
-    assert.match(cancelReject.stdout, new RegExp(`Reject proposal ${s.ids.p3} in proj\\?`));
+    assert.match(cancelReject.stdout, new RegExp(`Reject proposal ${s.ids.p3} in proj~[0-9a-f]{12}\\?`));
     assert.match(cancelReject.stdout, /Cancelled\. Nothing was rejected\./);
     assert.match(cancelReject.stdout, /Status:\s+pending/);
-    assert.equal(s.withDb((db) => getProposal(db, "proj", s.ids.p3)?.status), "pending");
+    assert.equal(s.withDb((db) => getProposal(db, s.key, s.ids.p3)?.status), "pending");
 
     const rejected = s.run(`reject ${s.ids.p3}\ny\nproposal ${s.ids.p3}\nquit\n`);
     assert.equal(rejected.status, 0, rejected.stderr);
@@ -635,8 +639,8 @@ test("real CLI confirms, cancels, approves, rejects and retries proposals safely
     assert.match(retryReject.stdout, /Proposal was already rejected; nothing was approved\./);
     const finalState = s.withDb((db) => ({
       memoryCount: (db.prepare("SELECT COUNT(*) AS n FROM memories").get() as { n: number }).n,
-      status: getProposal(db, "proj", s.ids.p3)?.status,
-      pendingProj: listPendingProposals(db, "proj").length,
+      status: getProposal(db, s.key, s.ids.p3)?.status,
+      pendingProj: listPendingProposals(db, s.key).length,
     }));
     assert.deepEqual(finalState, { memoryCount: 1, status: "rejected", pendingProj: 0 });
   } finally {
@@ -668,6 +672,9 @@ function reviewCliSetup() {
   const dir = mkdtempSync(join(tmpdir(), "fossel-proposal-checkout-"));
   const repoA = makeTrackedRepo(dir, "repo-a", "export const deployColor = 'red';\n");
   const repoB = makeTrackedRepo(dir, "repo-b", "export const deployColor = 'blue';\n");
+  // Remotes give the checkouts `acme/repo-a` and `acme/repo-b` keys.
+  gitIn(repoA.dir, "remote", "add", "origin", "https://github.com/acme/repo-a.git");
+  gitIn(repoB.dir, "remote", "add", "origin", "https://github.com/acme/repo-b.git");
   const dbPath = join(dir, "memory.db");
   const db = new Database(dbPath);
   runMigrations(db);
@@ -675,21 +682,21 @@ function reviewCliSetup() {
     submitPendingProposal(
       db,
       { note: "Repo A pending proposal for initial scope." },
-      { repo: "repo-a", sourceClient: "codex" },
+      { repo: "acme/repo-a", sourceClient: "codex" },
     ),
   ).id;
   const proposalB = expectStored(
     submitPendingProposal(
       db,
       { note: "Deploy color is configured in src/config.ts for this service." },
-      { repo: "repo-b", sourceClient: "codex" },
+      { repo: "acme/repo-b", sourceClient: "codex" },
     ),
   ).id;
   const proposalB2 = expectStored(
     submitPendingProposal(
       db,
       { note: "Deployment settings live in src/config.ts for the blue service." },
-      { repo: "repo-b", sourceClient: "codex" },
+      { repo: "acme/repo-b", sourceClient: "codex" },
     ),
   ).id;
   db.close();
@@ -725,13 +732,13 @@ test("real CLI cross-checkout approval never records file refs from the review c
   try {
     const result = s.run(
       s.repoA.dir,
-      `repo repo-b\napprove ${s.ids.proposalB}\ny\nquit\n`,
+      `repo acme/repo-b\napprove ${s.ids.proposalB}\ny\nquit\n`,
     );
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Approved proposal; saved memory/);
     const state = s.withDb((db) => {
       const memory = db
-        .prepare("SELECT rowid AS row_id, repo, note FROM memories WHERE repo = 'repo-b'")
+        .prepare("SELECT rowid AS row_id, repo, note FROM memories WHERE repo = 'acme/repo-b'")
         .get() as { row_id: number; repo: string; note: string } | undefined;
       const refs = memory
         ? db
@@ -740,10 +747,10 @@ test("real CLI cross-checkout approval never records file refs from the review c
             )
             .all(memory.row_id)
         : [];
-      return { memory, refs, proposalStatus: getProposal(db, "repo-b", s.ids.proposalB)?.status };
+      return { memory, refs, proposalStatus: getProposal(db, "acme/repo-b", s.ids.proposalB)?.status };
     });
     assert.equal(state.proposalStatus, "approved");
-    assert.equal(state.memory?.repo, "repo-b");
+    assert.equal(state.memory?.repo, "acme/repo-b");
     assert.match(state.memory?.note ?? "", /src\/config\.ts/);
     assert.deepEqual(state.refs, [], "different checkout must not contribute file refs");
     assert.ok(
@@ -756,12 +763,12 @@ test("real CLI cross-checkout approval never records file refs from the review c
         submitPendingProposal(
           db,
           { note: "Unverifiable checkout fact mentions src/config.ts." },
-          { repo: "repo-b", sourceClient: "codex" },
+          { repo: "acme/repo-b", sourceClient: "codex" },
         ),
       );
       const approved = approvePendingProposal(
         db,
-        "repo-b",
+        "acme/repo-b",
         pending.id,
         join(s.dir, "does-not-exist"),
       );
@@ -772,7 +779,7 @@ test("real CLI cross-checkout approval never records file refs from the review c
         .all(approved.memoryRowId);
       return { refs, repo: (db.prepare("SELECT repo FROM memories WHERE rowid = ?").get(approved.memoryRowId) as { repo: string }).repo };
     });
-    assert.deepEqual(unverifiable, { refs: [], repo: "repo-b" });
+    assert.deepEqual(unverifiable, { refs: [], repo: "acme/repo-b" });
   } finally {
     s.cleanup();
   }
@@ -790,7 +797,7 @@ test("real CLI approval without capture-checkout provenance records no file refs
     const state = s.withDb((db) => {
       const memory = db
         .prepare(
-          "SELECT rowid AS row_id, repo FROM memories WHERE repo = 'repo-b' ORDER BY rowid DESC LIMIT 1",
+          "SELECT rowid AS row_id, repo FROM memories WHERE repo = 'acme/repo-b' ORDER BY rowid DESC LIMIT 1",
         )
         .get() as { row_id: number; repo: string } | undefined;
       const refs = memory
@@ -802,7 +809,7 @@ test("real CLI approval without capture-checkout provenance records no file refs
         : [];
       return { memory, refs };
     });
-    assert.equal(state.memory?.repo, "repo-b");
+    assert.equal(state.memory?.repo, "acme/repo-b");
     // M2.2 cannot verify the capture checkout, even when reviewing from the
     // same path, so approval records no checkout-dependent refs.
     assert.deepEqual(state.refs, []);
@@ -812,7 +819,7 @@ test("real CLI approval without capture-checkout provenance records no file refs
 
     const defaultRememberRefs = s.withDb((db) => {
       const result = rememberNote(db, s.repoB.dir, {
-        repo: "repo-b",
+        repo: "acme/repo-b",
         note: "Ordinary remember still tracks src/config.ts.",
         infer: false,
         sourceAgent: "codex",
@@ -858,7 +865,8 @@ test("real CLI approval from a same-basename remote-less checkout does not inher
       {
         cwd: repoA.dir,
         env: { ...process.env, FOSSEL_DB_PATH: dbPath },
-        input: `approve ${proposalId}\ny\nquit\n`,
+        // The proposal is under the older bare key, so the reviewer selects it explicitly.
+        input: `repo project\napprove ${proposalId}\ny\nquit\n`,
         encoding: "utf8",
       },
     );
@@ -896,7 +904,7 @@ test("real CLI renders proposal fields without raw terminal controls", () => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       ).run(
         "evil-proposal",
-        "proj",
+        s.key,
         "Line\u001b[31m RED\tTab\r\nSecond",
         "convention",
         JSON.stringify(["\u001b[32mtag"]),

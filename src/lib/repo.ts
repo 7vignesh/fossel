@@ -1,15 +1,25 @@
 import type Database from "better-sqlite3";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { normalizeText } from "./dedupe.js";
+import { gitDiscoveryEnv, insideGitCheckout } from "./git-discovery.js";
 
 export interface ResolvedRepo {
   canonical: string;
+  /** Human-readable name: `owner/repo` for remote keys, the folder name for local ones. */
+  label: string;
   cwd: string;
   gitRemote: string | null;
-  source: "git-remote" | "folder" | "alias" | "input";
+  source: "git-remote" | "local-git" | "directory" | "alias" | "input";
   aliases: string[];
 }
+
+/** The identity of a checkout could not be established, so no key is guessed. */
+export class RepoIdentityError extends Error {}
+
+/** An explicit repository argument named a legacy folder key. */
+export class LegacyRepoKeyError extends Error {}
 
 interface AliasRow {
   alias: string;
@@ -27,11 +37,15 @@ const REMOTE_PATTERNS: Array<RegExp> = [
   /^git:\/\/([^/]+)\/([^\s]+?)(?:\.git)?$/,
 ];
 
-/**
- * Normalize a git remote URL to "owner/repo" (or "group/sub/repo" for nested
- * GitLab paths). Returns null when the URL cannot be parsed.
- */
-export function normalizeGitRemote(remoteUrl: string): string | null {
+export interface ParsedGitRemote {
+  /** Lower-cased host. */
+  host: string;
+  /** `owner/repo`, `group/sub/repo`, or a single segment for host-root remotes. */
+  path: string;
+}
+
+/** Parse a git remote URL into host and path. Returns null when it cannot be parsed. */
+export function parseGitRemote(remoteUrl: string): ParsedGitRemote | null {
   const trimmed = remoteUrl.trim();
   if (!trimmed) {
     return null;
@@ -53,10 +67,18 @@ export function normalizeGitRemote(remoteUrl: string): string | null {
       continue;
     }
 
-    return path;
+    return { host: (match[1] ?? "").toLowerCase(), path };
   }
 
   return null;
+}
+
+/**
+ * Normalize a git remote URL to "owner/repo" (or "group/sub/repo" for nested
+ * GitLab paths). Returns null when the URL cannot be parsed.
+ */
+export function normalizeGitRemote(remoteUrl: string): string | null {
+  return parseGitRemote(remoteUrl)?.path ?? null;
 }
 
 function readGitRemote(cwd: string, env?: NodeJS.ProcessEnv): string | null {
@@ -79,33 +101,93 @@ function detectFolderName(cwd: string): string {
   return name.length > 0 ? name : cwd;
 }
 
+export interface RepoScope {
+  /** Storage key: `git:<common dir>` or `dir:<directory>`, the exact native physical path. */
+  key: string;
+  kind: "git" | "directory";
+  /** Physical path shown to the user; display formatting never feeds the key. */
+  path: string;
+}
+
+export type RepoScopeResult = { ok: true; scope: RepoScope } | { ok: false; message: string };
+
+// realpath.native returns the on-disk spelling, so one directory reached through
+// differently-cased paths on a case-insensitive filesystem yields one key, while
+// case-sensitive directories and literal characters such as `\` stay distinct.
+function physicalScope(kind: RepoScope["kind"], path: string): RepoScope {
+  const physical = realpathSync.native(path);
+  return { key: `${kind === "git" ? "git" : "dir"}:${physical}`, kind, path: physical };
+}
+
 /**
- * Folder name of the main checkout, shared by every linked worktree and
- * subdirectory of the same repository. `--git-common-dir` points at the main
- * `.git` directory (or a bare `name.git`) from any worktree. Null outside git.
+ * The local repository a directory belongs to, resolved from `cwd` alone.
+ * Inside Git: the physical Git common directory, shared by every subdirectory
+ * and linked worktree of one clone. Outside Git: the exact physical directory.
+ * If Git cannot answer for a directory that sits inside a checkout (Git
+ * missing, unsafe ownership), the identity is unverified and the caller must
+ * not guess. Handoffs and memories both use this identity.
  */
-export function detectMainCheckoutName(cwd: string, env?: NodeJS.ProcessEnv): string | null {
+export function physicalRepoScope(cwd: string, env: NodeJS.ProcessEnv = process.env): RepoScopeResult {
+  const unverified = {
+    ok: false as const,
+    message: "Could not verify the repository identity: Git did not report the repository for this directory.",
+  };
   try {
     const result = spawnSync("git", ["rev-parse", "--git-common-dir"], {
       cwd,
-      env,
+      env: gitDiscoveryEnv(env),
       encoding: "utf8",
-      timeout: 3000,
+      timeout: 5000,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const out = result.status === 0 ? result.stdout.trim() : "";
-    if (!out) {
-      return null;
+    const commonDir = !result.error && result.status === 0 ? result.stdout.trim() : "";
+    // Git reports a relative common dir against its physical working directory,
+    // so resolve it from the real path: through a symlink or junction the link
+    // path would point somewhere else.
+    if (commonDir) {
+      return { ok: true, scope: physicalScope("git", resolve(realpathSync.native(cwd), commonDir)) };
     }
-    const commonDir = resolve(cwd, out);
-    const name =
-      basename(commonDir) === ".git"
-        ? basename(dirname(commonDir))
-        : basename(commonDir).replace(/\.git$/i, "");
-    return name.length > 0 ? name : null;
+    if (insideGitCheckout(cwd)) return unverified;
+    return { ok: true, scope: physicalScope("directory", cwd) };
   } catch {
-    return null;
+    return unverified;
   }
+}
+
+function sanitizeLabel(name: string): string {
+  const cleaned = name.replace(/[~\s/\\\x00-\x1f]+/g, "-").slice(0, 64);
+  return cleaned.length > 0 ? cleaned : "repo";
+}
+
+/** Folder name of the main checkout (or of the directory outside Git). */
+function scopeLabel(scope: RepoScope): string {
+  const name =
+    scope.kind === "directory"
+      ? basename(scope.path)
+      : basename(scope.path) === ".git"
+        ? basename(dirname(scope.path))
+        : basename(scope.path).replace(/\.git$/i, "");
+  return sanitizeLabel(name);
+}
+
+function shortHash(input: string): string {
+  return createHash("sha256").update(input).digest("hex").slice(0, 12);
+}
+
+/**
+ * True for keys the old folder-name fallback could have produced: no `/` (so
+ * not `owner/repo`) and no `~` (so not a hashed local key). Rows under such a
+ * key cannot be attributed to a checkout.
+ */
+export function isLegacyRepoKey(key: string): boolean {
+  return !key.includes("/") && !key.includes("~");
+}
+
+/** Readable part of a key: the text before `~<hash>`, or the last `/` segment. */
+export function repoKeyLabel(key: string): string {
+  const tilde = key.lastIndexOf("~");
+  if (tilde > 0) return key.slice(0, tilde);
+  return key.split("/").at(-1) ?? key;
 }
 
 function fetchAliases(db: Database.Database, canonical: string): string[] {
@@ -113,7 +195,10 @@ function fetchAliases(db: Database.Database, canonical: string): string[] {
     .prepare("SELECT alias FROM repo_aliases WHERE canonical = ? ORDER BY alias")
     .all(canonical) as Array<{ alias: string }>;
 
-  return rows.map((row) => row.alias);
+  // Bare names are legacy folder aliases: they no longer resolve, so they are not listed.
+  return rows
+    .map((row) => row.alias)
+    .filter((alias) => alias === canonical || alias.includes("/") || alias.includes("~"));
 }
 
 /**
@@ -152,7 +237,8 @@ function lookupAlias(db: Database.Database, alias: string): AliasRow | null {
 
 export interface CanonicalRepoName {
   canonical: string;
-  source: "git-remote" | "folder";
+  label: string;
+  source: "git-remote" | "local-git" | "directory";
   gitRemote: string | null;
   folder: string;
 }
@@ -160,11 +246,15 @@ export interface CanonicalRepoName {
 /**
  * The canonical repo key for a working directory, computed without touching
  * the database. Order of precedence:
- *   1. git remote → owner/repo (if mappable). Linked worktrees share the main
- *      checkout's remote, so they resolve to the same key.
- *   2. without a remote, the main checkout's folder name, so worktrees and
- *      subdirectories still share one key
- *   3. folder basename outside git
+ *   1. git remote with a multi-segment path -> `owner/repo`, unchanged from
+ *      earlier releases. Linked worktrees share the main checkout's remote.
+ *   2. git remote with a single-segment path -> `name~<12 hex of host/path>`.
+ *      The bare `name` is indistinguishable from a legacy folder key, so it
+ *      is never used.
+ *   3. no usable remote -> `folder~<12 hex of the physical scope>`: the Git
+ *      common directory (shared by worktrees and subdirectories) or, outside
+ *      Git, the directory itself.
+ * Throws RepoIdentityError when the checkout cannot be verified.
  *
  * `gitEnv` overrides the environment Git runs with; by default it is inherited.
  */
@@ -173,14 +263,28 @@ export function canonicalRepoName(
   options: { gitEnv?: NodeJS.ProcessEnv } = {},
 ): CanonicalRepoName {
   const gitRemote = readGitRemote(cwd, options.gitEnv);
-  const fromRemote = gitRemote ? normalizeGitRemote(gitRemote) : null;
+  const parsed = gitRemote ? parseGitRemote(gitRemote) : null;
   const folder = detectFolderName(cwd);
-  if (fromRemote) {
-    return { canonical: fromRemote, source: "git-remote", gitRemote, folder };
+  if (parsed) {
+    if (parsed.path.includes("/")) {
+      return { canonical: parsed.path, label: parsed.path, source: "git-remote", gitRemote, folder };
+    }
+    const label = sanitizeLabel(parsed.path);
+    return {
+      canonical: `${label}~${shortHash(`remote:${parsed.host}/${parsed.path}`)}`,
+      label,
+      source: "git-remote",
+      gitRemote,
+      folder,
+    };
   }
+  const located = physicalRepoScope(cwd, options.gitEnv);
+  if (!located.ok) throw new RepoIdentityError(located.message);
+  const label = scopeLabel(located.scope);
   return {
-    canonical: detectMainCheckoutName(cwd, options.gitEnv) ?? folder,
-    source: "folder",
+    canonical: `${label}~${shortHash(located.scope.key)}`,
+    label,
+    source: located.scope.kind === "git" ? "local-git" : "directory",
     gitRemote,
     folder,
   };
@@ -188,33 +292,22 @@ export function canonicalRepoName(
 
 /**
  * Resolve the canonical repo key for a working directory (see
- * `canonicalRepoName`) and record it as an alias entry, so future lookups by
- * either form (folder name or owner/repo) collapse to the same canonical key.
+ * `canonicalRepoName`) and record its self-alias.
  */
 export function resolveRepo(
   cwd: string,
   db: Database.Database,
   options: { gitEnv?: NodeJS.ProcessEnv; persistAliases?: boolean } = {},
 ): ResolvedRepo {
-  const { canonical, source, gitRemote, folder } = canonicalRepoName(cwd, options);
+  const { canonical, label, source, gitRemote } = canonicalRepoName(cwd, options);
 
-  // Persist self-alias and folder-name alias so subsequent lookups by either
-  // form resolve to the same canonical id without re-shelling to git.
   if (options.persistAliases !== false) {
     upsertAlias(db, canonical, canonical);
-    if (folder && folder !== canonical) {
-      const existing = lookupAlias(db, folder);
-      // Avoid clobbering a folder alias that was already mapped elsewhere by the
-      // user (defensive — same folder name across different canonicals is rare
-      // but possible when working in monorepos).
-      if (!existing) {
-        upsertAlias(db, folder, canonical);
-      }
-    }
   }
 
   return {
     canonical,
+    label,
     cwd,
     gitRemote,
     source,
@@ -222,18 +315,43 @@ export function resolveRepo(
   };
 }
 
+function hasStoredRows(db: Database.Database, key: string): boolean {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM memories WHERE repo = ? UNION ALL SELECT 1 FROM memory_proposals WHERE repo = ? LIMIT 1")
+      .get(key, key),
+  );
+}
+
+function safeKey(key: string): string {
+  return key.slice(0, 80).replace(/[^\w.~/-]/g, "?");
+}
+
+function legacyKeyMessage(key: string): string {
+  return `Repository key "${safeKey(key)}" is a legacy folder key. Its memories are not available to agents. Ask the user to review them with \`fossel inspect legacy\`.`;
+}
+
 /**
  * Resolve a caller-supplied repo string to its canonical form. When the input
- * is empty or unknown, fall back to the workspace-derived canonical key.
+ * is empty, fall back to the workspace-derived canonical key.
  *
- * The first time we see an input string that does not yet have an alias entry,
- * we record it pointing to the resolved canonical so future lookups are O(1).
+ * - A bare name (no `/` or `~`) resolves only to the workspace itself, when it
+ *   equals the workspace's folder or repository name. Any other bare name that
+ *   holds stored rows is a legacy folder key and is refused, so an agent cannot
+ *   reach legacy rows by naming them. Bare aliases are ignored.
+ * - `owner/repo` and `name~hash` inputs resolve through an exact alias, or are
+ *   their own key, as before. Tightening unknown explicit keys is tracked in
+ *   #331 and is deliberately not part of the identity change.
+ * - Nothing is aliased by name similarity.
+ *
+ * `trusted` is for callers that already hold a stored key (proposal approval):
+ * it skips the legacy refusal.
  */
 export function resolveRepoArg(
   input: string | undefined,
   cwd: string,
   db: Database.Database,
-  options: { persistAliases?: boolean } = {},
+  options: { persistAliases?: boolean; trusted?: boolean } = {},
 ): ResolvedRepo {
   const trimmed = input?.trim();
   const persistAliases = options.persistAliases !== false;
@@ -242,33 +360,28 @@ export function resolveRepoArg(
     return resolveRepo(cwd, db, { persistAliases });
   }
 
-  const aliasRow = lookupAlias(db, trimmed);
-  if (aliasRow) {
-    return {
-      canonical: aliasRow.canonical,
-      cwd,
-      gitRemote: null,
-      source: "alias",
-      aliases: fetchAliases(db, aliasRow.canonical),
-    };
-  }
-
-  // No alias yet. If we can derive a canonical from the workspace, treat the
-  // input as an alias of that canonical so memories stored under the input
-  // key remain reachable from the workspace key.
-  const workspace = resolveRepo(cwd, db, { persistAliases });
-  if (workspace.canonical && workspace.canonical !== trimmed) {
-    // Only auto-link when the input clearly refers to the same repo: either
-    // the canonical contains the input as its tail segment (e.g. "my-repo"
-    // alias for "owner/my-repo") or vice versa.
-    const tail = workspace.canonical.split("/").at(-1) ?? workspace.canonical;
-    const inputTail = trimmed.split("/").at(-1) ?? trimmed;
-    if (tail === inputTail || tail === trimmed || inputTail === workspace.canonical) {
-      if (persistAliases) upsertAlias(db, trimmed, workspace.canonical);
+  if (isLegacyRepoKey(trimmed)) {
+    // Bare names are never resolved through aliases. One that names the
+    // workspace's own folder or repository means the workspace; one that holds
+    // stored rows is legacy data and is refused. An unused bare name stays its
+    // own key, as before; tightening that is tracked in #331.
+    if (!options.trusted) {
+      const workspace = resolveRepo(cwd, db, { persistAliases });
+      if (trimmed === workspace.label || trimmed === repoKeyLabel(workspace.canonical)) {
+        return { ...workspace, source: "alias" };
+      }
+      if (hasStoredRows(db, trimmed)) throw new LegacyRepoKeyError(legacyKeyMessage(trimmed));
+    }
+  } else {
+    const aliasRow = lookupAlias(db, trimmed);
+    if (aliasRow && !isLegacyRepoKey(aliasRow.canonical)) {
       return {
-        ...workspace,
+        canonical: aliasRow.canonical,
+        label: repoKeyLabel(aliasRow.canonical),
+        cwd,
+        gitRemote: null,
         source: "alias",
-        aliases: fetchAliases(db, workspace.canonical),
+        aliases: fetchAliases(db, aliasRow.canonical),
       };
     }
   }
@@ -277,188 +390,12 @@ export function resolveRepoArg(
   if (persistAliases) upsertAlias(db, trimmed, trimmed);
   return {
     canonical: trimmed,
+    label: repoKeyLabel(trimmed),
     cwd,
     gitRemote: null,
     source: "input",
     aliases: fetchAliases(db, trimmed),
   };
-}
-
-/**
- * Re-point every alias currently mapping to `from` so it now resolves to `to`,
- * and migrate every memory row stored under `from` (or any of its aliases) to
- * `to`. Used by `fossel init` when it discovers that the canonical repo key
- * has shifted (e.g. user moved from a folder-name key to "owner/repo").
- *
- * Also rewrites any note text that mentions the deprecated key as a
- * standalone token so future retrievals don't surface stale guidance.
- */
-export function mergeRepoKeys(
-  db: Database.Database,
-  from: string,
-  to: string,
-): { movedAliases: number; movedMemories: number; rewrittenNotes: number } {
-  if (from === to) {
-    return { movedAliases: 0, movedMemories: 0, rewrittenNotes: 0 };
-  }
-
-  const tx = db.transaction(() => {
-    const aliasResult = db
-      .prepare("UPDATE repo_aliases SET canonical = ? WHERE canonical = ?")
-      .run(to, from);
-
-    const aliasesToReassign = db
-      .prepare("SELECT alias FROM repo_aliases WHERE canonical = ?")
-      .all(to) as Array<{ alias: string }>;
-
-    let movedMemories = 0;
-    const updateMemories = db.prepare(
-      "UPDATE memories SET repo = ? WHERE repo = ?",
-    );
-    for (const { alias } of aliasesToReassign) {
-      if (alias === to) {
-        continue;
-      }
-      const result = updateMemories.run(to, alias);
-      movedMemories += result.changes;
-    }
-    // Catch any memories still stored directly under `from`.
-    movedMemories += updateMemories.run(to, from).changes;
-
-    // Rewrite stale references to the deprecated key inside note text. We
-    // match `from` only as a whole token (word-boundary or surrounding quotes)
-    // to avoid butchering unrelated substrings. The original wording is kept
-    // in metadata_json so the audit trail isn't lost.
-    const rewrittenNotes = rewriteStaleRepoMentions(db, from, to);
-
-    upsertAlias(db, from, to);
-    upsertAlias(db, to, to);
-
-    return {
-      movedAliases: aliasResult.changes,
-      movedMemories,
-      rewrittenNotes,
-    };
-  });
-
-  return tx();
-}
-
-interface MemoryRowForRewrite {
-  row_id: number;
-  note: string;
-  metadata_json: string;
-}
-
-interface RewriteMetadata {
-  changelog?: Array<{
-    at: number;
-    action: string;
-    previous_note?: string;
-    rewrote_alias?: string;
-  }>;
-  [key: string]: unknown;
-}
-
-function tokenBoundaryReplace(text: string, from: string, to: string): string {
-  // Build a regex that matches `from` only when surrounded by non-word
-  // characters or string boundaries. Escape regex metacharacters in `from`.
-  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(^|[^\\w/-])(${escaped})(?=$|[^\\w/-])`, "g");
-  return text.replace(pattern, (_match, prefix: string) => `${prefix}${to}`);
-}
-
-function rewriteStaleRepoMentions(
-  db: Database.Database,
-  from: string,
-  to: string,
-): number {
-  const candidates = db
-    .prepare(
-      `
-        SELECT rowid AS row_id, note, metadata_json
-        FROM memories
-        WHERE note LIKE ?
-      `,
-    )
-    .all(`%${from}%`) as MemoryRowForRewrite[];
-
-  if (candidates.length === 0) {
-    return 0;
-  }
-
-  const update = db.prepare(
-    `
-      UPDATE memories
-      SET note = ?, note_normalized = ?, metadata_json = ?, updated_at = ?
-      WHERE rowid = ?
-    `,
-  );
-  const now = Math.floor(Date.now() / 1000);
-  let rewritten = 0;
-
-  for (const row of candidates) {
-    const next = tokenBoundaryReplace(row.note, from, to);
-    if (next === row.note) {
-      continue;
-    }
-
-    const normalized = normalizeText(next);
-
-    let metadata: RewriteMetadata;
-    try {
-      const parsed = JSON.parse(row.metadata_json);
-      metadata =
-        parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? (parsed as RewriteMetadata)
-          : {};
-    } catch {
-      metadata = {};
-    }
-
-    metadata.changelog = metadata.changelog ?? [];
-    metadata.changelog.push({
-      at: now,
-      action: "alias_rewrite",
-      previous_note: row.note,
-      rewrote_alias: from,
-    });
-
-    update.run(next, normalized, JSON.stringify(metadata), now, row.row_id);
-    rewritten += 1;
-  }
-
-  return rewritten;
-}
-
-/**
- * Find memories whose text still references a deprecated repo key. Used by
- * `fossel doctor` to flag stale guidance after an alias merge.
- */
-export function findMemoriesMentioningAlias(
-  db: Database.Database,
-  alias: string,
-  canonical: string,
-): Array<{ row_id: number; repo: string; note: string }> {
-  const rows = db
-    .prepare(
-      `
-        SELECT rowid AS row_id, repo, note
-        FROM memories
-        WHERE repo = ? AND note LIKE ?
-      `,
-    )
-    .all(canonical, `%${alias}%`) as Array<{
-    row_id: number;
-    repo: string;
-    note: string;
-  }>;
-
-  // Only return rows where the alias appears as a standalone token, not as a
-  // substring of an unrelated word.
-  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(^|[^\\w/-])${escaped}(?=$|[^\\w/-])`);
-  return rows.filter((row) => pattern.test(row.note));
 }
 
 export interface RepoStats {

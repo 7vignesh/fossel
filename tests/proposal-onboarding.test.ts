@@ -11,7 +11,7 @@ import { MAX_CONFIG_FILE_BYTES } from "../src/lib/config-inspection.js";
 import { proposalCaptureEnabled } from "../src/lib/proposal-capture.js";
 import { topicRecallEnabled } from "../src/lib/topic-recall.js";
 import { submitPendingProposal } from "../src/lib/proposals.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -206,7 +206,7 @@ test("init --capture-proposals config works with real Codex Stop-hook capture", 
         .prepare("SELECT repo, note, type, source_client, status FROM memory_proposals")
         .get() as { repo: string; note: string; type: string; source_client: string; status: string };
       assert.deepEqual({ ...row }, {
-        repo: "project",
+        repo: repoKey(s.repo),
         note,
         type: "convention",
         source_client: "codex",
@@ -225,7 +225,8 @@ test("fossel inspect banner reports pending proposals and points to proposals", 
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    insertMemory(ctx.db, "proj", "Live onboarding convention.");
+    const key = repoKey(project);
+    insertMemory(ctx.db, key, "Live onboarding convention.");
     const env = {
       HOME: ctx.dir,
       USERPROFILE: ctx.dir,
@@ -235,17 +236,17 @@ test("fossel inspect banner reports pending proposals and points to proposals", 
 
     const blank = runCli(project, ["inspect"], env, "quit\n");
     assert.equal(blank.status, 0, blank.stderr);
-    assert.match(blank.stdout, /^Fossel inspector - proj \(1 live\)\. Type "help" for commands\./);
+    assert.match(blank.stdout, /^Fossel inspector - proj~[0-9a-f]{12} \(1 live\)\. Type "help" for commands\./);
 
-    submitPendingProposal(ctx.db, { note: "First pending proposal." }, { repo: "proj", sourceClient: "codex" });
+    submitPendingProposal(ctx.db, { note: "First pending proposal." }, { repo: key, sourceClient: "codex" });
     const one = runCli(project, ["inspect"], env, "quit\n");
     assert.equal(one.status, 0, one.stderr);
-    assert.match(one.stdout, /^Fossel inspector - proj \(1 live, 1 pending proposal; run "proposals"\)\. Type "help" for commands\./);
+    assert.match(one.stdout, /^Fossel inspector - proj~[0-9a-f]{12} \(1 live, 1 pending proposal; run "proposals"\)\. Type "help" for commands\./);
 
-    submitPendingProposal(ctx.db, { note: "Second pending proposal." }, { repo: "proj", sourceClient: "claude-code" });
+    submitPendingProposal(ctx.db, { note: "Second pending proposal." }, { repo: key, sourceClient: "claude-code" });
     const two = runCli(project, ["inspect"], env, "quit\n");
     assert.equal(two.status, 0, two.stderr);
-    assert.match(two.stdout, /^Fossel inspector - proj \(1 live, 2 pending proposals; run "proposals"\)\./);
+    assert.match(two.stdout, /^Fossel inspector - proj~[0-9a-f]{12} \(1 live, 2 pending proposals; run "proposals"\)\./);
 
     const fresh = join(ctx.dir, "fresh");
     mkdirSync(fresh);

@@ -16,7 +16,7 @@ import {
   TOPIC_RECALL_TEXT_LIMIT,
   topicRecallRequiredTerms,
 } from "../src/lib/topic-recall.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
 const cliPath = join(process.cwd(), "src", "cli.ts");
@@ -74,11 +74,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-function seed(repoKey = "app") {
+function seed(key = repoKey(repo)) {
   const ids: Record<string, number> = {};
-  ids.auth = insertMemory(db.db, repoKey, AUTH_NOTE, { tags: ["auth"], updatedAt: START - 1000 });
-  ids.deploy = insertMemory(db.db, repoKey, DEPLOY_NOTE, { tags: ["deploy"], updatedAt: START - 900 });
-  FILLERS.forEach((note, i) => insertMemory(db.db, repoKey, note, { updatedAt: START - 10 + i }));
+  ids.auth = insertMemory(db.db, key, AUTH_NOTE, { tags: ["auth"], updatedAt: START - 1000 });
+  ids.deploy = insertMemory(db.db, key, DEPLOY_NOTE, { tags: ["deploy"], updatedAt: START - 900 });
+  FILLERS.forEach((note, i) => insertMemory(db.db, key, note, { updatedAt: START - 10 + i }));
   return ids;
 }
 
@@ -139,7 +139,7 @@ test("opted-in Codex surfaces the deployment note on a later prompt after an aut
   const pending = submitPendingProposal(
     db.db,
     { note: "Production deployment release checklist needs PENDING_DEPLOY_MARKER." },
-    { repo: "app", sourceClient: "codex" },
+    { repo: repoKey(repo), sourceClient: "codex" },
   );
   assert.equal(pending.status, "stored");
   writeConfig(repo, { topicRecall: true });
@@ -192,7 +192,7 @@ test("topic recall output stays within the memory and character budget", { timeo
   const long = (n: number) =>
     `Production deployment release checklist step ${n} ${"rollback guard ".repeat(120)} BUDGET_${n}.`;
   const extra = Array.from({ length: 6 }, (_, n) =>
-    insertMemory(db.db, "app", long(n), { updatedAt: START - 800 + n }),
+    insertMemory(db.db, repoKey(repo), long(n), { updatedAt: START - 800 + n }),
   );
   writeConfig(repo, { topicRecall: true });
   hook("SessionStart");
@@ -334,7 +334,7 @@ test("default-off first prompt keeps the ungated behavior", { timeout: 180_000 }
 
 test("later prompt skips an incidental-overlap note without spending it", { timeout: 180_000 }, () => {
   const ids = seed();
-  const onboarding = insertMemory(db.db, "app", ONBOARDING_NOTE, { updatedAt: START - 950 });
+  const onboarding = insertMemory(db.db, repoKey(repo), ONBOARDING_NOTE, { updatedAt: START - 950 });
   writeConfig(repo, { topicRecall: true });
   hook("SessionStart");
   context(prompt(AUTH_PROMPT));
@@ -354,7 +354,7 @@ const ROLLBACK_NOTE = "Roll back a bad production deployment by switching the lo
 
 function seedRollback() {
   const ids = seed();
-  const rollback = insertMemory(db.db, "app", ROLLBACK_NOTE, { updatedAt: START - 1200 });
+  const rollback = insertMemory(db.db, repoKey(repo), ROLLBACK_NOTE, { updatedAt: START - 1200 });
   return { ...ids, rollback };
 }
 
@@ -379,7 +379,7 @@ function memorySnapshot() {
 test("rollback follow-up uses a single previous deployment delivery and never chains or repeats", { timeout: 180_000 }, () => {
   const ids = seedRollback();
   insertMemory(db.db, "other/repo", ROLLBACK_NOTE + " OTHER_ROLLBACK_MARKER.", { updatedAt: START - 1200 });
-  assert.equal(submitPendingProposal(db.db, { note: ROLLBACK_NOTE + " PENDING_ROLLBACK_MARKER." }, { repo: "app", sourceClient: "codex" }).status, "stored");
+  assert.equal(submitPendingProposal(db.db, { note: ROLLBACK_NOTE + " PENDING_ROLLBACK_MARKER." }, { repo: repoKey(repo), sourceClient: "codex" }).status, "stored");
   writeConfig(repo, { topicRecall: true });
   hook("SessionStart");
   assert.equal(readSession().state.deploymentAnchor, undefined, "startup never establishes an anchor");
@@ -392,7 +392,7 @@ test("rollback follow-up uses a single previous deployment delivery and never ch
   const memory = db.db.prepare("SELECT id, note FROM memories WHERE rowid = ?").get(ids.deploy) as { id: string; note: string };
   assert.deepEqual(Object.keys(anchor).sort(), ["at", "fingerprint", "memoryId", "repo"]);
   assert.equal(anchor.memoryId, memory.id);
-  assert.equal(anchor.repo, "app");
+  assert.equal(anchor.repo, repoKey(repo));
   assert.equal(anchor.fingerprint, createHash("sha256").update(memory.note).digest("hex"));
   assert.ok(!JSON.stringify(anchor).includes(memory.note));
   const before = memorySnapshot();
@@ -414,7 +414,7 @@ test("rollback follow-up without a prompt anchor or in a default-off project sta
   const ids = seed();
   writeConfig(repo, { topicRecall: true });
   hook("SessionStart");
-  const rollback = insertMemory(db.db, "app", ROLLBACK_NOTE, { updatedAt: START - 1200 });
+  const rollback = insertMemory(db.db, repoKey(repo), ROLLBACK_NOTE, { updatedAt: START - 1200 });
   const before = memorySnapshot();
   assert.equal(prompt(ROLLBACK_PROMPT), "{}");
   assert.equal(prompt(ROLLBACK_PROMPT), "{}");
@@ -434,7 +434,7 @@ test("rollback follow-up without a prompt anchor or in a default-off project sta
 
 test("substantive topic switches and unrelated prompts invalidate the previous deployment anchor", { timeout: 180_000 }, () => {
   const ids = seedRollback();
-  insertMemory(db.db, "app", "Redis catalog cache invalidation uses pubsub CACHE_SWITCH_MARKER.", { updatedAt: START - 1200 });
+  insertMemory(db.db, repoKey(repo), "Redis catalog cache invalidation uses pubsub CACHE_SWITCH_MARKER.", { updatedAt: START - 1200 });
   writeConfig(repo, { topicRecall: true });
   openDeployment();
   assert.match(context(prompt("Redis catalog cache")), /CACHE_SWITCH_MARKER/);
@@ -467,7 +467,7 @@ test("rollback anchor fingerprint rejects a same-timestamp note edit", { timeout
 
 test("rollback fallback refuses multi-note anchors, multiple plausible candidates and lookup overflow", { timeout: 180_000 }, () => {
   const ids = seedRollback();
-  const secondDeployment = insertMemory(db.db, "app", "Deployment release checklist requires an operations handoff SECOND_DEPLOYMENT.", { updatedAt: START - 1200 });
+  const secondDeployment = insertMemory(db.db, repoKey(repo), "Deployment release checklist requires an operations handoff SECOND_DEPLOYMENT.", { updatedAt: START - 1200 });
   writeConfig(repo, { topicRecall: true });
   hook("SessionStart");
   const first = context(prompt(DEPLOY_ANCHOR_PROMPT));
@@ -476,12 +476,12 @@ test("rollback fallback refuses multi-note anchors, multiple plausible candidate
   assert.equal(prompt(ROLLBACK_PROMPT), "{}");
   db.db.prepare("DELETE FROM memories WHERE rowid = ?").run(secondDeployment);
   openDeployment("ambiguous");
-  const secondRollback = insertMemory(db.db, "app", "Revert a production deployment to the prior blue-green slot SECOND_ROLLBACK.", { updatedAt: START - 1200 });
+  const secondRollback = insertMemory(db.db, repoKey(repo), "Revert a production deployment to the prior blue-green slot SECOND_ROLLBACK.", { updatedAt: START - 1200 });
   assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "ambiguous" }), "{}");
   assert.equal(access(secondRollback), 0);
   db.db.prepare("DELETE FROM memories WHERE rowid = ?").run(secondRollback);
   openDeployment("overflow");
-  for (let i = 0; i < TOPIC_RECALL_CANDIDATES; i++) insertMemory(db.db, "app", `Undo a printer configuration setting OVERFLOW_${i}.`, { updatedAt: START - 1200 });
+  for (let i = 0; i < TOPIC_RECALL_CANDIDATES; i++) insertMemory(db.db, repoKey(repo), `Undo a printer configuration setting OVERFLOW_${i}.`, { updatedAt: START - 1200 });
   assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "overflow" }), "{}");
   assert.equal(access(ids.rollback), 0);
 });
@@ -514,7 +514,7 @@ test("rollback anchor expiry, liveness and stable-ID repo scope are checked thro
   db.db.prepare("UPDATE memories SET valid_to = NULL WHERE rowid = ?").run(ids.deploy);
   openDeployment("reused");
   db.db.prepare("DELETE FROM memories WHERE rowid = ?").run(ids.deploy);
-  db.db.prepare("INSERT INTO memories (rowid, id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, 'replacement-anchor', 'app', 'convention', ?, '[]', 1, 1, 0, '{}', ?)").run(ids.deploy, DEPLOY_NOTE, DEPLOY_NOTE);
+  db.db.prepare("INSERT INTO memories (rowid, id, repo, type, note, tags, created_at, updated_at, pinned, metadata_json, note_normalized) VALUES (?, 'replacement-anchor', '" + repoKey(repo) + "', 'convention', ?, '[]', 1, 1, 0, '{}', ?)").run(ids.deploy, DEPLOY_NOTE, DEPLOY_NOTE);
   assert.equal(prompt(ROLLBACK_PROMPT, { session_id: "reused" }), "{}");
   assert.equal(access(ids.rollback), 0);
 });

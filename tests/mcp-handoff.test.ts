@@ -12,7 +12,7 @@ import { runMigrations } from "../src/db/migrate.js";
 import { handoffScope } from "../src/lib/handoff.js";
 import { submitPendingProposal } from "../src/lib/proposals.js";
 import { CORE_TOOL_NAMES } from "../src/lib/tool-surface.js";
-import { insertMemory } from "./helpers.js";
+import { insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -257,8 +257,8 @@ test("repeated reads change no records after initialization, and startup is meas
     const elsewhere = gitRepo(join(s.dir, "elsewhere"));
     s.cli(repo, save("Steady goal", "Steady state", "Steady next"));
     const db = new Database(s.db);
-    insertMemory(db, "app", "Durable note that must keep its access counts.");
-    assert.equal(submitPendingProposal(db, { note: "Pending proposal that stays pending." }, { repo: "app", sourceClient: "codex" }).status, "stored");
+    insertMemory(db, repoKey(repo, BASE_ENV), "Durable note that must keep its access counts.");
+    assert.equal(submitPendingProposal(db, { note: "Pending proposal that stays pending." }, { repo: repoKey(repo, BASE_ENV), sourceClient: "codex" }).status, "stored");
     db.close();
 
     const beforeStart = s.records();

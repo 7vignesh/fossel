@@ -8,7 +8,7 @@ import { after, afterEach, before, beforeEach, test } from "node:test";
 import { build } from "tsup";
 import { checkCommandArgs } from "../src/cli.js";
 import { installHookConfigs, resolveHookCommand, type HookClient } from "../src/lib/hook-config.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const EVENTS = ["SessionStart", "UserPromptSubmit", "Stop"];
 const ROOT = join(import.meta.dirname, "..");
@@ -256,7 +256,7 @@ test("Locally built CLI executes exactly the registered Codex events without npx
   install(); const config=JSON.parse(readFileSync(path,"utf8"));
   const t=createTestDb();
   try {
-    insertMemory(t.db,project.split(/[\\/]/).at(-1)!,"Harmless synthetic installer verification",{updatedAt:1});
+    insertMemory(t.db,repoKey(project),"Harmless synthetic installer verification",{updatedAt:1});
     for(const event of EVENTS){
       assert.equal(config.hooks[event][0].hooks[0].command,`fossel hook codex:${event}`);
       const p={session_id:"local-built",cwd:project,hook_event_name:event,source:"startup",turn_id:"turn",prompt:"thanks",stop_hook_active:false};

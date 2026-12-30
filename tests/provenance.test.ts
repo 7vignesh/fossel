@@ -59,14 +59,14 @@ test("worktree, main checkout and subdirectory share the remote key", { skip: !g
   }
 });
 
-test("without a remote, a worktree resolves to the main checkout's folder name", { skip: !gitAvailable() }, () => {
+test("without a remote, a worktree resolves to the main checkout's hashed key", { skip: !gitAvailable() }, () => {
   const t = createTestDb();
   const r = makeRepoWithWorktree();
   try {
     for (const cwd of [r.main, r.worktree, r.sub]) {
       const resolved = resolveRepo(cwd, t.db);
-      assert.equal(resolved.canonical, "shop-api", cwd);
-      assert.equal(resolved.source, "folder");
+      assert.match(resolved.canonical, /^shop-api~[0-9a-f]{12}$/, cwd);
+      assert.equal(resolved.source, "local-git");
     }
   } finally {
     t.cleanup();
@@ -74,11 +74,12 @@ test("without a remote, a worktree resolves to the main checkout's folder name",
   }
 });
 
-test("outside git the folder name is still used", () => {
+test("outside git the folder name labels a hashed key", () => {
   const t = createTestDb();
   const dir = mkdtempSync(join(tmpdir(), "fossel-nogit-"));
   try {
-    assert.equal(resolveRepo(dir, t.db).canonical, dir.split(/[\\/]/).at(-1));
+    const label = dir.split(/[\\/]/).at(-1);
+    assert.match(resolveRepo(dir, t.db).canonical, new RegExp(`^${label}~[0-9a-f]{12}$`));
   } finally {
     t.cleanup();
     rmSync(dir, { recursive: true, force: true });

@@ -44,7 +44,7 @@ import {
   selectFirstPromptRows,
   selectTopicRecallRows,
 } from "../src/lib/topic-recall.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -647,7 +647,7 @@ test("enabled hooks trace recall emission, dedupe and delivery without storing r
   mkdirSync(repo);
   writeConfig(repo, { decisionTraces: true });
   const note = "Quokka workers use the zephyr lattice runbook TRACE_NOTE_SECRET.";
-  const inserted = insertMemory(db.db, "app", note, { type: "convention" });
+  const inserted = insertMemory(db.db, repoKey(repo, cleanEnv()), note, { type: "convention" });
   const stableId = assignStableId(inserted, safeId("hook"));
   const traceDir = join(dir, "traces");
   const stateDir = join(dir, "state");
@@ -713,7 +713,7 @@ test("disabled hooks write no traces and trace storage failures fail open silent
   const repo = join(dir, "app");
   mkdirSync(repo);
   const note = "Disabled traces still return quokka zephyr lattice memory DISABLED_OK.";
-  insertMemory(db.db, "app", note);
+  insertMemory(db.db, repoKey(repo, cleanEnv()), note);
   const disabledTraceDir = join(dir, "disabled-traces");
   const disabled = runHook({
     eventArg: "claude:UserPromptSubmit",
@@ -859,7 +859,7 @@ test("Cursor queue to delivery shares one correlation id and clears pending corr
   mkdirSync(repo);
   writeConfig(repo, { decisionTraces: true });
   const note = "Cursor quokka zephyr lattice runbook CURSOR_TRACE_NOTE.";
-  const inserted = insertMemory(db.db, "app", note);
+  const inserted = insertMemory(db.db, repoKey(repo, cleanEnv()), note);
   const stableId = assignStableId(inserted, safeId("cursor"));
   const traceDir = join(dir, "cursor-traces");
   const stateDir = join(dir, "cursor-state");
@@ -940,7 +940,7 @@ test("get_context traces selection with mcp delivery status and unchanged output
   assert.equal(git.status, 0, git.stderr);
   writeConfig(repo, { decisionTraces: true });
   const note = "Quokka workers use the zephyr lattice runbook GET_CONTEXT_TRACE_NOTE.";
-  const inserted = insertMemory(db.db, "app", note);
+  const inserted = insertMemory(db.db, repoKey(repo, cleanEnv()), note);
   const stableId = assignStableId(inserted, safeId("ctx"));
   const crossNote = "Platypus workers use the other runbook CROSS_REPO_TRACE_NOTE.";
   const crossInserted = insertMemory(db.db, "other/repo", crossNote);

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { repoKey } from "./helpers.js";
 import Database from "better-sqlite3";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -222,7 +223,7 @@ test("real MCP propose_memory queues under selective opt-in, dedupes retries, ap
     assert.equal(rows.length, 1);
     assert.deepEqual({ ...rows[0] }, {
       id,
-      repo: "project",
+      repo: repoKey(s.workspace),
       note,
       type: "convention",
       tags: JSON.stringify(["release", "smoke"]),

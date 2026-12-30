@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -40,10 +41,18 @@ async function main(): Promise<void> {
     version: "0.1.0",
   });
 
+  // Id-based tools only reach the workspace repository, so the server runs in a
+  // scratch checkout whose remote resolves to the `repo` key used below.
+  const workspace = mkdtempSync(join(tmpdir(), "fossel-smoke-ws-"));
+  for (const args of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${repo}.git`]]) {
+    const git = spawnSync("git", args, { cwd: workspace, encoding: "utf8" });
+    if (git.status !== 0) throw new Error(`git ${args[0]} failed: ${git.stderr}`);
+  }
+
   const transport = new StdioClientTransport({
     command: "node",
-    args: ["dist/index.js"],
-    cwd: process.cwd(),
+    args: [join(process.cwd(), "dist", "index.js")],
+    cwd: workspace,
     env: {
       ...process.env,
       FOSSEL_DB_PATH: join(tmpdir(), `fossel-smoke-${Date.now()}.db`),

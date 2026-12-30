@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { canonicalRepoName } from "../../src/lib/repo.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -106,6 +107,15 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
     const init = spawnSync("git", ["init", "-q"], { cwd: repo, env: cleanEnv() });
     assert.equal(init.status, 0, String(init.stderr));
   }
+  // Repositories without a remote are keyed `name~<hash of the physical repository>` (#327).
+  const projectKey = canonicalRepoName(project, { gitEnv: cleanEnv() }).canonical;
+  const isolatedKey = canonicalRepoName(isolated, { gitEnv: cleanEnv() }).canonical;
+  const policyKeys: Record<string, string> = Object.fromEntries(
+    [policyReviewed, policyReadOnly, policyInvalid].map((path) => [
+      path.split(/[\\/]/).at(-1) as string,
+      canonicalRepoName(path, { gitEnv: cleanEnv() }).canonical,
+    ]),
+  );
   const dbPath = join(dir, "memory.db");
   const env = {
     ...cleanEnv(),
@@ -335,16 +345,16 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
       const proposalRow = readDb(
         (db) =>
           db
-            .prepare("SELECT id, status FROM memory_proposals WHERE repo = 'project' ORDER BY rowid DESC LIMIT 1")
-            .get() as { id: string; status: string } | undefined,
+            .prepare("SELECT id, status FROM memory_proposals WHERE repo = ? ORDER BY rowid DESC LIMIT 1")
+            .get(projectKey) as { id: string; status: string } | undefined,
       );
       expect("proposal captured as pending", proposalRow?.status === "pending", JSON.stringify(proposalRow));
-      const pendingBeforeApproval = await tool(mcp, "search_memory", { query: "zebraarchive", repo: "project" });
+      const pendingBeforeApproval = await tool(mcp, "search_memory", { query: "zebraarchive", repo: projectKey });
       if (pendingBeforeApproval.text.includes(C_NOTE)) metrics.pendingProposalRecallLeaks += 1;
       expect("pending proposal is excluded from MCP recall", !pendingBeforeApproval.text.includes(C_NOTE));
       const approvedProposal = cli(project, ["inspect"], `approve ${proposalRow!.id}\ny\nquit\n`);
       expect("human approves proposal in inspector", /Approved proposal; saved memory/.test(approvedProposal), approvedProposal.slice(0, 160));
-      const recallC = await tool(mcp, "search_memory", { query: "zebraarchive", repo: "project" });
+      const recallC = await tool(mcp, "search_memory", { query: "zebraarchive", repo: projectKey });
       expect("approved knowledge is recalled by a fresh MCP session", recallC.text.includes(C_NOTE));
 
       // 3. Fresh hook session recalls the approved knowledge.
@@ -433,17 +443,17 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
       try {
         const isoRemember = await tool(isolatedMcp, "remember", { note: ISOLATED_NOTE, type: "general" });
         expect("isolated repository remembers its own note", !isoRemember.isError, isoRemember.text);
-        const isoSearch = await tool(isolatedMcp, "search_memory", { query: "zebraisolatedunique", repo: "isolated" });
+        const isoSearch = await tool(isolatedMcp, "search_memory", { query: "zebraisolatedunique", repo: isolatedKey });
         expect("isolated repository recalls its own note", isoSearch.text.includes(ISOLATED_NOTE));
       } finally {
         await isolatedMcp.close();
       }
-      const crossRepoSearch = await tool(mcp, "search_memory", { query: "zebraisolatedunique", repo: "project" });
+      const crossRepoSearch = await tool(mcp, "search_memory", { query: "zebraisolatedunique", repo: projectKey });
       isolationCheck("main repository recall does not leak another repository's memory", !crossRepoSearch.text.includes(ISOLATED_NOTE));
       const isolatedShow = cli(isolated, ["handoff", "show"]);
       isolationCheck("handoffs stay scoped to their physical repository", !isolatedShow.includes(HANDOFF_GOAL) && /No active handoff/.test(isolatedShow), isolatedShow.slice(0, 120));
       const isolatedMaterialsBefore = readDb(
-        (db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'isolated'").get() as { n: number }).n,
+        (db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ?").get(isolatedKey) as { n: number }).n,
       );
       hook("claude", "SessionStart", isolated, "isolated-session");
       const isolatedStop = hook("claude", "Stop", isolated, "isolated-session", {
@@ -458,17 +468,17 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
       });
       isolationCheck("disabled repository Stop hook is silent", isolatedStop === "", isolatedStop);
       const isolatedProposals = readDb(
-        (db) => (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'isolated'").get() as { n: number }).n,
+        (db) => (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = ?").get(isolatedKey) as { n: number }).n,
       );
       failureCheck("disabled repository queues no proposal", isolatedProposals === 0, String(isolatedProposals));
       isolationCheck("disabled repository saves no handoff", /No active handoff/.test(cli(isolated, ["handoff", "show"])));
       expect(
         "disabled repository durable memories are unchanged by hooks",
-        readDb((db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'isolated'").get() as { n: number }).n) === isolatedMaterialsBefore,
+        readDb((db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ?").get(isolatedKey) as { n: number }).n) === isolatedMaterialsBefore,
       );
 
       // 8. Outdated knowledge receives a correction proposal; pending is excluded, approval replaces it.
-      const a = memoryByNote("project", A_NOTE);
+      const a = memoryByNote(projectKey, A_NOTE);
       const correctionProposal = await tool(mcp, "propose_memory", {
         note: CORRECTED_A,
         type: "convention",
@@ -478,7 +488,7 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
       expect("MCP queues correction proposal with stable target", !correctionProposal.isError && /Queued correction proposal/.test(correctionProposal.text), correctionProposal.text);
       const correctionId = /proposal ([A-Za-z0-9_-]+) for project/.exec(correctionProposal.text)?.[1];
       expect("correction proposal id parsed", Boolean(correctionId), correctionProposal.text);
-      const correctionPending = await tool(mcp, "search_memory", { query: "zebracorrected", repo: "project" });
+      const correctionPending = await tool(mcp, "search_memory", { query: "zebracorrected", repo: projectKey });
       if (correctionPending.text.includes(CORRECTED_A)) metrics.pendingProposalRecallLeaks += 1;
       expect("pending correction is excluded from recall", !correctionPending.text.includes(CORRECTED_A));
       const correctionPreview = cli(project, ["inspect"], `proposal ${correctionId}\nquit\n`);
@@ -491,8 +501,8 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
 
       const rows = readDb((db) =>
         db
-          .prepare("SELECT rowid AS row_id, id, note, valid_to, metadata_json FROM memories WHERE repo = 'project' ORDER BY rowid")
-          .all() as Array<{ row_id: number; id: string; note: string; valid_to: number | null; metadata_json: string }>,
+          .prepare("SELECT rowid AS row_id, id, note, valid_to, metadata_json FROM memories WHERE repo = ? ORDER BY rowid")
+          .all(projectKey) as Array<{ row_id: number; id: string; note: string; valid_to: number | null; metadata_json: string }>,
       );
       const oldA = rows.find((row) => row.id === a.stableId);
       const newA = rows.find((row) => row.note === CORRECTED_A);
@@ -510,8 +520,8 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
         proposal.memory_row_id === newA?.row_id;
       if (!integrityOk) metrics.correctionIntegrityFailures += 1;
       expect("correction preserves historical record, stable replacement link and proposal provenance", integrityOk, JSON.stringify({ oldEntry, proposal, newId: newA?.id }));
-      const correctedRecall = await tool(mcp, "search_memory", { query: "zebracorrected", repo: "project" });
-      const oldRecall = await tool(mcp, "search_memory", { query: "zebraauth", repo: "project" });
+      const correctedRecall = await tool(mcp, "search_memory", { query: "zebracorrected", repo: projectKey });
+      const oldRecall = await tool(mcp, "search_memory", { query: "zebraauth", repo: projectKey });
       const recallIntegrityOk = correctedRecall.text.includes(CORRECTED_A) && !oldRecall.text.includes(A_NOTE);
       if (!recallIntegrityOk) metrics.correctionIntegrityFailures += 1;
       expect("corrected fact replaces historical fact in recall", recallIntegrityOk);
@@ -567,10 +577,10 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
     try {
       const refused = await tool(reviewedMcp, "remember", { note: "Reviewed direct write MUST_NOT_SAVE." });
       writePolicyCheck("reviewed policy refuses direct remember", refused.isError && /Write policy "reviewed"/i.test(refused.text), refused.text);
-      const crossRepo = await tool(reviewedMcp, "remember", { repo: "project", note: "Reviewed cross-repo MUST_NOT_SAVE." });
+      const crossRepo = await tool(reviewedMcp, "remember", { repo: projectKey, note: "Reviewed cross-repo MUST_NOT_SAVE." });
       writePolicyCheck("reviewed policy refuses cross-repo direct remember", crossRepo.isError, crossRepo.text);
       const reviewedMemoryCount = () =>
-        readDb((db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'policy-reviewed'").get() as { n: number }).n);
+        readDb((db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ?").get(policyKeys["policy-reviewed"]) as { n: number }).n);
       writePolicyCheck("reviewed direct write stored nothing", reviewedMemoryCount() === 0, String(reviewedMemoryCount()));
       const proposed = await tool(reviewedMcp, "propose_memory", {
         note: "Reviewed pending convention zebrapending.",
@@ -612,8 +622,8 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
       const reviewedHookProposal = readDb(
         (db) =>
           db
-            .prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-reviewed' AND note = 'Reviewed hook proposal zebrahookpending.' AND status = 'pending'")
-            .get() as { n: number },
+            .prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = ? AND note = 'Reviewed hook proposal zebrahookpending.' AND status = 'pending'")
+            .get(policyKeys["policy-reviewed"]) as { n: number },
       );
       const reviewedHandoffs = readDb(
         (db) => (db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'policy-reviewed'").get() as { n: number }).n,
@@ -642,8 +652,8 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
         refusedWrites.map((entry) => entry.text).join(" | "),
       );
       const readOnlyStored = readDb((db) => ({
-        memories: (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'policy-read-only'").get() as { n: number }).n,
-        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+        memories: (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ?").get(policyKeys["policy-read-only"]) as { n: number }).n,
+        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = ?").get(policyKeys["policy-read-only"]) as { n: number }).n,
         handoffs: (db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'policy-read-only'").get() as { n: number }).n,
       }));
       writePolicyCheck("read-only refusals wrote nothing", readOnlyStored.memories + readOnlyStored.proposals + readOnlyStored.handoffs === 0, JSON.stringify(readOnlyStored));
@@ -661,7 +671,7 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
         ].join("\n"),
       });
       const readOnlyHookWrites = readDb((db) => ({
-        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-read-only'").get() as { n: number }).n,
+        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = ?").get(policyKeys["policy-read-only"]) as { n: number }).n,
         handoffs: (db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'policy-read-only'").get() as { n: number }).n,
       }));
       writePolicyCheck("read-only hooks write nothing", readOnlyHookWrites.proposals === 0 && readOnlyHookWrites.handoffs === 0, JSON.stringify(readOnlyHookWrites));
@@ -689,8 +699,8 @@ export async function runAgenticEvaluation(): Promise<AgenticEvalReport> {
       const invalidRead = await tool(invalidMcp, "get_context", { query: "anything" });
       writePolicyCheck("invalid writePolicy keeps read tools available", !invalidRead.isError, invalidRead.text);
       const invalidStored = readDb((db) => ({
-        memories: (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'policy-invalid'").get() as { n: number }).n,
-        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = 'policy-invalid'").get() as { n: number }).n,
+        memories: (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ?").get(policyKeys["policy-invalid"]) as { n: number }).n,
+        proposals: (db.prepare("SELECT COUNT(*) AS n FROM memory_proposals WHERE repo = ?").get(policyKeys["policy-invalid"]) as { n: number }).n,
       }));
       writePolicyCheck("invalid writePolicy wrote nothing", invalidStored.memories === 0 && invalidStored.proposals === 0, JSON.stringify(invalidStored));
     } finally {

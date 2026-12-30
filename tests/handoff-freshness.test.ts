@@ -13,7 +13,7 @@ import {
   STARTUP_HANDOFF_MAX_AGE_CONFIG_KEY,
 } from "../src/lib/handoff.js";
 import { runHook } from "../src/lib/hook.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
 const cliPath = join(process.cwd(), "src", "cli.ts");
@@ -108,7 +108,7 @@ test("fixed clock: inclusive cutoff delivers, one second past is stale, and an a
 });
 
 test("fixed clock: an invalid limit warns and suppresses automatic delivery without touching the handoff or access records", () => {
-  insertMemory(db.db, "app", "Durable startup note DURABLE_FRESHNESS.", { updatedAt: START - 60 });
+  insertMemory(db.db, repoKey(repo, BASE_ENV), "Durable startup note DURABLE_FRESHNESS.", { updatedAt: START - 60 });
   writeConfig(repo, { startupHandoff: true, [HOURS]: 1 });
   storeHandoff(START - 2 * 3600, "STALE_HANDOFF_GOAL");
   const handoffBefore = storedRows();

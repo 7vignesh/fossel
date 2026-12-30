@@ -941,6 +941,7 @@ export function approvePendingProposal(
       const saved = rememberNote(db, workspacePath, {
         note: proposal.note,
         repo: proposal.repo,
+        trustedRepo: true,
         type: proposal.type ?? undefined,
         tags: proposal.tags,
         sourceAgent: proposal.sourceClient,

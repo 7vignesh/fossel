@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { insertMemory } from "./helpers.js";
 import {
   MAX_PROPOSAL_BLOCK_LENGTH,
@@ -399,7 +400,7 @@ test("captured proposals stay pending until inspect approval and rejection creat
       const pending = proposals(h.dbPath);
       assert.equal(pending.length, 1);
       const proposal = pending[0];
-      assert.equal(proposal.repo, "app");
+      assert.equal(proposal.repo, canonicalRepoName(h.repo).canonical);
       assert.equal(proposal.note, approveNote);
       assert.equal(proposal.type, "decision");
       assert.deepEqual(JSON.parse(proposal.tags), ["capture", "review"]);
@@ -419,7 +420,7 @@ test("captured proposals stay pending until inspect approval and rejection creat
       const live = memories(h.dbPath);
       assert.equal(live.length, 1);
       assert.equal(live[0].note, approveNote);
-      assert.equal(live[0].repo, "app");
+      assert.equal(live[0].repo, canonicalRepoName(h.repo).canonical);
       assert.equal(live[0].source_agent, client === "claude" ? "claude-code" : "codex");
       assert.equal(
         rows<{ n: number }>(h.dbPath, "SELECT COUNT(*) AS n FROM memory_file_refs")[0].n,
@@ -483,7 +484,8 @@ test("capture binds to the exact session checkout even when repository keys coll
       assert.equal(pending.length, 1);
       assert.equal(pending[0].note, `From B ${markerB}.`);
       assert.equal(pending[0].source_client, client === "claude" ? "claude-code" : "codex");
-      assert.equal(pending[0].repo, "project");
+      assert.equal(pending[0].repo, canonicalRepoName(repoB).canonical);
+      assert.notEqual(pending[0].repo, canonicalRepoName(repoA).canonical, "same-basename checkouts get different keys");
     } finally {
       cleanup(h);
     }
@@ -500,7 +502,7 @@ test("active Stop after a reminder captures silently without emitting another co
       assert.equal(reminder.status, 0, String(reminder.stderr));
       const first = JSON.parse(String(reminder.stdout)) as { decision?: string; reason?: string };
       assert.equal(first.decision, "block");
-      assert.match(String(first.reason), /Fossel detected repository changes in app since this session started/);
+      assert.match(String(first.reason), /Fossel detected repository changes in app~[0-9a-f]{12} since this session started/);
       assert.equal(proposals(h.dbPath).filter((row) => row.status === "pending").length, 0);
 
       const marker = `ACTIVECAPTURE${client}`;
@@ -747,7 +749,7 @@ test("Stop correction replay protection shares one key for numeric and stable ta
     let rowId = 0;
     let stableId = "";
     try {
-      rowId = insertMemory(db, "app", "Original target convention for replay.");
+      rowId = insertMemory(db, canonicalRepoName(h.repo).canonical, "Original target convention for replay.");
       stableId = (db.prepare("SELECT id FROM memories WHERE rowid = ?").get(rowId) as { id: string }).id;
     } finally {
       db.close();

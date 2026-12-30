@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
+import { resolveRepo } from "../lib/repo.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
   resolveWritePolicy,
@@ -78,7 +79,11 @@ export function registerPinMemoryTool(server: McpServer): void {
       }
       try {
         const db = getDb();
-        const target = findMemoryByAnyId(db, id);
+        const target = findMemoryByAnyId(
+          db,
+          id,
+          resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
+        );
         if (!target) {
           return {
             isError: true,
@@ -160,7 +165,11 @@ export function registerUnpinMemoryTool(server: McpServer): void {
       }
       try {
         const db = getDb();
-        const target = findMemoryByAnyId(db, id);
+        const target = findMemoryByAnyId(
+          db,
+          id,
+          resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
+        );
         if (!target) {
           return {
             isError: true,

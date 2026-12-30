@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { submitPendingProposal } from "../src/lib/proposals.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -62,14 +62,15 @@ test("real CLI proposal-next opens the oldest pending proposal and advances afte
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
+    const key = repoKey(project);
     const duplicateLive = insertMemory(
       ctx.db,
-      "proj",
+      key,
       "Next duplicate live note NEXT_DUPLICATE_MARKER.",
     );
-    const oldest = stored(ctx, "proj", "Next duplicate live note NEXT_DUPLICATE_MARKER.");
-    const middle = stored(ctx, "proj", "Next proposal middle NEXT_MIDDLE_MARKER.");
-    const newest = stored(ctx, "proj", "Next proposal newest NEXT_NEWEST_MARKER.");
+    const oldest = stored(ctx, key, "Next duplicate live note NEXT_DUPLICATE_MARKER.");
+    const middle = stored(ctx, key, "Next proposal middle NEXT_MIDDLE_MARKER.");
+    const newest = stored(ctx, key, "Next proposal newest NEXT_NEWEST_MARKER.");
     const setCreatedAt = ctx.db.prepare(
       "UPDATE memory_proposals SET created_at = ? WHERE id = ?",
     );
@@ -147,9 +148,9 @@ test("real CLI proposal-next opens the oldest pending proposal and advances afte
     );
     assert.equal(drained.status, 0, drained.stderr);
     assert.match(drained.stdout, /Approved proposal; saved memory/);
-    assert.match(drained.stdout, /No pending proposals in proj\./);
+    assert.match(drained.stdout, /No pending proposals in proj~[0-9a-f]{12}\./);
     const drainedTail = drained.stdout.slice(
-      drained.stdout.indexOf("No pending proposals in proj."),
+      drained.stdout.search(/No pending proposals in proj~[0-9a-f]{12}\./),
     );
     assert.doesNotMatch(drainedTail, /^Commands:$/m);
   } finally {
@@ -162,12 +163,13 @@ test("real CLI proposal-next respects repo scope and reports empty and all-repo 
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
-    insertMemory(ctx.db, "proj", "Project next scope anchor PROJ_ANCHOR.");
+    const key = repoKey(project);
+    insertMemory(ctx.db, key, "Project next scope anchor PROJ_ANCHOR.");
     insertMemory(ctx.db, "empty/repo", "Empty next scope anchor EMPTY_ANCHOR.");
 
     const otherOldest = stored(ctx, "other/repo", "Other repo pending OTHER_NEXT_OLDEST.");
-    const projectFirst = stored(ctx, "proj", "Project pending oldest PROJECT_NEXT_OLDEST.");
-    const projectSecond = stored(ctx, "proj", "Project pending second PROJECT_NEXT_SECOND.");
+    const projectFirst = stored(ctx, key, "Project pending oldest PROJECT_NEXT_OLDEST.");
+    const projectSecond = stored(ctx, key, "Project pending second PROJECT_NEXT_SECOND.");
     const setCreatedAt = ctx.db.prepare(
       "UPDATE memory_proposals SET created_at = ? WHERE id = ?",
     );

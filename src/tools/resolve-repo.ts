@@ -37,6 +37,7 @@ export function registerResolveRepoTool(server: McpServer): void {
 
         const payload = {
           canonical: resolved.canonical,
+          label: resolved.label,
           aliases: resolved.aliases,
           cwd: resolved.cwd,
           gitRemote: resolved.gitRemote,

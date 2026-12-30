@@ -24,7 +24,7 @@ import {
   renderPiExtension,
   uninstallPiExtension,
 } from "../src/lib/pi-extension.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -226,7 +226,7 @@ test("Pi install is explicit opt-in, idempotent, inspectable and cleanly removab
 });
 
 test("Pi default-off startup, first prompt, repeat suppression, one-shot Stop and resume isolation", () => {
-  const noteId = insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  const noteId = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   insertMemory(db.db, "other/repo", "Other repository marker OTHER_REPO", { updatedAt: START - 10 });
 
   const startup = hook("session_start");
@@ -244,7 +244,7 @@ test("Pi default-off startup, first prompt, repeat suppression, one-shot Stop an
   assert.equal(prompt("/help"), null);
   assert.equal(loadHookState("pi-s1", repo, stateDir)!.promptRecallDone, false);
 
-  const secondId = insertMemory(db.db, "app", SECOND_NOTE, { updatedAt: START - 10 });
+  const secondId = insertMemory(db.db, repoKey(repo, cleanEnv()), SECOND_NOTE, { updatedAt: START - 10 });
   const first = prompt("How does Redis cache product listings?");
   assert.ok(first);
   assert.match(first!, /REDIS_MARKER/);
@@ -279,10 +279,10 @@ test("Pi default-off startup, first prompt, repeat suppression, one-shot Stop an
 
 test("Pi topic recall is opt-in, task-aware, repo-scoped and duplicate-free", () => {
   writeConfig(repo, { topicRecall: true, captureProposals: true, captureHandoffs: true });
-  const auth = insertMemory(db.db, "app", "Authentication tokens refresh in the session middleware AUTH_MARKER.", { tags: ["auth"], updatedAt: START - 100 });
-  const deploy = insertMemory(db.db, "app", "Production deployments follow the release checklist DEPLOY_MARKER.", { tags: ["deploy"], updatedAt: START - 90 });
+  const auth = insertMemory(db.db, repoKey(repo, cleanEnv()), "Authentication tokens refresh in the session middleware AUTH_MARKER.", { tags: ["auth"], updatedAt: START - 100 });
+  const deploy = insertMemory(db.db, repoKey(repo, cleanEnv()), "Production deployments follow the release checklist DEPLOY_MARKER.", { tags: ["deploy"], updatedAt: START - 90 });
   insertMemory(db.db, "other/repo", "Production deployments follow the release checklist OTHER_REPO_DEPLOY.", { updatedAt: START - 80 });
-  for (let i = 0; i < 5; i += 1) insertMemory(db.db, "app", `Filler convention number ${i} FILLER_${i}.`, { updatedAt: START - 10 + i });
+  for (let i = 0; i < 5; i += 1) insertMemory(db.db, repoKey(repo, cleanEnv()), `Filler convention number ${i} FILLER_${i}.`, { updatedAt: START - 10 + i });
 
   assert.ok(hook("session_start"));
   const first = prompt("Fix authentication token refresh in the session middleware");
@@ -302,7 +302,7 @@ test("Pi topic recall is opt-in, task-aware, repo-scoped and duplicate-free", ()
 
 test("Pi startup handoff delivers once on fresh start and stays silent on resume or reload", () => {
   writeConfig(repo, { startupHandoff: true });
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   const saved = spawnSync(process.execPath, [tsxCli, CLI, "handoff", "save", "--goal", "Finish Pi adapter HANDOFF_GOAL", "--state", "Hooks wired", "--next", "Run acceptance"], {
     cwd: repo,
     encoding: "utf8",
@@ -321,7 +321,7 @@ test("Pi startup handoff delivers once on fresh start and stays silent on resume
 
 test("Pi opt-in capture queues human-reviewed proposals, saves create-only handoffs and replays safely", () => {
   writeConfig(repo, { captureProposals: true, captureHandoffs: true, topicRecall: true });
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   hook("session_start");
   prompt("Refactor the quokka worker");
 
@@ -340,12 +340,12 @@ test("Pi opt-in capture queues human-reviewed proposals, saves create-only hando
 
   // Active continuation carries strict markers; capture is silent and marks the task captured.
   assert.equal(stop(combined, { stop_hook_active: true }, START + 60), null);
-  const proposals = db.db.prepare("SELECT note, repo, status, source_client FROM memory_proposals WHERE repo = 'app'").all() as Array<{ note: string; status: string; source_client: string }>;
+  const proposals = db.db.prepare("SELECT note, repo, status, source_client FROM memory_proposals WHERE repo = ?").all(repoKey(repo, cleanEnv())) as Array<{ note: string; status: string; source_client: string }>;
   assert.equal(proposals.length, 1);
   assert.equal(proposals[0].status, "pending");
   assert.equal(proposals[0].source_client, "pi");
   assert.match(proposals[0].note, /CAP_PROPOSAL/);
-  assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = 'app' AND note LIKE '%CAP_PROPOSAL%'").get() as { n: number }).n, 0, "proposals stay pending until human review");
+  assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ? AND note LIKE '%CAP_PROPOSAL%'").get(repoKey(repo, cleanEnv())) as { n: number }).n, 0, "proposals stay pending until human review");
   const handoffs = db.db.prepare("SELECT goal, state, next_step FROM repo_handoffs").all() as Array<{ goal: string; state: string; next_step: string }>;
   assert.equal(handoffs.length, 1);
   assert.equal(handoffs[0].goal, "Finish worker refactor GOAL_PI");
@@ -374,7 +374,7 @@ test("Pi opt-in capture queues human-reviewed proposals, saves create-only hando
 test("Pi capture respects reviewed and read-only write policies", () => {
   // read-only: no reminder, no proposal, no handoff.
   writeConfig(repo, { captureProposals: true, captureHandoffs: true, writePolicy: "read-only" });
-  insertMemory(db.db, "app", NOTE, { pinned: true, updatedAt: START - 20 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 20 });
   hook("session_start");
   prompt("Refactor the quokka worker");
   assert.equal(stop(null), null);
@@ -385,18 +385,18 @@ test("Pi capture respects reviewed and read-only write policies", () => {
   // reviewed: proposals queue for review; handoffs stay blocked; reminder is still bounded.
   const reviewedRepo = makeRepo(join(dir, "reviewed"));
   writeConfig(reviewedRepo, { captureProposals: true, captureHandoffs: true, writePolicy: "reviewed" });
-  insertMemory(db.db, "reviewed", NOTE, { pinned: true, updatedAt: START - 10 });
+  insertMemory(db.db, repoKey(reviewedRepo, cleanEnv()), NOTE, { pinned: true, updatedAt: START - 10 });
   assert.ok(hook("session_start", {}, START, reviewedRepo));
   prompt("Review the quokka worker", {}, START, reviewedRepo);
   const reminder = stop(null, {}, START, reviewedRepo);
   assert.ok(reminder);
   assert.match((JSON.parse(reminder!) as { reason: string }).reason, /reviewed/);
   assert.equal(stop(`${fence("fossel-memory", { note: "Reviewed fact REVIEWED_PROPOSAL." })}\n${fence("fossel-handoff", { goal: "Blocked handoff", state: "s", next: "n" })}`, { stop_hook_active: true }, START + 60, reviewedRepo), null);
-  const pending = db.db.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = 'reviewed'").all() as Array<{ note: string; status: string; source_client: string }>;
+  const pending = db.db.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = ?").all(repoKey(reviewedRepo, cleanEnv())) as Array<{ note: string; status: string; source_client: string }>;
   assert.equal(pending.length, 1);
   assert.equal(pending[0].status, "pending");
   assert.equal(pending[0].source_client, "pi");
-  assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = 'reviewed'").get() as { n: number }).n, 0);
+  assert.equal((db.db.prepare("SELECT COUNT(*) AS n FROM repo_handoffs WHERE repo = ?").get(repoKey(reviewedRepo, cleanEnv())) as { n: number }).n, 0);
 });
 
 const EXT_ENV_KEYS = ["HOME", "USERPROFILE", "FOSSEL_DB_PATH", "FOSSEL_HOOK_STATE_DIR", "FOSSEL_NO_UPDATE_NOTICE", "PI_CODING_AGENT", "PI_CODING_AGENT_DIR"] as const;
@@ -437,7 +437,7 @@ async function loadExtensionHarness(options: {
   try {
     const seedDb = new Database(dbPath);
     runMigrations(seedDb);
-    options.seed?.(seedDb, "app");
+    options.seed?.(seedDb, repoKey(project, cleanEnv()));
     seedDb.close();
     const mod = await import(`${pathToFileURL(modulePath).href}?v=${Date.now()}-${options.name}`);
     const handlers: Record<string, (event: any, ctx: any) => Promise<any>> = {};
@@ -470,6 +470,7 @@ async function loadExtensionHarness(options: {
     return {
       project,
       dbPath,
+      repoKey: repoKey(project, cleanEnv()),
       hookStateDir,
       handlers,
       sent,
@@ -488,10 +489,10 @@ async function loadExtensionHarness(options: {
   }
 }
 
-function readProposals(dbPath: string) {
+function readProposals(dbPath: string, key: string) {
   const database = new Database(dbPath, { readonly: true });
   try {
-    return database.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = 'app'").all() as Array<{ note: string; status: string; source_client: string }>;
+    return database.prepare("SELECT note, status, source_client FROM memory_proposals WHERE repo = ?").all(key) as Array<{ note: string; status: string; source_client: string }>;
   } finally {
     database.close();
   }
@@ -530,7 +531,7 @@ test("generated Pi extension wires lifecycle events through the real CLI and fai
 
     // Acknowledgements are silent; the first substantive prompt is not repeated after delivery.
     const liveDb = new Database(h.dbPath);
-    insertMemory(liveDb, "app", "Redis caches product listings REDIS_EXT_NOTE.", { updatedAt: Math.floor(Date.now() / 1000) - 60 });
+    insertMemory(liveDb, h.repoKey, "Redis caches product listings REDIS_EXT_NOTE.", { updatedAt: Math.floor(Date.now() / 1000) - 60 });
     liveDb.close();
     assert.equal(await h.startUser("ok"), undefined);
     await h.startAgent();
@@ -569,7 +570,7 @@ test("generated Pi extension wires lifecycle events through the real CLI and fai
     await h.endAgent([assistantMessage(block)]);
     assert.equal(await h.settle(), undefined);
 
-    const proposals = readProposals(h.dbPath);
+    const proposals = readProposals(h.dbPath, h.repoKey);
     assert.equal(proposals.length, 1);
     assert.equal(proposals[0].status, "pending");
     assert.equal(proposals[0].source_client, "pi");
@@ -581,7 +582,7 @@ test("generated Pi extension wires lifecycle events through the real CLI and fai
 
     // Replaying the same settle does not duplicate writes or emit another continuation.
     assert.equal(await h.settle(), undefined);
-    assert.equal(readProposals(h.dbPath).length, 1);
+    assert.equal(readProposals(h.dbPath, h.repoKey).length, 1);
     assert.equal(readHandoffs(h.dbPath).length, 1);
     await h.settled();
 
@@ -636,7 +637,7 @@ test("Pi extension ignores custom-message-triggered runs and skips their capture
     await h.endAgent([customAssistant]);
     assert.equal(await h.settle([customAssistant]), undefined, "custom-message-triggered runs are ineligible for capture and reminders");
     await h.settled();
-    assert.deepEqual(readProposals(h.dbPath), []);
+    assert.deepEqual(readProposals(h.dbPath, h.repoKey), []);
     assert.deepEqual(readHandoffs(h.dbPath), []);
 
     // A subsequent normal user-started run is eligible again.
@@ -649,7 +650,7 @@ test("Pi extension ignores custom-message-triggered runs and skips their capture
     ].join("\n"))]);
     assert.equal(await h.settle(), undefined);
     await h.settled();
-    const proposals = readProposals(h.dbPath);
+    const proposals = readProposals(h.dbPath, h.repoKey);
     assert.equal(proposals.length, 1);
     assert.match(proposals[0].note, /CUSTOM_RECOVERY/);
     assert.deepEqual(readHandoffs(h.dbPath), []);
@@ -686,7 +687,7 @@ test("Pi extension scopes assistant responses to the current user-started run", 
     await h.endAgent([]);
     const noAssistantReminder = await h.settle([assistantMessage(priorFence)]);
     assert.equal(noAssistantReminder?.continue, true, "eligible user-started run still evaluates its reminder");
-    assert.deepEqual(readProposals(h.dbPath), [], "prior-turn marker is not captured without a current-run assistant response");
+    assert.deepEqual(readProposals(h.dbPath, h.repoKey), [], "prior-turn marker is not captured without a current-run assistant response");
     assert.deepEqual(readHandoffs(h.dbPath), []);
 
     // The reminder continuation has no current-run assistant response either; it stays active and silent.
@@ -705,7 +706,7 @@ test("Pi extension scopes assistant responses to the current user-started run", 
     ].join("\n"))]);
     assert.equal(await h.settle(), undefined);
     await h.settled();
-    const captured = readProposals(h.dbPath);
+    const captured = readProposals(h.dbPath, h.repoKey);
     assert.equal(captured.length, 1);
     assert.match(captured[0].note, /CURRENT_CAPTURE/);
 
@@ -719,7 +720,7 @@ test("Pi extension scopes assistant responses to the current user-started run", 
       "```",
     ].join("\n"))]);
     assert.equal(nextSettle?.continue, true);
-    assert.equal(readProposals(h.dbPath).length, 1);
+    assert.equal(readProposals(h.dbPath, h.repoKey).length, 1);
     assert.deepEqual(readHandoffs(h.dbPath), []);
     await h.settled();
   } finally {

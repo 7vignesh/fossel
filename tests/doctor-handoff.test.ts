@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { gatherHandoffDiagnostics } from "../src/lib/handoff-diagnostics.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
@@ -69,7 +70,7 @@ afterEach(() => { db.cleanup(); rmSync(dir, { recursive: true, force: true, maxR
 test("CLI save → doctor eligible → separate fresh startup → resume without a second injection", () => {
   config({ startupHandoff: true, startupHandoffMaxAgeHours: 24 });
   hooks(); save();
-  insertMemory(db.db, "app", "Durable fixture DURABLE-DOCTOR-MARKER");
+  insertMemory(db.db, canonicalRepoName(repo).canonical, "Durable fixture DURABLE-DOCTOR-MARKER");
   const file = join(repo, ".codex", "hooks.json");
   const bytes = readFileSync(file, "utf8");
   const output = doctor();

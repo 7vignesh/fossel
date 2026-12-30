@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Changed
+
+- **Repository identity (#327).** A repository without a usable remote is now keyed `folder~<12 hex>`, a hash of its physical location (the Git common directory, shared by linked worktrees and subdirectories; the directory itself outside Git). Unrelated repositories that share a folder name no longer share memories, hook recall or id-based deletes. Keys from an `owner/repo` remote are unchanged. A remote with a single path segment now gets `name~<hash>` instead of the bare name.
+- **Older folder-name memories are kept but not shown.** Rows saved under a bare folder key (`proj`) cannot be attributed to a checkout, so no repository or agent sees them. Review and adopt them with `fossel inspect legacy` (list, show, adopt with `--ids` and `--dry-run`, y/N confirmation, one transaction). Back up the database first; moving or renaming a no-remote checkout, or adding a remote, changes its key and needs the same adoption.
+- `fossel init` and `fossel doctor --fix` no longer merge repository keys that share a name; they report them. `resolveRepoArg` no longer aliases a bare name to a repository by name similarity, and refuses an explicit bare name that holds older rows.
+- `delete_memory`, `update_memory`, `pin_memory`, `unpin_memory`, `supersede_memory` and `supersedes_id` only find memories in the workspace repository.
+- If Git cannot verify a checkout, MCP tools report it and hooks stay silent instead of falling back to the folder name.
+
 ## [3.5.0] - 2026-12-29 - Safer writes, more lifecycle clients and local diagnostics
 
 Fossel 3.5 adds repository write policies, lifecycle hooks for Pi, Kiro and Cursor, and local decision traces, and fixes two concurrency failures. Everything new is opt-in or off by default: the default `writePolicy` is `direct` (the previous behavior), plain `fossel init` installs no hooks, the five default MCP tools are unchanged, and there are no database migrations since 3.4.0 (latest remains 020).

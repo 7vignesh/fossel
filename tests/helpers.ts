@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMigrations } from "../src/db/migrate.js";
 import { normalizeText } from "../src/lib/dedupe.js";
+import { canonicalRepoName } from "../src/lib/repo.js";
 
 export interface TestDb {
   db: Database.Database;
@@ -84,4 +85,13 @@ export function insertMemory(
     normalizeText(note),
   );
   return Number(result.lastInsertRowid);
+}
+
+/**
+ * The memory key a checkout or directory resolves to (#327): `owner/repo` for
+ * a remote, otherwise `name~<12 hex of the physical repository>`. Tests seed
+ * rows under this key so the workspace sees them.
+ */
+export function repoKey(path: string, gitEnv?: NodeJS.ProcessEnv): string {
+  return canonicalRepoName(path, gitEnv ? { gitEnv } : {}).canonical;
 }

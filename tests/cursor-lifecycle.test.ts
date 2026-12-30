@@ -32,7 +32,7 @@ import {
   type HookSessionState,
 } from "../src/lib/hook-state.js";
 import { clearHandoff, handoffScope, saveHandoff } from "../src/lib/handoff.js";
-import { createTestDb, insertMemory, type TestDb } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey, type TestDb } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -327,7 +327,7 @@ test("Cursor official events resolve, install six lifecycle handlers and deliver
     assert.equal(invocation.eventName, event, event);
   }
 
-  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 50 });
+  const id = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { updatedAt: START - 50 });
   const startup = cursor(
     "sessionStart",
     "env-detect",
@@ -347,7 +347,7 @@ test("Cursor official events resolve, install six lifecycle handlers and deliver
 
 test("Cursor startup handoff is opt-in, bounded, silent on repeated sessionStart and leaves handoff unchanged", () => {
   writeConfig(repo, { startupHandoff: true });
-  const durable = insertMemory(db.db, "app", "DURABLE_START_CURSOR_MARKER Use pnpm.", { updatedAt: START - 100 });
+  const durable = insertMemory(db.db, repoKey(repo, cleanEnv()), "DURABLE_START_CURSOR_MARKER Use pnpm.", { updatedAt: START - 100 });
   const saved = saveRepoHandoff("CURSOR_HANDOFF_GOAL", START - 10);
   const startup = cursor("sessionStart", "handoff-1");
   const context = injected(startup);
@@ -370,8 +370,8 @@ test("Cursor startup handoff is opt-in, bounded, silent on repeated sessionStart
 test("Cursor topic recall gates the first prompt, queues later prompts and delivers via postToolUseFailure", () => {
   writeConfig(repo, { topicRecall: true });
   cursor("sessionStart", "topic-1");
-  const auth = insertMemory(db.db, "app", AUTH_NOTE, { updatedAt: START - 1000 });
-  const deploy = insertMemory(db.db, "app", DEPLOY_NOTE, { updatedAt: START - 900 });
+  const auth = insertMemory(db.db, repoKey(repo, cleanEnv()), AUTH_NOTE, { updatedAt: START - 1000 });
+  const deploy = insertMemory(db.db, repoKey(repo, cleanEnv()), DEPLOY_NOTE, { updatedAt: START - 900 });
 
   assert.equal(cursor("beforeSubmitPrompt", "topic-1", { prompt: COMMON_WORD_AUTH_PROMPT }, START + 10), null);
   const first = injected(cursor("postToolUse", "topic-1", {}, START + 20));
@@ -405,9 +405,9 @@ test("Cursor topic recall gates the first prompt, queues later prompts and deliv
 test("Cursor later-prompt recall honors the 30-minute TTL, delayed events, repeats and fresh recovery", () => {
   writeConfig(repo, { topicRecall: true });
   cursor("sessionStart", "ttl-1");
-  const auth = insertMemory(db.db, "app", AUTH_NOTE, { updatedAt: START - 1000 });
-  const deploy = insertMemory(db.db, "app", DEPLOY_NOTE, { updatedAt: START - 900 });
-  const redis = insertMemory(db.db, "app", REDIS_NOTE, { updatedAt: START - 800 });
+  const auth = insertMemory(db.db, repoKey(repo, cleanEnv()), AUTH_NOTE, { updatedAt: START - 1000 });
+  const deploy = insertMemory(db.db, repoKey(repo, cleanEnv()), DEPLOY_NOTE, { updatedAt: START - 900 });
+  const redis = insertMemory(db.db, repoKey(repo, cleanEnv()), REDIS_NOTE, { updatedAt: START - 800 });
 
   assert.equal(cursor("beforeSubmitPrompt", "ttl-1", { prompt: "Explain nonexistent iguana rockets" }, START + 10), null);
   assert.equal(cursor("postToolUse", "ttl-1", {}, START + 20), null);
@@ -446,8 +446,8 @@ test("Cursor later-prompt recall honors the 30-minute TTL, delayed events, repea
 
 test("Cursor repeated beforeSubmitPrompt keeps only the latest prompt and no-tool turns deliver nothing", () => {
   cursor("sessionStart", "repeat-1");
-  const auth = insertMemory(db.db, "app", AUTH_NOTE, { updatedAt: START - 1000 });
-  const deploy = insertMemory(db.db, "app", DEPLOY_NOTE, { updatedAt: START - 900 });
+  const auth = insertMemory(db.db, repoKey(repo, cleanEnv()), AUTH_NOTE, { updatedAt: START - 1000 });
+  const deploy = insertMemory(db.db, repoKey(repo, cleanEnv()), DEPLOY_NOTE, { updatedAt: START - 900 });
 
   assert.equal(
     cursor("beforeSubmitPrompt", "repeat-1", { prompt: `${AUTH_PROMPT} FIRST_PROMPT_MARKER` }, START + 10),
@@ -468,7 +468,7 @@ test("Cursor repeated beforeSubmitPrompt keeps only the latest prompt and no-too
   assert.equal(access(deploy), 1);
 
   cursor("sessionStart", "notool-1");
-  const noTool = insertMemory(db.db, "app", NOTE, { updatedAt: START - 800 });
+  const noTool = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { updatedAt: START - 800 });
   assert.equal(cursor("beforeSubmitPrompt", "notool-1", { prompt: RECALL_PROMPT }, START + 10), null);
   assert.equal(access(noTool), 0, "a turn with no tool event delivers and counts nothing");
   assert.equal(findState(stateDir, "notool-1").state.promptRecallDone, false);
@@ -481,7 +481,7 @@ test("Cursor repeated beforeSubmitPrompt keeps only the latest prompt and no-too
 test("Cursor repeated sessionStart keeps opt-in state and pending prompts; default-off still resets", () => {
   writeConfig(repo, { topicRecall: true });
   cursor("sessionStart", "resume-1");
-  const id = insertMemory(db.db, "app", NOTE, { updatedAt: START - 50 });
+  const id = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { updatedAt: START - 50 });
   cursor("beforeSubmitPrompt", "resume-1", { prompt: RECALL_PROMPT }, START + 10);
   const pending = findState(stateDir, "resume-1");
 
@@ -508,8 +508,8 @@ test("Cursor repository isolation keeps recall and capture scoped to the resolve
   writeConfig(repo, { topicRecall: true, captureProposals: true });
   writeConfig(other, { topicRecall: true });
   cursor("sessionStart", "isolated-1");
-  const appNote = insertMemory(db.db, "app", NOTE, { updatedAt: START - 50 });
-  const otherNote = insertMemory(db.db, "other", OTHER_NOTE, { updatedAt: START - 50 });
+  const appNote = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { updatedAt: START - 50 });
+  const otherNote = insertMemory(db.db, repoKey(other, cleanEnv()), OTHER_NOTE, { updatedAt: START - 50 });
 
   assert.equal(cursor("beforeSubmitPrompt", "isolated-1", { prompt: RECALL_PROMPT }, START + 10), null);
   const delivered = injected(cursor("postToolUse", "isolated-1", {}, START + 20));
@@ -544,8 +544,8 @@ test("Cursor workspace identity normalizes subdirectory cwd and fails closed on 
 
   cursor("sessionStart", "nested-1", { workspace_roots: [repo], cwd: nested }, START, { cwd: nested });
   assert.equal(findState(stateDir, "nested-1", repo).state.cwd, repo, "subdirectory cwd normalizes to the unique root");
-  const appNote = insertMemory(db.db, "app", NOTE, { updatedAt: START - 50 });
-  const otherNote = insertMemory(db.db, "other", OTHER_NOTE, { updatedAt: START - 50 });
+  const appNote = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { updatedAt: START - 50 });
+  const otherNote = insertMemory(db.db, repoKey(other, cleanEnv()), OTHER_NOTE, { updatedAt: START - 50 });
   assert.equal(
     cursor("beforeSubmitPrompt", "nested-1", { prompt: RECALL_PROMPT, workspace_roots: [repo], cwd: nested }, START + 10, { cwd: nested }),
     null,
@@ -570,7 +570,7 @@ test("Cursor workspace identity normalizes subdirectory cwd and fails closed on 
     null,
   );
   assert.equal(proposals().length, 1);
-  assert.equal(proposals()[0].repo, "app");
+  assert.equal(proposals()[0].repo, repoKey(repo, cleanEnv()));
   assert.equal(proposals()[0].note, "Nested cwd proposal NESTED_CURSOR_MARKER.");
 
   cursor("sessionStart", "env-nested", { workspace_roots: undefined, cwd: nested }, START, {
@@ -637,7 +637,7 @@ test("Cursor afterAgentResponse captures a pending proposal from text only, with
   assert.equal(cursor("afterAgentResponse", "capture-prop-1", { text: response }, START + 20), null);
   const rows = proposals();
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].repo, "app");
+  assert.equal(rows[0].repo, repoKey(repo, cleanEnv()));
   assert.equal(rows[0].note, "Use pnpm for this repository PROPOSAL_CURSOR_MARKER.");
   assert.equal(rows[0].type, "convention");
   assert.deepEqual(JSON.parse(rows[0].tags), ["tooling"]);
@@ -888,7 +888,7 @@ test("Cursor Stop reminders suppress after assistant capture and after repositor
   cursor("sessionStart", "supp-memory");
   cursor("beforeSubmitPrompt", "supp-memory", { prompt: AUTH_PROMPT }, START + 10);
   cursor("postToolUse", "supp-memory", {}, START + 20);
-  insertMemory(db.db, "app", "Saved during the task SUPP_MEMORY_MARKER", { updatedAt: START + 30 });
+  insertMemory(db.db, repoKey(repo, cleanEnv()), "Saved during the task SUPP_MEMORY_MARKER", { updatedAt: START + 30 });
   assert.equal(cursor("stop", "supp-memory", {}, START + 60), null);
   assert.equal(readReminderCount(stateOf("supp-memory")), 0);
 
@@ -1074,7 +1074,7 @@ test("concurrent Cursor afterAgentResponse captures queue exactly one proposal",
 test("concurrent Cursor postToolUse/postToolUseFailure events consume a queued prompt exactly once", { timeout: 180_000 }, async () => {
   writeConfig(repo, { topicRecall: true });
   const now = Math.floor(Date.now() / 1000);
-  const id = insertMemory(db.db, "app", NOTE, { updatedAt: now - 50 });
+  const id = insertMemory(db.db, repoKey(repo, cleanEnv()), NOTE, { updatedAt: now - 50 });
   const concurrentState = join(dir, "concurrent-state");
   const state = createHookState("concurrent-1", repo, now);
   state.pendingPrompt = RECALL_PROMPT;

@@ -5,16 +5,16 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { submitPendingProposal } from "../src/lib/proposals.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
 
-function stored(ctx: ReturnType<typeof createTestDb>, note: string) {
+function stored(ctx: ReturnType<typeof createTestDb>, repo: string, note: string) {
   const result = submitPendingProposal(
     ctx.db,
     { note },
-    { repo: "proj", sourceClient: "codex" },
+    { repo, sourceClient: "codex" },
   );
   assert.equal(result.status, "stored");
   if (result.status === "rejected") throw new Error(result.message);
@@ -26,19 +26,20 @@ test("real CLI proposal detail previews duplicate and related live memories read
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
+    const key = repoKey(project);
     const duplicateLive = insertMemory(
       ctx.db,
-      "proj",
+      key,
       "Release smoke tests run before tagging DUPLICATE_MATCH_MARKER.",
     );
     const relatedLive = insertMemory(
       ctx.db,
-      "proj",
+      key,
       "We use Redis for caching across the API layer. \u001b",
     );
     const unrelatedLive = insertMemory(
       ctx.db,
-      "proj",
+      key,
       "The CI pipeline runs on GitHub Actions with a node 20 matrix.",
     );
     const otherRepoSameTopic = insertMemory(
@@ -52,10 +53,10 @@ test("real CLI proposal detail previews duplicate and related live memories read
       "Cross repository planning note CROSS_REPO_LIVE_MARKER.",
     );
 
-    const duplicateProposal = stored(ctx, "Release smoke tests run before tagging DUPLICATE_MATCH_MARKER");
-    const relatedProposal = stored(ctx, "Redis caching has high latency under load in the API layer.");
-    const noMatchProposal = stored(ctx, "Quantum widget deployment checklist NO_MATCH_MARKER.");
-    const crossRepoProposal = stored(ctx, "Cross repository planning note CROSS_REPO_LIVE_MARKER.");
+    const duplicateProposal = stored(ctx, key, "Release smoke tests run before tagging DUPLICATE_MATCH_MARKER");
+    const relatedProposal = stored(ctx, key, "Redis caching has high latency under load in the API layer.");
+    const noMatchProposal = stored(ctx, key, "Quantum widget deployment checklist NO_MATCH_MARKER.");
+    const crossRepoProposal = stored(ctx, key, "Cross repository planning note CROSS_REPO_LIVE_MARKER.");
 
     const before = {
       memories: ctx.db

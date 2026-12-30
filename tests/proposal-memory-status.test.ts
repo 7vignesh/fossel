@@ -10,7 +10,7 @@ import {
   rejectPendingProposal,
   submitPendingProposal,
 } from "../src/lib/proposals.js";
-import { createTestDb, insertMemory } from "./helpers.js";
+import { createTestDb, insertMemory, repoKey } from "./helpers.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
@@ -67,31 +67,32 @@ test("real CLI proposal detail labels live, superseded and missing memory refere
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
+    const key = repoKey(project);
 
     const liveProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved live reference LIVE_STATUS_MARKER.",
     );
-    const liveResult = approvePendingProposal(ctx.db, "proj", liveProposal.id, project);
+    const liveResult = approvePendingProposal(ctx.db, key, liveProposal.id, project);
     assert.equal(liveResult.status, "approved");
     if (liveResult.status !== "approved") throw new Error("live approval failed");
 
     const duplicateTarget = insertMemory(
       ctx.db,
-      "proj",
+      key,
       "Duplicate status target DUP_STATUS_MARKER.",
     );
     const duplicateTargetId = stableMemoryId(ctx, duplicateTarget);
     const duplicateProposal = stored(
       ctx,
-      "proj",
+      key,
       "Duplicate status target DUP_STATUS_MARKER.",
       "cursor",
     );
     const duplicateResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       duplicateProposal.id,
       project,
     );
@@ -102,12 +103,12 @@ test("real CLI proposal detail labels live, superseded and missing memory refere
 
     const supersededProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved superseded reference SUPERSEDED_STATUS_MARKER.",
     );
     const supersededResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       supersededProposal.id,
       project,
     );
@@ -121,12 +122,12 @@ test("real CLI proposal detail labels live, superseded and missing memory refere
 
     const missingProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved missing reference MISSING_STATUS_MARKER.",
     );
     const missingResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       missingProposal.id,
       project,
     );
@@ -136,15 +137,15 @@ test("real CLI proposal detail labels live, superseded and missing memory refere
 
     const pendingProposal = stored(
       ctx,
-      "proj",
+      key,
       "Pending unchanged proposal PENDING_STATUS_UNCHANGED.",
     );
     const rejectedProposal = stored(
       ctx,
-      "proj",
+      key,
       "Rejected unchanged proposal REJECTED_STATUS_UNCHANGED.",
     );
-    assert.equal(rejectPendingProposal(ctx.db, "proj", rejectedProposal.id).status, "rejected");
+    assert.equal(rejectPendingProposal(ctx.db, key, rejectedProposal.id).status, "rejected");
 
     const snapshot = () => ({
       memories: ctx.db
@@ -243,15 +244,16 @@ test("real CLI proposal detail hides reused row ids and cross-repo memory refere
   try {
     const project = join(ctx.dir, "proj");
     mkdirSync(project);
+    const key = repoKey(project);
 
     const reusedProposal = stored(
       ctx,
-      "proj",
+      key,
       "Approved before row reuse STALE_REUSE_OLD.",
     );
     const reusedResult = approvePendingProposal(
       ctx.db,
-      "proj",
+      key,
       reusedProposal.id,
       project,
     );
@@ -262,7 +264,7 @@ test("real CLI proposal detail hides reused row ids and cross-repo memory refere
     ctx.db.prepare("DELETE FROM memories WHERE rowid = ?").run(oldRowId);
     const replacementRowId = insertMemory(
       ctx.db,
-      "proj",
+      key,
       "Replacement live memory STALE_REUSE_NEW.",
     );
     assert.equal(replacementRowId, oldRowId, "SQLite reuses the deleted row id for this fixture");
@@ -293,7 +295,7 @@ test("real CLI proposal detail hides reused row ids and cross-repo memory refere
       )
       .run(
         "cross-status-proposal",
-        "proj",
+        key,
         "Cross repo proposal history CROSS_PROPOSAL_NOTE.",
         "general",
         "[]",
