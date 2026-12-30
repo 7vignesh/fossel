@@ -29,7 +29,7 @@
     },
     {
       "name": "dedupe_repo",
-      "description": "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json.",
+      "description": "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json. apply=true only merges memories of the workspace repository.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -532,7 +532,7 @@
     },
     {
       "name": "store_context",
-      "description": "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. The repo argument is resolved to a canonical key automatically; pass it explicitly only when targeting a different repo than the current workspace.",
+      "description": "Store a memory in explicit form only when you already have a clean atomic fact and need to control its type and tags exactly, without inference or duplicate merging. For everyday autonomous saves, prefer remember. Saves to the workspace repository; an explicit repo argument must name that same repository, and any other repository is refused.",
       "inputSchema": {
         "type": "object",
         "properties": {

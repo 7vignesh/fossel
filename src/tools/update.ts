@@ -6,7 +6,7 @@ import { unsafeNoteMessage } from "../lib/injection.js";
 import { recordEntities } from "../lib/entities.js";
 import { recordFileRefs } from "../lib/file-refs.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
-import { resolveRepo } from "../lib/repo.js";
+import { notFoundInRepo, workspaceRepoKey } from "../lib/repo-boundary.js";
 import { indexMemoryEmbedding } from "../lib/vector-index.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
@@ -113,18 +113,15 @@ export function registerUpdateMemoryTool(server: McpServer): void {
         }
 
         const db = getDb();
-        const target = findMemoryByAnyId(
-          db,
-          id,
-          resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
-        );
+        const repo = workspaceRepoKey(db, getWorkspaceRoot());
+        const target = findMemoryByAnyId(db, id, repo);
         if (!target) {
           return {
             isError: true,
             content: [
               {
                 type: "text",
-                text: `Memory ${id} not found in this repository.`,
+                text: notFoundInRepo(id, repo),
               },
             ],
           };

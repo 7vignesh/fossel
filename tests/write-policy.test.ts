@@ -469,21 +469,17 @@ test("direct write policy preserves all existing MCP write behavior", async () =
     assert.equal(superseded.isError, false, superseded.text);
     assert.equal(count(w, "memories"), 2);
 
-    // Direct mode keeps explicit owner/repo writes; ID-based writes stay in the workspace repository (#327).
+    // Even direct mode limits agent writes to the workspace repository (#327, #331).
     const other = await call(mcp, "remember", {
       repo: "acme/other-repo",
       note: "Direct cross-repo convention deltaother.",
     });
-    assert.equal(other.isError, false, other.text);
-    const otherRow = withDb(w, (db) =>
-      db.prepare("SELECT rowid AS row_id FROM memories WHERE repo = 'acme/other-repo' AND note LIKE '%deltaother%'").get() as
-        | { row_id: number }
-        | undefined,
-    );
-    assert.ok(otherRow, other.text);
+    assert.equal(other.isError, true, other.text);
+    assert.match(other.text, /not this workspace's repository/);
+    const otherRow = { row_id: seedMemory(w, "acme/other-repo", "Direct cross-repo convention deltaother.").rowId };
     const crossUpdate = await call(mcp, "update_memory", { id: otherRow.row_id, content: "Direct cross-repo convention deltaother updated." });
     assert.equal(crossUpdate.isError, true);
-    assert.match(crossUpdate.text, /not found in this repository/);
+    assert.match(crossUpdate.text, /not found in repository /);
     const exported = await call(mcp, "export_memories", {});
     assert.equal(exported.isError, false, exported.text);
     // Direct filesystem export remains unchanged.

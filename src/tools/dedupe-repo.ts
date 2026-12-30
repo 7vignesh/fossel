@@ -7,6 +7,7 @@ import {
   planMerges,
 } from "../lib/merge.js";
 import { resolveRepoArg } from "../lib/repo.js";
+import { resolveWriteRepo } from "../lib/repo-boundary.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
   policyAllowsBookkeeping,
@@ -23,7 +24,7 @@ const dedupeRepoInputSchema = {
 
 export function registerDedupeRepoTool(server: McpServer): void {
   const description =
-    "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json.";
+    "Use when the user asks to find or merge duplicate memories in a repo. Returns a plan by default; pass apply=true only when the user wants the duplicates merged into the most recently updated row, appending a changelog entry to metadata_json. apply=true only merges memories of the workspace repository.";
   const policyNote = writePolicyToolNote(resolveWritePolicy(getWorkspaceRoot()), "maintenance");
   server.registerTool(
     "dedupe_repo",
@@ -54,9 +55,12 @@ export function registerDedupeRepoTool(server: McpServer): void {
           }
         }
         const db = getDb();
-        const resolved = resolveRepoArg(repo, getWorkspaceRoot(), db, {
-          persistAliases: policyAllowsBookkeeping(policy),
-        });
+        // Planning reads any repository; merging (apply) writes, so it is limited
+        // to the workspace repository like every other agent mutation.
+        const options = { persistAliases: policyAllowsBookkeeping(policy) };
+        const resolved = apply
+          ? resolveWriteRepo(db, getWorkspaceRoot(), repo, options)
+          : resolveRepoArg(repo, getWorkspaceRoot(), db, options);
         const rows = fetchMergeCandidates(db, resolved.canonical);
 
         if (rows.length < 2) {

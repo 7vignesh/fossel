@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db/client.js";
 import { findMemoryByAnyId } from "../lib/memory.js";
-import { resolveRepo } from "../lib/repo.js";
+import { notFoundInRepo, workspaceRepoKey } from "../lib/repo-boundary.js";
 import { getWorkspaceRoot } from "../lib/workspace.js";
 import {
   resolveWritePolicy,
@@ -47,11 +47,8 @@ export function registerDeleteMemoryTool(server: McpServer): void {
       }
       try {
         const db = getDb();
-        const memory = findMemoryByAnyId(
-          db,
-          id,
-          resolveRepo(getWorkspaceRoot(), db, { persistAliases: false }).canonical,
-        );
+        const repo = workspaceRepoKey(db, getWorkspaceRoot());
+        const memory = findMemoryByAnyId(db, id, repo);
 
         if (!memory) {
           return {
@@ -59,7 +56,7 @@ export function registerDeleteMemoryTool(server: McpServer): void {
             content: [
               {
                 type: "text",
-                text: `Memory ${id} not found in this repository.`,
+                text: notFoundInRepo(id, repo),
               },
             ],
           };
