@@ -22,14 +22,13 @@
 
 import Database from "better-sqlite3";
 import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const REPO_KEY = "github.com/acme/hook-latency";
 const MEMORIES = 200;
-const EVENTS = ["SessionStart", "UserPromptSubmit", "Stop"] as const;
 
 function argValue(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -60,10 +59,10 @@ function fixture(cli: string, dir: string) {
     FOSSEL_HOOK_STATE_DIR: join(dir, "hook-state"),
     FOSSEL_NO_UPDATE_CHECK: "1",
   };
-  const hook = (event: string) =>
+  const hook = (event: string, sessionId = `bench-${session++}`) =>
     spawnSync(process.execPath, [cli, "hook", `claude:${event}`], {
       input: JSON.stringify({
-        session_id: `bench-${session++}`,
+        session_id: sessionId,
         cwd: repo,
         hook_event_name: event,
         source: "startup",
@@ -76,27 +75,61 @@ function fixture(cli: string, dir: string) {
     });
   // The first hook creates and migrates the database; then seed the fixture.
   const first = hook("SessionStart");
-  if (first.status !== 0) throw new Error(`hook failed: ${first.stderr}`);
-  const db = new Database(env.FOSSEL_DB_PATH);
-  const insert = db.prepare("INSERT INTO memories (repo, type, note, tags, created_at, updated_at) VALUES (?, 'convention', ?, '', ?, ?)");
-  const now = Date.now();
-  db.transaction(() => {
-    for (let i = 0; i < MEMORIES; i++) {
-      const at = now - i * 1000;
-      insert.run(REPO_KEY, `Package ${i} uses pnpm workspaces; run lint before commit and retry flaky network calls with exponential backoff.`, at, at);
-    }
-  })();
-  db.close();
+  if (first.status !== 0 || !existsSync(env.FOSSEL_DB_PATH)) throw new Error(`SessionStart created no database: ${first.stderr}`);
+  const db = new Database(env.FOSSEL_DB_PATH, { fileMustExist: true });
+  try {
+    const insert = db.prepare("INSERT INTO memories (repo, type, note, tags, created_at, updated_at) VALUES (?, 'convention', ?, '', ?, ?)");
+    const now = Date.now();
+    db.transaction(() => {
+      for (let i = 0; i < MEMORIES; i++) {
+        const at = now - i * 1000;
+        insert.run(REPO_KEY, `Package ${i} uses pnpm workspaces; run lint before commit and retry flaky network calls with exponential backoff.`, at, at);
+      }
+    })();
+  } finally {
+    db.close();
+  }
+  // A hook that fails exits 0 with no output by design, so a broken build
+  // would look fast. Check, untimed, that each event does its real work
+  // before any sample is taken.
+  const started = hook("SessionStart", "bench-check");
+  if (!started.stdout.includes("Fossel memory notes follow")) throw new Error(`SessionStart recalled nothing: ${started.stderr}`);
+  if (!existsSync(env.FOSSEL_HOOK_STATE_DIR) || readdirSync(env.FOSSEL_HOOK_STATE_DIR).length === 0) {
+    throw new Error("SessionStart saved no session state");
+  }
+  const prompted = hook("UserPromptSubmit", "bench-check");
+  if (!prompted.stdout.includes("Fossel memory notes follow")) throw new Error(`UserPromptSubmit recalled nothing: ${prompted.stderr}`);
+
   const moduleUrl = pathToFileURL(cli).href;
-  const cases: Record<string, () => SpawnSyncReturns<string>> = {
-    "node -e 0": () => spawnSync(process.execPath, ["-e", "0"], { env, encoding: "utf8" }),
+  const cases: Record<string, Case> = {
+    "node -e 0": { run: () => spawnSync(process.execPath, ["-e", "0"], { env, encoding: "utf8" }) },
     // argv[1] is not the CLI, so its entry guard skips main(): module graph only.
     // Dynamic import: the CLI path is chosen at run time by --cli/--base.
-    "load CLI module": () =>
-      spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`], { env, cwd: repo, encoding: "utf8" }),
+    "load CLI module": {
+      run: () =>
+        spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`], { env, cwd: repo, encoding: "utf8" }),
+    },
+    SessionStart: { run: () => hook("SessionStart") },
+    UserPromptSubmit: { run: () => hook("UserPromptSubmit") },
+    // Stop does its Git checks only for a session that SessionStart started;
+    // a fresh session id returns before them. Start the session untimed, then
+    // time Stop on that same id.
+    Stop: {
+      setup: () => {
+        const id = `bench-${session++}`;
+        if (hook("SessionStart", id).status !== 0) throw new Error("Stop setup: SessionStart failed");
+        return id;
+      },
+      run: (id) => hook("Stop", id),
+    },
   };
-  for (const event of EVENTS) cases[event] = () => hook(event);
   return cases;
+}
+
+interface Case {
+  /** Untimed preparation; its result is passed to `run`. */
+  setup?: () => string;
+  run: (prepared?: string) => SpawnSyncReturns<string>;
 }
 
 function summary(samples: number[]) {
@@ -112,8 +145,10 @@ try {
     const samples = new Map<string, number[]>(fixtures.map((f) => [f.name, []]));
     for (let i = 0; i <= runs; i++) {
       for (const f of fixtures) {
+        const testCase = f.cases[label];
+        const prepared = testCase.setup?.();
         const started = process.hrtime.bigint();
-        const result = f.cases[label]();
+        const result = testCase.run(prepared);
         const ms = Number(process.hrtime.bigint() - started) / 1e6;
         if (result.status !== 0) throw new Error(`${f.name} ${label} exited ${result.status}: ${result.stderr}`);
         if (i > 0) samples.get(f.name)!.push(ms); // the first round is a warmup
