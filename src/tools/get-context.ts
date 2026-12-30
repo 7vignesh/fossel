@@ -86,17 +86,10 @@ export function registerGetContextTool(server: McpServer): void {
           db,
           rows.map((row) => row.row_id),
         );
-        const fitted = fitRowsToBudget(
-          withDisplayNotes(rows),
-          (shown) => formatContext(shown, { repo: resolved.canonical, query: shownQuery, format, staleRefs, unverifiedRefs, sourceAgents }),
-          MCP_RESPONSE_TEXT_LIMIT,
-        );
-        const text =
-          rows.length === 0
-            ? formatContext(rows, { repo: resolved.canonical, query: shownQuery, format })
-            : fitted.text;
-        if (bookkeeping) recordAccess(db, fitted.delivered.map((row) => row.row_id));
-
+        // Notices are built first so their length, plus the "\n\n" separator,
+        // is reserved before rows are fitted. The fitted text (header, rows,
+        // omission line) then leaves room for them, and the final guard never
+        // has to cut a delivered memory or its staleness warning.
         // Shown once per upgrade across every client and pane, never again.
         const upgradeNotice = takeUpdateNotice();
         // Count-only pointer to older rows saved under this folder's bare name.
@@ -104,6 +97,17 @@ export function registerGetContextTool(server: McpServer): void {
         const legacyNotice =
           repo === undefined && rows.length === 0 ? legacyNoticeFor(db, resolved.canonical) : null;
         const notice = [legacyNotice, upgradeNotice].filter(Boolean).join("\n\n") || null;
+        const reserve = notice ? Math.min(notice.length + 2, MCP_RESPONSE_TEXT_LIMIT) : 0;
+        const fitted = fitRowsToBudget(
+          withDisplayNotes(rows),
+          (shown) => formatContext(shown, { repo: resolved.canonical, query: shownQuery, format, staleRefs, unverifiedRefs, sourceAgents }),
+          MCP_RESPONSE_TEXT_LIMIT - reserve,
+        );
+        const text =
+          rows.length === 0
+            ? formatContext(rows, { repo: resolved.canonical, query: shownQuery, format })
+            : fitted.text;
+        if (bookkeeping) recordAccess(db, fitted.delivered.map((row) => row.row_id));
 
         if (trace) {
           const selectedIds = rows.map((row) => row.id);
@@ -151,7 +155,8 @@ export function registerGetContextTool(server: McpServer): void {
           content: [
             {
               type: "text",
-              // The notice and empty-result text sit outside the row budget.
+              // Rows already leave room for the notice; the guard only bounds
+              // the no-row branches (empty-result text plus notice).
               text: capResponseText(notice ? `${text}\n\n${notice}` : text),
             },
           ],

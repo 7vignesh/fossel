@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -309,6 +309,64 @@ test("capResponseText is surrogate-safe and keeps the untrusted block closed", (
   assert.ok(capped.endsWith("</memory_context>"));
   for (const ch of capped) assert.ok(ch.length !== 1 || !/[\uD800-\uDFFF]/.test(ch));
   assert.equal(capResponseText("short", 40), "short");
+});
+
+test("a near-limit get_context with an upgrade notice keeps every delivered memory whole", async () => {
+  const e = env();
+  const savedDb = process.env.FOSSEL_DB_PATH;
+  const savedNoNotice = process.env.FOSSEL_NO_UPDATE_NOTICE;
+  // Notice state lives next to FOSSEL_DB_PATH: keep it in the temp dir, seeded
+  // with an older version so this call announces the upgrade.
+  const dbPath = join(e.workspace, "..", "memory.db");
+  process.env.FOSSEL_DB_PATH = dbPath;
+  delete process.env.FOSSEL_NO_UPDATE_NOTICE;
+  writeFileSync(join(e.workspace, "..", "version.json"), `${JSON.stringify({ last_seen_version: "0.0.1", updated_at: 1 })}\n`);
+  try {
+    // Eight notes that together land just under the budget without a notice,
+    // so a notice appended after fitting would force a mid-memory cut. Each
+    // note names a file that then drifts, so each carries a staleness warning.
+    const ids: number[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      writeFileSync(join(e.workspace, `mod${i}.ts`), `export const v = ${i};\n`);
+    }
+    spawnSync("git", ["add", "."], { cwd: e.workspace });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], { cwd: e.workspace });
+    for (let i = 0; i < 8; i += 1) {
+      const r = rememberNote(e.db, e.workspace, {
+        // Distinct vocabulary per note, so dedupe never merges them.
+        note: `Rule ${i} for mod${i}.ts: ${Array.from({ length: 400 }, (_, k) => `t${i}w${k}x`).join(" ").slice(0, 1930)} END-OF-NOTE-${i}`,
+        infer: false,
+      });
+      assert.equal(r.status, "stored", r.message);
+      ids.push(r.status === "stored" ? r.rowId : 0);
+    }
+    for (let i = 0; i < 8; i += 1) writeFileSync(join(e.workspace, `mod${i}.ts`), `export const v = ${i + 100};\n`);
+    for (const [i, id] of ids.entries()) e.db.prepare("UPDATE memories SET pinned = 1, updated_at = ? WHERE rowid = ?").run(2000 - i, id);
+
+    const out = await e.call(registerGetContextTool, { limit: 8, format: "text" });
+    assert.equal(out.isError, false, out.text);
+    assert.match(out.text, /Fossel was updated|updated to|Fossel \d/i, "the upgrade notice is shown");
+    assert.ok(out.text.length <= MCP_RESPONSE_TEXT_LIMIT, `response is ${out.text.length}`);
+    assert.doesNotMatch(out.text, /Fossel response truncated/, "the final guard did not cut anything");
+
+    // Every memory that is shown is shown whole, with its staleness warning;
+    // access is counted for exactly those.
+    const shown = ids.filter((_, i) => out.text.includes(`Rule ${i} for mod${i}.ts`));
+    assert.ok(shown.length > 0 && shown.length < ids.length, `some rows fit, some were omitted: ${shown.length}`);
+    for (const [i, id] of ids.entries()) {
+      const isShown = shown.includes(id);
+      assert.equal(out.text.includes(`END-OF-NOTE-${i}`), isShown, `memory ${i} is whole or absent`);
+      // The staleness warning closes the row; a whole row keeps it.
+      assert.equal(new RegExp(`END-OF-NOTE-${i}\\b[^\\n]*may be stale: mod${i}\\.ts`).test(out.text), isShown, `memory ${i} keeps its staleness warning`);
+      assert.equal(e.access(id), isShown ? 1 : 0, `access count for memory ${i}`);
+    }
+    assert.match(out.text, new RegExp(`${ids.length - shown.length} more memor`), "omitted rows are counted");
+  } finally {
+    if (savedDb === undefined) delete process.env.FOSSEL_DB_PATH;
+    else process.env.FOSSEL_DB_PATH = savedDb;
+    if (savedNoNotice !== undefined) process.env.FOSSEL_NO_UPDATE_NOTICE = savedNoNotice;
+    e.cleanup();
+  }
 });
 
 // ---- helpers ------------------------------------------------------------------
