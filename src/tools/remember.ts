@@ -277,11 +277,12 @@ export function registerRememberTool(server: McpServer): void {
         const call = normalizeCall(args);
         const db = getDb();
         const workspace = getWorkspaceRoot();
-        // An explicit repo must name the workspace repository; checked once, before any item is saved.
-        const repo =
-          args.repo === undefined
-            ? undefined
-            : resolveWriteRepo(db, workspace, args.repo, { persistAliases: false }).canonical;
+        // An explicit repo must name the workspace repository; checked once, before
+        // any item is saved. Items then save to the workspace itself: passing the
+        // key on would resolve it again and could follow an imported alias away.
+        if (args.repo !== undefined) {
+          resolveWriteRepo(db, workspace, args.repo, { persistAliases: false });
+        }
         const sourceAgent = detectSourceAgent(
           process.env,
           server.server?.getClientVersion()?.name,
@@ -290,7 +291,6 @@ export function registerRememberTool(server: McpServer): void {
         if (call.mode === "single") {
           const result = rememberNote(db, workspace, {
             ...call.item,
-            repo,
             sourceAgent,
           });
           return {
@@ -308,7 +308,6 @@ export function registerRememberTool(server: McpServer): void {
           try {
             return rememberNote(db, workspace, {
               ...item,
-              repo,
               sourceAgent,
             });
           } catch (error) {

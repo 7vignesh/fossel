@@ -200,7 +200,7 @@ export function rememberNote(
         return {
           status: "rejected",
           reason: "supersede_not_found",
-          message: `memory ${input.supersedesId} was not found; note not saved.`,
+          message: `memory ${input.supersedesId} was not found in repository ${resolved.canonical}; note not saved.`,
         };
       }
     }

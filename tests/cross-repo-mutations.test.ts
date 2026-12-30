@@ -28,6 +28,7 @@ const skip = spawnSync("git", ["--version"]).status !== 0;
 interface Fixture {
   call: (name: string, args: Record<string, unknown>) => Promise<{ isError: boolean; text: string }>;
   read: <T>(fn: (db: Database.Database) => T) => T;
+  write: (fn: (db: Database.Database) => unknown) => void;
   beta: { rowId: number; id: string };
   alpha: { rowId: number; id: string };
   close: () => Promise<void>;
@@ -84,6 +85,14 @@ async function fixture(): Promise<Fixture> {
       const db = new Database(dbPath, { readonly: true });
       try {
         return fn(db);
+      } finally {
+        db.close();
+      }
+    },
+    write: (fn) => {
+      const db = new Database(dbPath);
+      try {
+        fn(db);
       } finally {
         db.close();
       }
@@ -155,6 +164,28 @@ test("explicit-repo writes that name the workspace itself still work", { skip },
   }
 });
 
+test("an alias pointing the workspace key at another repository cannot redirect remember", { skip }, async () => {
+  const f = await fixture();
+  try {
+    // An imported alias row maps the workspace key to another repository.
+    f.write((db) => db.prepare("INSERT OR REPLACE INTO repo_aliases (alias, canonical, created_at) VALUES (?, ?, 0)").run(ALPHA, BETA));
+    const betaBefore = f.read((db) => db.prepare("SELECT rowid, note, valid_to FROM memories WHERE repo = ? ORDER BY rowid").all(BETA));
+    for (const args of [
+      { repo: "alpha", note: "Alpha lints with eslint flat config ALIAS_PROBE." },
+      { repo: "alpha", note: "Alpha replaces a beta fact via alias MUST_NOT_SAVE.", supersedes_id: f.beta.rowId },
+      { note: "Alpha formats with prettier ALIAS_PROBE." },
+    ]) {
+      await f.call("remember", args);
+    }
+    const betaAfter = f.read((db) => db.prepare("SELECT rowid, note, valid_to FROM memories WHERE repo = ? ORDER BY rowid").all(BETA));
+    assert.deepEqual(betaAfter, betaBefore, "nothing was saved, merged or superseded in the aliased repository");
+    const alphaProbes = f.read((db) => (db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo = ? AND note LIKE '%ALIAS_PROBE%'").get(ALPHA) as { n: number }).n);
+    assert.equal(alphaProbes, 2);
+  } finally {
+    await f.close();
+  }
+});
+
 test("dedupe_repo still plans for another repository without changing it", { skip }, async () => {
   const f = await fixture();
   try {
@@ -183,9 +214,7 @@ test("id-based mutations of another repository's memory name the repository sear
     ] as const) {
       const r = await f.call(name, args);
       assert.equal(r.isError, true, `${name} must be refused: ${r.text}`);
-      if (name !== "remember") {
-        assert.match(r.text, new RegExp(`not found in repository ${ALPHA.replace("/", "\\/")}\\.`), name);
-      }
+      assert.match(r.text, new RegExp(`not found in repository ${ALPHA.replace("/", "\\/")}[.;]`), name);
     }
     assert.deepEqual(memories(f), before);
   } finally {
