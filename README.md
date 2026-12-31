@@ -30,7 +30,7 @@ remember: we use pnpm, never npm, for installs
 what does Fossel remember about installs?
 ```
 
-Using Claude Code? `claude mcp add fossel -- npx -y fossel` works too. For other clients, see the [MCP config by client](docs/clients.md#mcp-configuration-by-client). For faster hooks, install globally with `npm install -g fossel`. Hooks then call `fossel` directly instead of `npx` on every event.
+Using Claude Code? `claude mcp add fossel -- npx -y fossel` works too. For other clients, see the [MCP config by client](docs/clients.md#mcp-configuration-by-client). For faster hooks, run `npm install -g fossel` **before** `fossel init --hooks`: `init` then writes `fossel hook …` instead of `npx -y fossel hook …`, which resolves the package on every event. Existing hook entries are kept when `init` runs again, so hooks installed earlier keep `npx -y fossel`; to switch them, replace that prefix with `fossel` in the hook files `init` reported (for example `.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json`).
 
 Or paste this into any coding agent that can run shell commands:
 

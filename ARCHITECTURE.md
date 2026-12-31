@@ -346,7 +346,8 @@ Read this honestly:
 - The embedder is far better on its own (synonym 0% to 100%), but **at the
   shipped fusion weight the hybrid does not recover those queries**. The
   default `DEFAULT_VECTOR_WEIGHT = 0.8` was tuned for the weaker built-in
-  embedder. With MiniLM, the sweep (`npx tsx bench/sweep.ts`) keeps improving up
+  embedder. With MiniLM, the sweep (`npx tsx bench/sweep.ts --sweep vector
+  --values 0,0.4,0.8,1,1.5,2`; the default grid stops at 1.5) keeps improving up
   to weight 2 (MRR 0.894 to 0.944); with the built-in embedder the same weight
   drops MRR to 0.788. The weight is a constant in `src/lib/fusion.ts` and is
   **not configurable at runtime** yet, so today the gain is partly out of
@@ -360,7 +361,12 @@ Read this honestly:
 - First run downloads about 23 MB (the quantized model) into the cache, then it
   runs offline. This is opt-in and outside the zero-download default.
 - Switching embedders re-indexes automatically (vectors are keyed by a hash of
-  the command).
+  the command). Changing the model *behind* an unchanged command (for example
+  `FOSSEL_EMBED_MODEL` for `examples/embedder-transformers.mjs`) does not: if
+  the new model has the same dimension, old and new vectors are compared as if
+  they came from one model. Change the command string too (for example add a
+  harmless argument or environment prefix) so its hash, and therefore the
+  stored version, changes and every vector is rebuilt.
 
 #### Protocol
 
@@ -387,8 +393,13 @@ Properties:
 - **You own the model.** Fossel stays dependency-free; the embedder is your
   script (a transformers.js/ONNX runner, a local model server CLI, etc.).
 - **Isolated vectors.** External vectors are tagged with a version derived from
-  the embedder command, so they are never compared against the built-in hashed
-  vectors and switching embedders re-indexes automatically.
+  the embedder command, so switching embedders re-indexes automatically. One
+  exception: if the embedder fails for a single write after its dimension was
+  probed, that memory gets a built-in hashed vector stored under the external
+  version and dimension. It scores zero in vector search (the lengths differ)
+  and is not rebuilt automatically when the embedder recovers, so it is found
+  only through keyword search until re-indexed. Changing the command string, as
+  above, rebuilds every vector including these.
 - **Graceful degradation.** If the command fails, times out, mis-implements the
   batch protocol, or returns invalid output, Fossel falls back to the built-in
   embedder so a write is never lost.
