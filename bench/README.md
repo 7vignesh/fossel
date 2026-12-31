@@ -613,3 +613,142 @@ designed by reading it, not by guessing).
 
 An opt-in, credit-spending live check with Kiro CLI comparing no Fossel, manual MCP and agentic hooks on two coding tasks with hidden tests. It is not run in CI. See [`live-matched-eval.md`](live-matched-eval.md) for the procedure, results and limitations.
 
+## Committed retrieval results (`repo-memory`)
+
+Retrieval quality is measured, not asserted. `npm run bench` runs a committed
+eval set of 45 memories and 33 labelled queries for a fictional repo and reports
+hit@k, recall@k, MRR and nDCG for each retrieval mode.
+
+Search surface (pure ranked search contribution), limit 10:
+
+| Mode | hit@1 | hit@3 | hit@5 | hit@10 | recall@5 | MRR | nDCG@10 |
+|------|-------|-------|-------|--------|----------|-----|---------|
+| `fts` | **81.8%** | **93.9%** | **93.9%** | **93.9%** | **91.7%** | **0.864** | **0.869** |
+| `vector` | 51.5% | 69.7% | 72.7% | 84.9% | 70.2% | 0.632 | 0.668 |
+| `hybrid` | 78.8% | 90.9% | **93.9%** | **93.9%** | **91.7%** | 0.844 | 0.845 |
+
+hit@5 by query category:
+
+| Category | `fts` | `vector` | `hybrid` |
+|----------|-------|----------|----------|
+| exact | 100% | 100% | 100% |
+| identifier | 100% | 100% | 100% |
+| path | 100% | 100% | 100% |
+| ticket | 100% | 100% | 100% |
+| superseded | 100% | 100% | 100% |
+| multi | 100% | 66.7% | 100% |
+| paraphrase | 90.0% | 50.0% | 90.0% |
+| synonym | 66.7% | 0% | 66.7% |
+
+What these numbers say, including the parts that aren't flattering:
+
+- **Keyword search carries most of the weight.** BM25 plus a three-tier match
+  strategy — AND, then OR, then stemmed-prefix — reaches 93.9% hit@5 on its own.
+  When the stemmed-prefix tier was added it was worth +9.1 points of hit@5: FTS5 has no
+  stemming, so queries were failing purely on inflection ("alerts" not matching
+  "alert channel").
+- **The built-in hybrid does not beat FTS-only.** Both reach 93.9% hit@5 and
+  91.7% recall@5. FTS-only is ahead at the top: hit@1 81.8% vs 78.8%, MRR 0.864
+  vs 0.844. The built-in hashed embedder is the weaker signal, so fusing it in
+  gives no gain on this set. Its value is optional: it is the vector leg that a
+  stronger embedder plugs into (see below).
+- **Paraphrase and synonym queries are the weak spot.** The one paraphrase miss
+  ("why is this still one deployable unit?" for a note about *microservices*) and
+  the one synonym miss need real semantic understanding, which feature-hashed
+  embeddings do not have. Synonym is 66.7% on only 3 queries, so one query moves
+  it 33 points. A stronger embedder via `FOSSEL_EMBEDDER_CMD` is the way past it.
+
+Three ideas were implemented, measured, and **removed** because the numbers did
+not support them: a cosine score floor on the vector leg, adaptive fusion weights
+keyed on FTS match strength, and RM3 pseudo-relevance-feedback query expansion.
+The reasoning for each is recorded in `src/lib/fusion.ts` and `src/lib/fts.ts` so
+nobody re-tries them blindly.
+
+A [LongMemEval-S](https://huggingface.co/datasets/xiaowu0162/longmemeval)
+adapter is included for cross-project comparability; that dataset is not
+redistributed and must be downloaded. See [Datasets](#datasets)
+for metric definitions, the dataset design constraints, and how to run it.
+
+---
+
+## Neural comparison results
+
+1,000 synthetic developer docs, 15 symbol queries and 15 paraphrase queries.
+
+| System | Symbol top-1 | Paraphrase top-3 | Query p50 | Index build (1,000 docs) |
+|---|---:|---:|---:|---:|
+| Fossel (SQLite FTS5) | 100% | 0% | 0.76 ms | 88 ms |
+| sqlite-vec + MiniLM | 60% | 86.7% | 15.4 ms (embedding + KNN) | 47.1 s |
+
+Measured on Intel i5-1135G7 (neural wall-clock range across runs: 18.5–47.1 s index, 5.9–15.4 ms p50).
+
+The full tables follow.
+
+Fossel's default search is SQLite FTS5 with BM25 ranking, run in three tiers (all terms, any term, stemmed prefix). Semantic search is opt-in. `npm run bench:neural` loads one 1,000-document corpus into three separate SQLite files and compares:
+
+- **Fossel 3-tier FTS5**: `searchFts()` from `src/lib/fts.ts`, the search the server runs by default.
+- **Fossel hybrid**: `fetchRepoContext()` with `FOSSEL_EMBEDDINGS=1`, which fuses FTS5 with the built-in feature-hashed vectors (256 dimensions, no model).
+- **sqlite-vec + all-MiniLM-L6-v2**: a `vec0` cosine index over 384-dimension embeddings from `Xenova/all-MiniLM-L6-v2` (`pooling: 'mean', normalize: true`), computed with `@huggingface/transformers`. This is an external baseline that Fossel does not ship.
+
+**Setup, index build and size**
+
+| System | Cold start (ms) | Index build, 1,000 docs (ms) | DB size (KB) |
+| --- | ---: | ---: | ---: |
+| Fossel 3-tier FTS5 | 38.6 | 87.7 | 1136.0 |
+| Fossel hybrid (FTS5 + hashed vectors) | 12.6 | 135.9 | 2552.0 |
+| sqlite-vec + all-MiniLM-L6-v2 | 282.6 | 47072.5 | 1812.0 |
+
+**Query latency** (5 untimed warmup queries, then 30 timed queries)
+
+| System | Measured path | p50 (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Fossel 3-tier FTS5 | searchFts() | 0.764 | 2.978 |
+| Fossel hybrid (FTS5 + hashed vectors) | fetchRepoContext() with hashed vectors | 10.863 | 17.831 |
+| sqlite-vec + all-MiniLM-L6-v2 | vec0 KNN, query vector precomputed | 6.173 | 6.724 |
+| sqlite-vec + all-MiniLM-L6-v2 | query embedding only | 9.016 | 15.837 |
+| sqlite-vec + all-MiniLM-L6-v2 | query embedding + vec0 KNN | 15.406 | 22.263 |
+
+**Recall** (15 symbol queries and 15 paraphrase queries, one relevant document each, so top-k recall equals hit@k)
+
+| System | Symbol top-1 | Symbol top-3 | Paraphrase top-1 | Paraphrase top-3 |
+| --- | ---: | ---: | ---: | ---: |
+| Fossel 3-tier FTS5 | 100.0% | 100.0% | 0.0% | 0.0% |
+| Fossel hybrid (FTS5 + hashed vectors) | 100.0% | 100.0% | 0.0% | 6.7% |
+| sqlite-vec + all-MiniLM-L6-v2 | 60.0% | 73.3% | 66.7% | 86.7% |
+
+Measured on an Intel Core i5-1135G7 (8 logical cores, 15.8 GB RAM), Windows 10.0.26300 x64, Node v22.21.1, SQLite 3.53.0, sqlite-vec v0.1.9, transformers.js 4.3.2. The raw output, including per-query ranks, is in [`bench/results/neural-compare.json`](results/neural-compare.json). Reproduce with `npm run bench:neural`. It is not part of `npm run ci` because the first run downloads the model.
+
+### What the numbers show
+
+- **Identifier lookup favors FTS5.** The default search ranked the right document first for all 15 symbol queries (error codes such as `PGRST301`, function names, config keys, CLI flags). The dense baseline did so for 60.0%. Three of its misses ranked a sibling identifier (for example `PGRST302` beside `PGRST301`) above the target, the failure to expect from an embedding model on near-identical tokens.
+- **Paraphrase favors dense embeddings.** With no shared vocabulary, FTS5 returned no relevant document in the top 3 for any of the 15 paraphrase queries. The dense baseline ranked the right document first for 66.7% and in the top 3 for 86.7%. The built-in hashed vectors do not close the gap: hybrid reached 6.7% top-3, which is one query.
+- **No model, no download, no network.** Fossel's default path loads nothing: cold start was 38.6 ms (opening the file and running migrations) and the 1,000-document index took 87.7 ms. The dense baseline needs the 86.9 MB `all-MiniLM-L6-v2` model (stored outside the database file), downloaded on first use over the network. With the model already cached, its cold start was 282.6 ms (model load, first inference, creating the `vec0` table) and building the index took 47072.5 ms, almost all of it embedding the documents on CPU. The download time is not in these figures.
+- **Query cost.** The default path had a 0.764 ms p50 (2.978 ms p95). The dense baseline spent 9.016 ms p50 embedding the query, then 6.173 ms p50 on the KNN search, for 15.406 ms p50 end to end. Sub-millisecond lookup describes the default FTS5 path at p50 only.
+- **The hybrid path is not cheap.** `fetchRepoContext()` with hashed vectors took 10.863 ms p50. It does more than ranking (pinned and recent lookups, entity matching, an access-count write), and its vector leg scans every stored vector on each query.
+- **Database size.** 1136.0 KB, 2552.0 KB and 1812.0 KB, all small. These are not like-for-like: the Fossel files carry the full Fossel schema, and the sqlite-vec file holds only a documents table and the vector table.
+
+For a coding agent that mostly looks up symbols, error codes and file names, the default FTS5 path needs no model, no network and no startup cost, and it was the more accurate of the two on those queries. When a question is worded differently from the stored note, dense embeddings do better. Fossel can use them through the optional `FOSSEL_EMBEDDER_CMD` (see [Hybrid semantic search](../ARCHITECTURE.md#hybrid-semantic-search-optional)).
+
+### Limits of this benchmark
+
+- **The corpus is synthetic.** It is generated from templates plus 45 hand-written documents, and the symbol/paraphrase split is deliberate. Each symbol query is a verbatim substring of its target, so a perfect FTS5 score on that half is expected by construction. Paraphrase targets share no content words with their queries by construction, so FTS5 cannot match them lexically. Neither half predicts accuracy on a real repository's memories.
+- **The query set is small.** Each query is worth 6.7 points of recall within its half, and p95 over 30 samples is the 29th-fastest.
+- **The dataset was revised after the first run.** The first version gave every paraphrase query a decoy that reused the query's own words. All three systems, the dense one included, ranked those decoys first, so paraphrase top-1 was 0.0% for every system and told nothing. The 15 paraphrase decoys were replaced with generic documents. The change was made after seeing results and it raises the dense baseline's paraphrase score. The sibling-identifier decoys on the symbol queries were kept.
+- **One machine, one recorded run.** Latency is wall-clock and varies. An earlier run on the same dataset measured `searchFts()` at 1.181 ms p50, against 0.764 ms in the recorded run.
+- **Dense search is measured alone.** The baseline is not fused with BM25, and Fossel was not run with an external embedder, which is the configuration that combines both. This benchmark does not measure that combination.
+
+---
+
+## Offline agentic evaluation
+
+`npm run eval:agentic` is a reproducible offline end-to-end evaluation using real CLI processes, real stdio MCP servers and real lifecycle-hook CLI payloads against disposable repositories (no live model requests). It initializes an opted-in repository with `fossel init --agentic` and exercises: Stop-hook durable knowledge proposal → human approval → fresh-session recall → topic change recall → repeated-prompt silence → unfinished-work handoff → Codex startup recovery → MCP correction proposal → human approval → corrected recall with historical integrity → explicit handoff clear, plus repository isolation, default-off hooks, malformed config/payload failure behavior and doctor configuration-vs-execution reporting. It also verifies repository write policies: reviewed mode refuses direct writes and hook handoff capture while proposals stay pending until human approval, read-only mode refuses all MCP writes (including proposals) while human CLI overrides and reads still work, and invalid config fails closed without blocking reads.
+
+The script prints a JSON report with wanted vs unwanted memory injections, duplicate delivery prevention, repository isolation checks, pending-proposal recall leaks, correction/historical integrity failures, working-memory capture/recovery/clear status, configuration, failure-behavior and write-policy checks, and every named check. It is fixture evidence only and is distinct from the earlier authenticated live Codex acceptance runs.
+
+`npm run eval:capture` is a separate offline fixture evaluation (real CLI hook payloads, disposable repos, isolated DB; no model or network) comparing capture coverage, unwanted reminders and duplicate writes for read-only work, multiple tasks, completed/trivial tasks, active Stops, existing handoffs, concurrent/replayed Stops, and reviewed/read-only write policies. It prints JSON metrics and is fixture evidence only; no live authenticated client was re-run for this slice.
+
+## Memory outcome evaluation
+
+`npm run eval:outcomes` is a deterministic offline benchmark that compares **No Fossel**, **Manual MCP memory retrieval** and **Agentic Fossel** on versioned held-out coding tasks (`bench/datasets/memory-outcomes.json`, version 1) covering repository conventions, previously encountered bugs, stale/corrected memories, unfinished-task handoffs, topic switches and negative controls. Each task runs in an isolated workspace and database; a scripted solver chooses a baseline or grounded artifact based only on whether required markers were injected, and objective fixture cases score task success, convention violations, repeated mistakes, retrieval precision/recall, handoff delivery and injected context size (characters and tracked memories). The committed baseline is `bench/results/memory-outcomes.json`, checked for drift by `npm run eval:outcomes:check` and CI.
+
+It is synthetic fixture evidence, not live model performance: no model calls are made and no token or cost savings are estimated or claimed. Optional live-model evaluation is kept separate from the offline runner and CI; the protocol and baseline table are documented in [bench/README.md](#memory-outcomes-committed-offline).

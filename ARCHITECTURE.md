@@ -255,3 +255,151 @@ migrations, applied once and remembered. The working rule:
 
 See `AGENTS.md` for the full working agreement and the "tried and rejected"
 retrieval experiments, and `bench/README.md` for how to add a benchmark case.
+
+## Hybrid semantic search (optional)
+
+By default Fossel retrieves memories with FTS5 keyword search. Keyword search
+misses paraphrases — a query like "how does authentication work?" won't match a
+note that says "JWT lives in localStorage" because they share no words.
+
+Set `FOSSEL_EMBEDDINGS=1` to enable **hybrid retrieval**: a local, dependency-free
+embedding is computed for every memory and fused with the keyword results
+(Reciprocal Rank Fusion). This adds semantic recall while keeping FTS5's exact-
+match precision for identifiers, file paths, and ticket numbers.
+
+```json
+{
+  "mcpServers": {
+    "fossel": {
+      "command": "npx",
+      "args": ["-y", "fossel"],
+      "env": {
+        "FOSSEL_WORKSPACE": "${workspaceFolder}",
+        "FOSSEL_EMBEDDINGS": "1"
+      }
+    }
+  }
+}
+```
+
+Properties:
+
+- **Zero install weight / fully offline.** The embedding is a deterministic
+  feature-hashing of token unigrams and bigrams — no model download, no native
+  dependency, no network. It runs instantly and keeps the local-first promise.
+- **Opt-in.** With the flag unset, Fossel behaves exactly as before: no vectors
+  are written and retrieval is FTS-only.
+- **Self-healing index.** Memories created before enabling the flag are embedded
+  on demand the first time the repo is searched.
+- **Pluggable.** `embedText` in `src/lib/embeddings.ts` is the single entry
+  point, so a stronger embedder (transformers.js, ONNX, or a remote model) can
+  be swapped in later without touching callers. Bump `EMBEDDING_VERSION` to
+  trigger automatic re-indexing of stale vectors.
+
+Vectors are stored in a `memory_embeddings` side table keyed by memory rowid and
+cleaned up via trigger when a memory is deleted.
+
+### Plugging in a stronger embedder (optional)
+
+The built-in hashed embedder catches lexical and n-gram overlap but not pure
+synonyms — the benchmark's built-in vector leg scores 0% on synonym queries. For higher
+quality semantic recall, point `FOSSEL_EMBEDDER_CMD` at a command that reads text
+on **stdin** and prints vectors on **stdout**:
+
+```json
+{
+  "env": {
+    "FOSSEL_EMBEDDINGS": "1",
+    "FOSSEL_EMBEDDER_CMD": "node /path/to/my-embedder.js"
+  }
+}
+```
+
+A ready-to-use reference implementation is included at
+[`examples/embedder-transformers.mjs`](examples/embedder-transformers.mjs). It
+uses transformers.js with a quantized MiniLM model (~30 MB, downloaded once then
+fully offline). You install the runtime yourself:
+
+```bash
+npm i @huggingface/transformers
+```
+
+Fossel gains no dependency from this — that's the point of the hook.
+
+#### Measured: built-in vs MiniLM (`repo-memory`, hit@5, search surface)
+
+Same 45 memories and 33 queries, run with and without
+`FOSSEL_EMBEDDER_CMD=node examples/embedder-transformers.mjs`
+(`Xenova/all-MiniLM-L6-v2`, 384 dimensions, q8, transformers.js 4.3.2).
+
+| Retrieval | Synonym (3 q) | Paraphrase (10 q) | Overall hit@5 | MRR |
+|-----------|---------------|-------------------|---------------|-----|
+| FTS only | 66.7% | 90% | 93.9% | 0.864 |
+| Vector leg alone, built-in | 0% | 50% | 72.7% | 0.632 |
+| Vector leg alone, MiniLM | 100% | 100% | 100% | 0.947 |
+| Hybrid, built-in, weight 0.8 (default) | 66.7% | 90% | 93.9% | 0.844 |
+| Hybrid, MiniLM, weight 0.8 (default) | 66.7% | 90% | 93.9% | 0.894 |
+| Hybrid, MiniLM, weight 2 | 100% | 100% | 100% | 0.944 |
+
+Read this honestly:
+
+- The embedder is far better on its own (synonym 0% to 100%), but **at the
+  shipped fusion weight the hybrid does not recover those queries**. The
+  default `DEFAULT_VECTOR_WEIGHT = 0.8` was tuned for the weaker built-in
+  embedder. With MiniLM, the sweep (`npx tsx bench/sweep.ts --sweep vector
+  --values 0,0.4,0.8,1,1.5,2`; the default grid stops at 1.5) keeps improving up
+  to weight 2 (MRR 0.894 to 0.944); with the built-in embedder the same weight
+  drops MRR to 0.788. The weight is a constant in `src/lib/fusion.ts` and is
+  **not configurable at runtime** yet, so today the gain is partly out of
+  reach without editing and rebuilding Fossel.
+- The corpus is small (3 synonym queries), so one query is 33 points. Treat the
+  direction as solid and the exact numbers as rough.
+- Cost: loading the model takes about 0.5 s on the machine used. Each query
+  spawns the embedder, so `get_context` with a query pays that every call
+  (about 0.54 s per single-text call here). Indexing 45 notes took 0.74 s in one
+  spawn, and 1,000 notes about 52 s.
+- First run downloads about 23 MB (the quantized model) into the cache, then it
+  runs offline. This is opt-in and outside the zero-download default.
+- Switching embedders re-indexes automatically (vectors are keyed by a hash of
+  the command). Changing the model *behind* an unchanged command (for example
+  `FOSSEL_EMBED_MODEL` for `examples/embedder-transformers.mjs`) does not: if
+  the new model has the same dimension, old and new vectors are compared as if
+  they came from one model. Change the command string too (for example add a
+  harmless argument or environment prefix) so its hash, and therefore the
+  stored version, changes and every vector is rebuilt.
+
+#### Protocol
+
+Fossel speaks two shapes, and an embedder should handle both:
+
+| Shape | stdin | stdout |
+|-------|-------|--------|
+| **Batch** (2+ texts) | one JSON-encoded string per line | one JSON array of numbers per line, same order |
+| **Single** (1 text) | the raw text | one JSON array of numbers |
+
+**Batching is not optional in practice.** Embedding is done per memory, so under
+a one-text-per-spawn protocol indexing a repo means one process spawn — and for a
+real model, one model load — per memory. Batching makes the whole index cost a
+single spawn regardless of size: in the test suite, indexing 30 additional
+memories costs exactly one further invocation.
+
+Existing single-text embedders keep working unchanged. Fossel detects a
+non-batch-capable embedder by validating that it got back exactly as many vectors
+as it sent texts, and falls back to per-text calls when it did not — so
+compatibility is handled by validation, not by extra configuration.
+
+Properties:
+
+- **You own the model.** Fossel stays dependency-free; the embedder is your
+  script (a transformers.js/ONNX runner, a local model server CLI, etc.).
+- **Isolated vectors.** External vectors are tagged with a version derived from
+  the embedder command, so switching embedders re-indexes automatically. One
+  exception: if the embedder fails for a single write after its dimension was
+  probed, that memory gets a built-in hashed vector stored under the external
+  version and dimension. It scores zero in vector search (the lengths differ)
+  and is not rebuilt automatically when the embedder recovers, so it is found
+  only through keyword search until re-indexed. Changing the command string, as
+  above, rebuilds every vector including these.
+- **Graceful degradation.** If the command fails, times out, mis-implements the
+  batch protocol, or returns invalid output, Fossel falls back to the built-in
+  embedder so a write is never lost.

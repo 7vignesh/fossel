@@ -49,7 +49,7 @@ fossel init</code-block>
   <thead><tr><th>Command</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>fossel</code></td><td>Start the MCP server on stdio.</td></tr>
-    <tr><td><code>fossel init [--no-dedupe]</code></td><td>Onboarding: resolve the repo, print the MCP config, merge legacy repo keys, auto-merge exact duplicates unless <code>--no-dedupe</code> is given.</td></tr>
+    <tr><td><code>fossel init [--no-dedupe]</code></td><td>Onboarding: resolve the repo, print the MCP config, report other keys that share the repo name (it never merges them), auto-merge exact duplicates unless <code>--no-dedupe</code> is given.</td></tr>
     <tr><td><code>fossel doctor [--fix]</code></td><td>Report sibling repo keys, duplicate clusters and stale mentions. Without <code>--fix</code> it changes nothing and exits non-zero when it finds a problem, so it can run in CI. With <code>--fix</code> it applies the safe cleanups. It also lists the user-level MCP configs it finds for Claude Code, Codex CLI, Pi, Cursor and Claude Desktop.</td></tr>
     <tr><td><code>fossel stats</code></td><td>Read-only summary for the current repo: live, superseded and pinned counts, memory types, stale and code-drift counts, top tags, database size.</td></tr>
   </tbody>

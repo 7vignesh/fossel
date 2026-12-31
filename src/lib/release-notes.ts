@@ -13,6 +13,11 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: Record<string, ReleaseNote> = {
+  "4.0.0": {
+    highlight:
+      "breaking: repository keys now include the Git host (github.com/acme/app) or a physical hash for repos without a remote, so memories saved before 4.0 stay hidden until you adopt them with fossel inspect legacy; search_memory searches only the current repository unless you pass allRepos: true",
+    refreshConfigs: false,
+  },
   "3.5.0": {
     highlight:
       "opt-in repository write policies (reviewed, read-only), lifecycle hooks for Pi, Kiro and Cursor, local decision traces (fossel traces), faster Git drift checks, and fixes for concurrent-write SQLITE_BUSY and Windows trace-lock contention",
