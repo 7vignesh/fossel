@@ -8,8 +8,12 @@ Fossel is an MCP server that stores each repository's conventions, bug fixes, de
 
 [Quick start](#quick-start) · [Docs](https://fossel.app/docs/) · [For agents: llms.txt](https://fossel.app/llms.txt) · [Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md)
 
-<!-- Demo video (60 seconds) goes here once recorded. Upload it to a GitHub issue or release to get a
-     user-attachments URL, then replace this comment with that URL on its own line so GitHub renders the player. -->
+[![Fossel in 60 seconds: your coding agent forgets, Fossel remembers. Click to play the demo video.](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo-poster.jpg)](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo.mp4)
+
+<sub>60-second demo (MP4, narrated). Music: "Happy Beats / Business Moves vol. 12" by Sascha Ende ([ende.app](https://ende.app/en)), CC BY 4.0.</sub>
+
+<!-- For an inline player, drag fossel-4.0.0-demo.mp4 into a GitHub comment box, copy the
+     user-attachments URL it produces, and put that URL on its own line in place of the image above. -->
 
 > [!IMPORTANT]
 > **Upgrading from 3.x?** 4.0 is a breaking release. Repository keys now include the Git host (`github.com/acme/app`), or a hash of the checkout's location when there is no remote. Memories saved by earlier releases are kept but stay hidden until you adopt them with `fossel inspect legacy`. `search_memory` now searches only the current repository unless you pass `allRepos: true`. **Back up `~/.fossel/memory.db` first** and follow the [upgrade guide](docs/upgrading-to-4.0.md).
