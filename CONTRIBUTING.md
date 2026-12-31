@@ -75,7 +75,7 @@ Useful scripts:
 |---------|--------------|
 | `npm run dev` | Run the MCP server over stdio from source |
 | `npm run typecheck` | TypeScript type check (`tsc --noEmit`) |
-| `npm test` | Unit tests (`node:test` via `tsx`) |
+| `npm test` | Unit tests (`node:test` via `tsx`): every other file in parallel, then the five dataset evaluations two at a time (see `scripts/test.mjs`) |
 | `npm run smoke` | End-to-end MCP roundtrip against a temp DB |
 | `npm run build` | Production build (`tsup`) |
 | `npm run bench` | Score fts/vector/hybrid retrieval on the committed eval set |
