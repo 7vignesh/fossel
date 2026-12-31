@@ -462,7 +462,8 @@ test("integration docs cover versions, install, review flow, limits and README l
   assert.match(doc, /## Limitations/);
   assert.match(doc, /## Offline\/mock smoke/);
   assert.doesNotMatch(doc, /ghp_|sk-[A-Za-z0-9]{16,}|BEGIN (RSA |OPENSSH )?PRIVATE KEY/);
-  assert.match(doc, /langchain-langgraph-memory\.md|\[Fossel repository write policy\]\(\.\.\/\.\.\/README\.md#repository-write-policy\)/);
+  assert.match(doc, /\[Fossel repository write policy\]\(\.\.\/docs\/cli\.md#repository-write-policy\)/);
+  assert.match(readFileSync(join(ROOT, "docs", "cli.md"), "utf8"), /^## Repository write policy$/m);
   assert.ok(
     readme.includes("examples/langchain-langgraph-memory.md"),
     "README must link the LangChain/LangGraph integration examples",

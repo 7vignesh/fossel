@@ -232,4 +232,4 @@ before relying on it operationally.
 
 - [OTLP Specification 1.12.0](https://opentelemetry.io/docs/specs/otlp/)
 - [Langfuse: OpenTelemetry (OTEL) for LLM Observability](https://langfuse.com/integrations/native/opentelemetry)
-- [Fossel opt-in local decision traces](../../README.md#opt-in-local-decision-traces-fossel-init---decision-traces)
+- [Fossel opt-in local decision traces](../docs/cli.md#opt-in-local-decision-traces-fossel-init---decision-traces)

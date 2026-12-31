@@ -8,7 +8,7 @@ Install: `npx -y fossel init --global` in a repo root registers the server with 
 
 To set Fossel up for the user, from inside their repository:
 
-1. Run `npx -y fossel init --global`. It resolves the repo key from the git remote (for example `acme/storefront`), writes a short marked block to `AGENTS.md` (and an `@AGENTS.md` pointer in an existing `CLAUDE.md`), and registers the stdio server with every harness it detects. Re-running it changes nothing.
+1. Run `npx -y fossel init --global`. It resolves the repo key from the git remote, host included (for example `github.com/acme/storefront`; without a remote, `folder~<hash>`), writes a short marked block to `AGENTS.md` (and an `@AGENTS.md` pointer in an existing `CLAUDE.md`), and registers the stdio server with every harness it detects. Re-running it changes nothing.
 2. MCP auto-wiring. `init` adds a `fossel` entry to each detected harness's config. With `--global` it writes the user-level file; without it, the project file. An existing `fossel` entry is never changed, other servers and settings are kept, and malformed files are skipped with a warning. `--no-mcp` skips this step.
    - Claude Code: `~/.claude.json` (project: `.mcp.json`)
    - Codex CLI: `[mcp_servers.fossel]` in `~/.codex/config.toml` or `$CODEX_HOME/config.toml` (project: `.codex/config.toml`)
@@ -90,4 +90,5 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - [CLI reference](https://fossel.app/docs/cli/)
 - [How Fossel works](https://fossel.app/docs/how-fossel-works/)
 - [Architecture](https://github.com/7vignesh/fossel/blob/main/ARCHITECTURE.md)
+- [Upgrading to 4.0](https://github.com/7vignesh/fossel/blob/main/docs/upgrading-to-4.0.md): host-qualified repository keys, adopting older memories with `fossel inspect legacy`, backup and rollback
 - [README](https://github.com/7vignesh/fossel/blob/main/README.md)

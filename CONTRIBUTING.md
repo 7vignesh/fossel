@@ -80,12 +80,64 @@ Useful scripts:
 | `npm run build` | Production build (`tsup`) |
 | `npm run bench` | Score fts/vector/hybrid retrieval on the committed eval set |
 | `npm run bench:check` | Fail on retrieval-quality drift |
+| `npm run eval:agentic` | Offline end-to-end agentic workflow evaluation (see `bench/README.md`) |
+| `npm run eval:capture` | Offline capture-coverage and reminder-noise fixtures |
 | `npm run eval:outcomes` | Run the offline held-out memory outcome benchmark (synthetic) |
 | `npm run eval:outcomes:check` | Fail on memory-outcome snapshot drift |
+| `npm run start` | Run the built server (`node dist/index.js`) |
 | `npm run ci` | Everything above that CI runs |
+
+The README's one-click install badges go through https redirects because GitHub
+strips app links; the underlying deep links are
+`cursor://anysphere.cursor-deeplink/mcp/install` and `vscode:mcp/install`. They
+are generated in `scripts/install-links.mjs`, and `tests/install-links.test.ts`
+fails if the README or landing page drifts from it.
 
 The database lives at `~/.fossel/memory.db`. Override it with `FOSSEL_DB_PATH`
 for local experiments so you never touch your real memories.
+
+## Reproducible setup with Docker
+
+### Build the Docker image
+
+```bash
+docker build -t fossel:local .
+```
+
+This runs the full CI pipeline (typecheck, test, build, smoke) during the build
+stage. If the image builds successfully, the repo is validated.
+
+### Run validation inside Docker
+
+The multi-stage build validates during `docker build`. If the image builds
+successfully, all checks have already passed. To inspect the runtime image:
+
+```bash
+docker run --rm fossel:local node -e "require('./dist/index.js')"
+```
+
+To re-run the full CI pipeline in a fresh container (without layer cache):
+
+```bash
+docker build --no-cache --target builder -t fossel:ci .
+```
+
+### Commands expected to pass
+
+| Command | Purpose |
+|---------|----------|
+| `npm run typecheck` | TypeScript strict-mode type checking |
+| `npm run test` | Unit tests (node:test via tsx) |
+| `npm run build` | Production build via tsup |
+| `npm run smoke` | End-to-end MCP roundtrip against a temp DB |
+| `npm run ci` | All of the above in sequence |
+
+### Assumptions
+
+- Node 20 or newer (CI runs 20 and 22; pinned in Dockerfile as `node:22.12.0-bookworm-slim`)
+- No network access required at runtime or during tests
+- No environment variables required for validation (test DB is ephemeral via `FOSSEL_DB_PATH`)
+- `better-sqlite3` requires native compilation (build tools present in builder stage)
 
 ## Making changes
 

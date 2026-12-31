@@ -200,5 +200,5 @@ is included here.
 - [LangChain JavaScript MCP guide](https://docs.langchain.com/oss/javascript/langchain/mcp)
 - [LangChain JavaScript MCP tools](https://docs.langchain.com/oss/javascript/langchain/mcp/tools)
 - [LangGraph JavaScript overview and Graph API](https://docs.langchain.com/oss/javascript/langgraph/overview)
-- [Fossel repository write policy](../../README.md#repository-write-policy)
-- [Fossel `inspect` CLI](../../README.md#fossel-inspect)
+- [Fossel repository write policy](../docs/cli.md#repository-write-policy)
+- [Fossel `inspect` CLI](../docs/cli.md#fossel-inspect)

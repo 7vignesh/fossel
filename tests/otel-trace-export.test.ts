@@ -726,14 +726,14 @@ test("help and documentation record opt-in, privacy limits, dependency review an
 
   const readme = readFileSync(join(ROOT, "README.md"), "utf8");
   assert.ok(readme.includes("examples/otel-langfuse-trace-export.md"));
-  assert.ok(readme.includes("OpenTelemetry and Langfuse trace export example (optional)"));
+  assert.match(readme, /OpenTelemetry[^\n]{0,80}Langfuse/);
 
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
     version: string;
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
   };
-  assert.equal(pkg.version, "3.5.0");
+  assert.equal(pkg.version, "4.0.0");
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     "@modelcontextprotocol/sdk",
     "better-sqlite3",

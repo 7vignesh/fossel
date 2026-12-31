@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 // @ts-expect-error plain .mjs build script, no type declarations
 import { buildSite } from "../scripts/build-site.mjs";
@@ -109,9 +109,10 @@ test("governance files exist and the copyright holder is consistent", () => {
   assert.match(read("scripts", "build-site.mjs"), /MIT · © 2026 Vignesh Gopikrishnan/);
   assert.equal(existsSync(join(ROOT, "docs", "ARCHITECTURE.md")), false, "ARCHITECTURE.md lives at the root only");
   // Relative markdown links in the governance docs resolve.
-  for (const f of ["README.md", "CONTRIBUTING.md", "SECURITY.md", "ARCHITECTURE.md"]) {
+  for (const f of ["README.md", "CONTRIBUTING.md", "SECURITY.md", "ARCHITECTURE.md", "docs/cli.md", "docs/mcp-tools.md", "docs/clients.md", "docs/upgrading-to-4.0.md", "bench/README.md"]) {
+    const base = dirname(join(ROOT, f));
     for (const [, target] of read(f).matchAll(/\]\((?!https?:|#|mailto:)([^)#\s]+)/g)) {
-      assert.ok(existsSync(join(ROOT, target)), `${f} links to missing ${target}`);
+      assert.ok(existsSync(join(base, target)), `${f} links to missing ${target}`);
     }
   }
 });

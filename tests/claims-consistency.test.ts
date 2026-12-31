@@ -19,16 +19,18 @@ const read = (...parts: string[]): string =>
 const pkg = JSON.parse(read("package.json")) as { engines?: { node?: string } };
 const landing = read("index.html");
 const readme = read("README.md");
+// The CLI reference (doctor scope, live Codex verification scripts) moved from the README to docs/cli.md in 4.0.
+const cliRef = read("docs", "cli.md");
 const docsHome = read("site", "pages", "index.html");
 const docsCli = read("site", "pages", "cli.html");
 const docsTools = read("site", "pages", "mcp-tools.html");
 const llms = read("site", "static", "llms.txt");
 
-const readmeBlock = (start: string, end: string): string => {
-  const from = readme.indexOf(start);
-  const to = readme.indexOf(end, from + start.length);
-  assert.ok(from >= 0 && to > from, `README is missing ${start} ... ${end}`);
-  return readme.slice(from + start.length, to).trim();
+const cliRefBlock = (start: string, end: string): string => {
+  const from = cliRef.indexOf(start);
+  const to = cliRef.indexOf(end, from + start.length);
+  assert.ok(from >= 0 && to > from, `docs/cli.md is missing ${start} ... ${end}`);
+  return cliRef.slice(from + start.length, to).trim();
 };
 
 const CLIENT_NAMES = ["Claude Code", "Codex CLI", "Pi", "Cursor"] as const;
@@ -180,42 +182,42 @@ test("`fossel doctor` prints each detected client and its registration state", (
   }
 });
 
-test("README live-check instructions print a source command and clear optional overrides", () => {
-  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
-  assert.match(readme, /unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS/);
-  assert.match(readme, /\$VERIFY_ROOT\/environment\.sh/);
+test("CLI reference live-check instructions print a source command and clear optional overrides", () => {
+  assert.match(cliRef, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
+  assert.match(cliRef, /unset FOSSEL_EMBEDDER_CMD FOSSEL_EMBEDDINGS FOSSEL_TOOLS/);
+  assert.match(cliRef, /\$VERIFY_ROOT\/environment\.sh/);
 });
 
-test("README live-check separates POSIX PATH values from Windows-native paths", () => {
-  assert.match(readme, /#### Manual live Codex verification\n/);
-  assert.doesNotMatch(readme, /Manual live Codex verification \(pending\)|manual-live-codex-verification-pending/);
-  assert.match(readme, /VERIFY_BIN_POSIX="\$\(cygpath -u "\$VERIFY_BIN"\)"/);
-  assert.match(readme, /VERIFY_ROOT="\$\(cygpath -m "\$VERIFY_ROOT_POSIX"\)"/);
-  assert.match(readme, /mktemp -d "\$REAL_HOME\/fossel-verify\.XXXXXX"/);
-  assert.match(readme, /VERIFY_ROOT_POSIX="\$\(mktemp -d "\$\{TMPDIR:-\/tmp\}\/fossel-verify\.XXXXXX"\)"/);
-  assert.match(readme, /NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX/);
-  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
-  assert.match(readme, /printf 'source %q\\n' "\$VERIFY_ROOT\/remember_fixture\.sh"/);
-  assert.match(readme, /VERIFY_ROOT\/\.fossel-verify-root/);
-  assert.match(readme, /enter_verify_project/);
-  assert.match(readme, /verify_project_repo/);
-  assert.match(readme, /cleanup_fossel_verify/);
+test("CLI reference live-check separates POSIX PATH values from Windows-native paths", () => {
+  assert.match(cliRef, /^### Manual live Codex verification\n/m);
+  assert.doesNotMatch(cliRef, /Manual live Codex verification \(pending\)|manual-live-codex-verification-pending/);
+  assert.match(cliRef, /VERIFY_BIN_POSIX="\$\(cygpath -u "\$VERIFY_BIN"\)"/);
+  assert.match(cliRef, /VERIFY_ROOT="\$\(cygpath -m "\$VERIFY_ROOT_POSIX"\)"/);
+  assert.match(cliRef, /mktemp -d "\$REAL_HOME\/fossel-verify\.XXXXXX"/);
+  assert.match(cliRef, /VERIFY_ROOT_POSIX="\$\(mktemp -d "\$\{TMPDIR:-\/tmp\}\/fossel-verify\.XXXXXX"\)"/);
+  assert.match(cliRef, /NODE_EXE NODE_EXE_WIN VERIFY_ROOT VERIFY_ROOT_POSIX/);
+  assert.match(cliRef, /printf 'source %q\\n' "\$VERIFY_ROOT\/environment\.sh"/);
+  assert.match(cliRef, /printf 'source %q\\n' "\$VERIFY_ROOT\/remember_fixture\.sh"/);
+  assert.match(cliRef, /VERIFY_ROOT\/\.fossel-verify-root/);
+  assert.match(cliRef, /enter_verify_project/);
+  assert.match(cliRef, /verify_project_repo/);
+  assert.match(cliRef, /cleanup_fossel_verify/);
   assert.match(docsCli, /#manual-live-codex-verification"/);
   assert.doesNotMatch(docsCli, /manual-live-codex-verification-pending/);
 });
 
-test("README live-check invokes the resolved Node directly and stops on failed insertion", () => {
-  const direct = readme.match(/"\$NODE_EXE" --input-type=module -/g) ?? [];
+test("CLI reference live-check invokes the resolved Node directly and stops on failed insertion", () => {
+  const direct = cliRef.match(/"\$NODE_EXE" --input-type=module -/g) ?? [];
   assert.ok(direct.length >= 2, "launcher generation and the MCP helper must call NODE_EXE directly");
-  assert.doesNotMatch(readme, /\bnode --input-type=module/);
-  assert.match(readme, /fossel stdin preflight ok/);
-  assert.match(readme, /Stored memory/);
-  assert.match(readme, /failed insert followed by a substantive question consumes the session's single prompt recall/);
-  assert.match(readme, /Never reset state flags/);
-  assert.match(readme, /NODE_EXE_WIN/);
+  assert.doesNotMatch(cliRef, /\bnode --input-type=module/);
+  assert.match(cliRef, /fossel stdin preflight ok/);
+  assert.match(cliRef, /Stored memory/);
+  assert.match(cliRef, /failed insert followed by a substantive question consumes the session's single prompt recall/);
+  assert.match(cliRef, /Never reset state flags/);
+  assert.match(cliRef, /NODE_EXE_WIN/);
 });
 
-test("README launcher, preflight and handoff snippets run in a directory with spaces", (t) => {
+test("CLI reference launcher, preflight and handoff snippets run in a directory with spaces", (t) => {
   if (spawnSync("bash", ["--version"], { encoding: "utf8" }).status !== 0) {
     t.skip("bash unavailable");
     return;
@@ -274,7 +276,7 @@ test("README launcher, preflight and handoff snippets run in a directory with sp
   }
 });
 
-test("README verification guards keep an unrelated checkout unchanged when the project is missing", (t) => {
+test("CLI reference verification guards keep an unrelated checkout unchanged when the project is missing", (t) => {
   if (spawnSync("bash", ["--version"], { encoding: "utf8" }).status !== 0) {
     t.skip("bash unavailable");
     return;
@@ -295,7 +297,7 @@ test("README verification guards keep an unrelated checkout unchanged when the p
     assert.match(beforeStatus, /A  unrelated\.txt/);
 
     const guardsPath = join(root, "guards.sh");
-    writeFileSync(guardsPath, `${readmeBlock("# BEGIN verification guards", "# END verification guards")}\n`);
+    writeFileSync(guardsPath, `${cliRefBlock("# BEGIN verification guards", "# END verification guards")}\n`);
 
     const markedRoot = join(root, "fossel-verify.missing");
     mkdirSync(markedRoot);
@@ -360,7 +362,7 @@ test("README verification guards keep an unrelated checkout unchanged when the p
   }
 });
 
-test("README cleanup guard removes only a positively identified disposable root", (t) => {
+test("CLI reference cleanup guard removes only a positively identified disposable root", (t) => {
   if (spawnSync("bash", ["--version"], { encoding: "utf8" }).status !== 0) {
     t.skip("bash unavailable");
     return;
@@ -373,7 +375,7 @@ test("README cleanup guard removes only a positively identified disposable root"
     mkdirSync(home);
     writeFileSync(join(source, "keep.txt"), "source\n");
     writeFileSync(join(home, "keep.txt"), "home\n");
-    const guard = readmeBlock("# BEGIN cleanup guard", "# END cleanup guard");
+    const guard = cliRefBlock("# BEGIN cleanup guard", "# END cleanup guard");
     const script = join(root, "cleanup.sh");
     writeFileSync(script, `${guard}\ncleanup_fossel_verify\n`);
     const run = (target: string, src = source, hm = home) => spawnSync("bash", [script], {
@@ -440,6 +442,6 @@ test("every page names the same clients for init --global and doctor", () => {
   assert.doesNotMatch(docsCli, /Cursor and Claude Desktop config files only/);
   assert.doesNotMatch(docsHome, /Cursor and Claude Desktop config files only/);
   assert.match(docsCli, /Gemini CLI, OpenCode and Windsurf are not checked/);
-  assert.match(readme, /project and user MCP configuration/);
-  assert.match(readme, /Inline TOML hooks, system\/plugin sources and other clients/);
+  assert.match(cliRef, /project and user MCP configuration/);
+  assert.match(cliRef, /Inline TOML hooks, system\/plugin sources and other clients/);
 });

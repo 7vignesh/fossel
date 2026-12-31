@@ -1,7 +1,7 @@
 <p class="lead">Which agents Fossel works with, what has actually been checked in each, and which release each feature arrived in. This page states what the repository has evidence for. Where there is none, it says so.</p>
 
 <h2>What is in each release</h2>
-<p>The current release is <strong>3.5.0</strong> (npm <code>latest</code>, git tag <code>v3.5.0</code>), and <code>npx -y fossel</code> installs it. Everything new in 3.5.0 is opt-in or off by default.</p>
+<p>The current release is <strong>4.0.0</strong> (npm <code>latest</code>, git tag <code>v4.0.0</code>), and <code>npx -y fossel</code> installs it. 4.0.0 is a breaking release with no client features: repository keys include the Git host (or a physical hash when there is no remote), memories saved by earlier releases stay hidden until adopted with <code>fossel inspect legacy</code>, and <code>search_memory</code> searches only the current repository by default. Read the <a href="https://github.com/7vignesh/fossel/blob/main/docs/upgrading-to-4.0.md">upgrade guide</a> before upgrading. The client features below arrived in 3.4.0 and 3.5.0; everything new in 3.5.0 is opt-in or off by default.</p>
 <table>
   <thead><tr><th>Already in 3.4.0</th><th>New in 3.5.0</th></tr></thead>
   <tbody>
@@ -107,7 +107,7 @@
 
 <h2>Upgrade, uninstall and diagnose</h2>
 <h3>Upgrade</h3>
-<p>With <code>npx -y fossel</code>, <code>fossel update</code> refreshes the npx cache. A global install runs <code>npm install -g fossel@latest</code> through the same command. Restart your agent afterwards. After an upgrade, rerun <code>fossel init</code> (add <code>--hooks</code> and your client flags if you use hooks) so rules and hook files pick up changes. Existing entries are preserved. The database migrates automatically on first start. <code>FOSSEL_NO_UPDATE_NOTICE=1</code> turns off the one-time notice. Fossel makes no network calls of its own; <code>fossel update</code> runs npm, which downloads the package.</p>
+<p>With <code>npx -y fossel</code>, <code>fossel update</code> refreshes the npx cache. A global install runs <code>npm install -g fossel@latest</code> through the same command. Restart your agent afterwards. After an upgrade, rerun <code>fossel init</code> (add <code>--hooks</code> and your client flags if you use hooks) so rules and hook files pick up changes. Existing entries are preserved. The database migrates automatically on first start. Upgrading from 3.5.0 or earlier to 4.0 hides older memories until you adopt them; back up <code>~/.fossel/memory.db</code> first and follow the <a href="https://github.com/7vignesh/fossel/blob/main/docs/upgrading-to-4.0.md">upgrade guide</a>. <code>FOSSEL_NO_UPDATE_NOTICE=1</code> turns off the one-time notice. Fossel makes no network calls of its own; <code>fossel update</code> runs npm, which downloads the package.</p>
 <h3>Uninstall</h3>
 <ul>
   <li>MCP entry: remove the <code>fossel</code> server from the client config (Claude Code: <code>claude mcp remove fossel</code>).</li>
@@ -121,7 +121,7 @@
 
 <h2>Using several agents on one repository</h2>
 <ol>
-  <li>Use one database and one repo key. Every agent launches the same <code>npx -y fossel</code> server, and the repo is identified from the git remote, so memories are shared across clients and linked worktrees.</li>
+  <li>Use one database and one repo key. Every agent launches the same <code>npx -y fossel</code> server, and the repo is identified from the git remote (host included) or, without one, from its physical location, so memories are shared across clients, linked worktrees and subdirectories.</li>
   <li>Let <code>AGENTS.md</code> carry the instructions. <code>fossel init</code> writes one block that Codex, Cursor, Pi and most others read, and a one-line import in an existing <code>CLAUDE.md</code>.</li>
   <li>Hand off unfinished work explicitly: <code>fossel handoff save --goal "..." --state "..." --next "..."</code> in the repository, then start the next agent. Hooks deliver it only where <code>startupHandoff</code> is on and the client's hook is trusted. Elsewhere, ask the agent to call <code>get_handoff</code> if that tool is enabled, or run <code>fossel handoff show</code> and paste it in. <code>fossel handoff clear</code> removes it when the work is done.</li>
   <li>Keep durable facts reviewed. With proposal capture or <code>propose_memory</code>, approve or reject proposals in <code>fossel inspect</code> before they can be recalled.</li>

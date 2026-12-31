@@ -35,7 +35,7 @@ body:
     attributes:
       label: Fossel version
       description: Output of `npx -y fossel --version`, or say "built from main".
-      placeholder: 3.5.0
+      placeholder: 4.0.0
     validations:
       required: true
   - type: input
