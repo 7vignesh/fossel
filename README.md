@@ -8,7 +8,7 @@ Fossel is an MCP server that stores each repository's conventions, bug fixes, de
 
 [Quick start](#quick-start) · [Docs](https://fossel.app/docs/) · [For agents: llms.txt](https://fossel.app/llms.txt) · [Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md)
 
-[![Fossel in 60 seconds: your coding agent forgets, Fossel remembers. Click to play the demo video.](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo-poster.jpg)](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo.mp4)
+[![Fossel in 60 seconds: your coding agent forgets, Fossel remembers. Click to play the demo video.](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo.mp4)
 
 <sub>60-second demo (MP4, narrated). Music: "Happy Beats / Business Moves vol. 12" by Sascha Ende ([ende.app](https://ende.app/en)), CC BY 4.0.</sub>
 
