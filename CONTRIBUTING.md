@@ -24,8 +24,9 @@ constraint in mind for any contribution.
 
 New here? Good places to begin:
 
-- **[`good first issue`](https://github.com/7vignesh/fossel/labels/good%20first%20issue)** — small, well-scoped tasks with clear acceptance criteria. The best entry point.
+- **[`good first issue`](https://github.com/7vignesh/fossel/labels/good%20first%20issue)** — small, well-scoped tasks with clear acceptance criteria. The best entry point. If none is open, ask on any [`help wanted`](https://github.com/7vignesh/fossel/labels/help%20wanted) issue and we will help you scope a first piece.
 - **[`help wanted`](https://github.com/7vignesh/fossel/labels/help%20wanted)** — meatier work for when you know the codebase.
+- **Verify a client.** If you use a client the [support table](docs/clients.md#client-support-and-status) lists as unverified or fixture-tested, following its setup page on a real install and reporting what happened is one of the most useful contributions ([#121](https://github.com/7vignesh/fossel/issues/121), [#287](https://github.com/7vignesh/fossel/issues/287)).
 - **[Read `ARCHITECTURE.md`](ARCHITECTURE.md)** to understand how retrieval fits together before diving in. The module header comments in `src/lib/` carry the per-file detail.
 
 Issues are also tagged by subsystem so you can find work in an area you care about:

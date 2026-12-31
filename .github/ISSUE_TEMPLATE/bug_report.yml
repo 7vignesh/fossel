@@ -27,8 +27,8 @@ body:
     id: version
     attributes:
       label: Fossel version
-      description: Output of `npx fossel --version`.
-      placeholder: 2.2.0
+      description: Output of `npx -y fossel --version`, or say "built from main".
+      placeholder: 4.0.0
   - type: input
     id: node
     attributes:
@@ -44,10 +44,10 @@ body:
     attributes:
       label: MCP client
       description: Which harness runs Fossel, and its version.
-      placeholder: Claude Code 2.1 / Codex CLI 0.165 / Cursor 2.0 / Pi 1.8
+      placeholder: Claude Code / Codex CLI 0.177 / Kiro CLI 3.14 / Cursor / Pi 1.12
   - type: textarea
     id: doctor
     attributes:
       label: fossel doctor output
-      description: Run `npx fossel doctor` in the repo and paste the output. Remove anything private.
+      description: Run `npx -y fossel doctor` in the repo and paste the output. Remove anything private. See docs/troubleshooting.md first for common problems.
       render: text

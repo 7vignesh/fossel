@@ -109,7 +109,7 @@ test("governance files exist and the copyright holder is consistent", () => {
   assert.match(read("scripts", "build-site.mjs"), /MIT · © 2026 Vignesh Gopikrishnan/);
   assert.equal(existsSync(join(ROOT, "docs", "ARCHITECTURE.md")), false, "ARCHITECTURE.md lives at the root only");
   // Relative markdown links in the governance docs resolve.
-  for (const f of ["README.md", "CONTRIBUTING.md", "SECURITY.md", "ARCHITECTURE.md", "docs/cli.md", "docs/mcp-tools.md", "docs/clients.md", "docs/upgrading-to-4.0.md", "bench/README.md"]) {
+  for (const f of ["README.md", "CONTRIBUTING.md", "SECURITY.md", "ARCHITECTURE.md", "docs/cli.md", "docs/mcp-tools.md", "docs/clients.md", "docs/upgrading-to-4.0.md", "docs/troubleshooting.md", "bench/README.md"]) {
     const base = dirname(join(ROOT, f));
     for (const [, target] of read(f).matchAll(/\]\((?!https?:|#|mailto:)([^)#\s]+)/g)) {
       assert.ok(existsSync(join(base, target)), `${f} links to missing ${target}`);
