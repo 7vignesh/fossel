@@ -91,4 +91,5 @@ What to save: durable facts only (stated conventions and decisions, corrections,
 - [How Fossel works](https://fossel.app/docs/how-fossel-works/)
 - [Architecture](https://github.com/7vignesh/fossel/blob/main/ARCHITECTURE.md)
 - [Upgrading to 4.0](https://github.com/7vignesh/fossel/blob/main/docs/upgrading-to-4.0.md): host-qualified repository keys, adopting older memories with `fossel inspect legacy`, backup and rollback
+- [Troubleshooting](https://github.com/7vignesh/fossel/blob/main/docs/troubleshooting.md): tools not loading, wrong repository, unverifiable checkout, hidden memories after 4.0, refused writes, slow hooks
 - [README](https://github.com/7vignesh/fossel/blob/main/README.md)
