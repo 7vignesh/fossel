@@ -71,18 +71,18 @@
     "ci": "npm run typecheck && npm run typecheck:bench && npm run test && npm run build && npm run build:site && npm run smoke"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "better-sqlite3": "^12.9.0",
     "nanoid": "^6.0.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@huggingface/transformers": "^4.3.2",
+    "@huggingface/transformers": "^4.4.0",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^26.4.0",
+    "@types/node": "^26.6.12",
     "sqlite-vec": "^0.1.9",
     "tsup": "^8.5.1",
-    "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   }
 }
