@@ -1,0 +1,68 @@
+name: Website
+
+# Checks the Next.js frontend in website/. Separate from ci.yml on purpose: the
+# npm package's checks never install the website, and this job is not part of
+# the required ci-ok check while the new site is not in production.
+on:
+  pull_request:
+    paths:
+      - "website/**"
+      - "site/**"
+      - "index.html"
+      - "scripts/build-site.mjs"
+      - "scripts/site-*.mjs"
+      - "bench/results/neural-compare.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/website.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  website:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Check package isolation
+        run: npm run check:isolation
+
+      - name: Install Chromium
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium-headless-shell
+
+      - name: Compare with the current site
+        if: runner.os == 'Linux'
+        run: npm test

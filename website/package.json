@@ -1,0 +1,32 @@
+{
+  "name": "fossel-website",
+  "version": "0.0.0",
+  "private": true,
+  "description": "fossel.app frontend. Separate from the published fossel package.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.9"
+  },
+  "scripts": {
+    "prepare:content": "node scripts/prepare-content.mjs",
+    "dev": "npm run prepare:content && next dev",
+    "build": "npm run prepare:content && next build --webpack",
+    "build:turbopack": "npm run prepare:content && next build",
+    "typecheck": "npm run prepare:content && next typegen && tsc --noEmit",
+    "test": "playwright test",
+    "check:isolation": "node scripts/check-isolation.mjs",
+    "measure": "node scripts/measure.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.1.2"
+  }
+}
