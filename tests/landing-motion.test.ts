@@ -3,8 +3,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 // @ts-expect-error plain .mjs with no type declarations
-import { createRecallController, copyCommand } from "../site/static/landing.mjs";
+import { createRecallController, copyCommand, initLanding } from "../site/static/landing.mjs";
 // @ts-expect-error plain .mjs build script, no type declarations
 import { buildSite } from "../scripts/build-site.mjs";
 
@@ -87,6 +88,89 @@ test("landing ships its local motion assets, working internal links and a static
     assert.match(readFileSync(join(dir, "landing.css"), "utf8"), /prefers-reduced-motion: reduce/);
     assert.match(html, /<link rel="stylesheet" href="\/landing.css">/);
     assert.match(html, /<script type="module" src="\/landing.mjs"><\/script>/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("landing first paint, module initialization and docs agree on the saved or system theme", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fossel-theme-"));
+  try {
+    buildSite({ outDir: dir });
+    const landing = readFileSync(join(dir, "index.html"), "utf8");
+    const docs = readFileSync(join(dir, "docs", "index.html"), "utf8");
+    const themeScript = (html: string) => {
+      const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(([, code]) => code).find(code => code.includes("fossel-theme"));
+      assert.ok(script, "missing first-paint theme script");
+      return script;
+    };
+    for (const saved of [null, "invalid", "light", "dark", "unavailable"]) {
+      for (const light of [true, false]) {
+        const expected = saved === "light" || saved === "dark" ? saved : light ? "light" : "dark";
+        const root = {
+          dataset: { theme: "dark" },
+          setAttribute(name: string, value: string) {
+            assert.equal(name, "data-theme");
+            this.dataset.theme = value;
+          },
+        };
+        const writes: string[] = [];
+        const localStorage = {
+          getItem(key: string) {
+            assert.equal(key, "fossel-theme");
+            if (saved === "unavailable") throw new Error("blocked");
+            return saved;
+          },
+          setItem(key: string, value: string) {
+            assert.equal(key, "fossel-theme");
+            if (saved === "unavailable") throw new Error("blocked");
+            writes.push(value);
+          },
+        };
+        const matchMedia = (query: string) => {
+          assert.equal(query, "(prefers-color-scheme: light)");
+          return { matches: light };
+        };
+        let click: (() => void) | undefined;
+        const button = {
+          textContent: "",
+          hidden: true,
+          label: "",
+          setAttribute(name: string, value: string) {
+            assert.equal(name, "aria-label");
+            this.label = value;
+          },
+          addEventListener(event: string, callback: () => void) {
+            assert.equal(event, "click");
+            click = callback;
+          },
+        };
+        const document = {
+          documentElement: root,
+          querySelector: (selector: string) => selector === "[data-theme-toggle]" ? button : null,
+          querySelectorAll: () => [],
+        };
+        for (const html of [landing, docs]) {
+          root.dataset.theme = "dark";
+          runInNewContext(themeScript(html), { document, localStorage, matchMedia });
+          assert.equal(root.dataset.theme, expected, `first paint: ${saved}/${light}`);
+        }
+        // Simulate the module without the inline script (e.g. a strict CSP).
+        root.dataset.theme = "dark";
+        initLanding(document, { localStorage, matchMedia, location: { hash: "" }, addEventListener() {} });
+        assert.equal(root.dataset.theme, expected, `module: ${saved}/${light}`);
+        assert.equal(button.hidden, false);
+        const next = expected === "light" ? "dark" : "light";
+        assert.equal(button.label, `Switch to ${next} theme`);
+        assert.deepEqual(writes, [], "initialization must not save a preference");
+        assert.ok(click);
+        click();
+        assert.equal(root.dataset.theme, next);
+        assert.equal(button.label, `Switch to ${expected} theme`);
+        assert.deepEqual(writes, saved === "unavailable" ? [] : [next]);
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

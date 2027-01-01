@@ -227,7 +227,17 @@
     .foot a:hover { color: var(--text); }
 
   </style>
-  <script>try { if (localStorage.getItem("fossel-theme") === "light") document.documentElement.dataset.theme = "light"; } catch { /* storage may be unavailable */ }</script>
+  <script>
+    // Match the docs' first-paint theme: saved choice, then system preference.
+    (function () {
+      let saved;
+      try { saved = localStorage.getItem("fossel-theme"); } catch { /* optional preference */ }
+      const theme = saved === "light" || saved === "dark"
+        ? saved
+        : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <link rel="stylesheet" href="/landing.css">
   <script type="module" src="/landing.mjs"></script>
 </head>
@@ -306,7 +316,7 @@
     <div class="stats">
       <div><div class="stat-num"><em>0.76ms</em></div><div class="stat-lbl">p50 search · 1k memories</div></div>
       <div><div class="stat-num"><em>93.9%</em></div><div class="stat-lbl">hit@5 · 33 queries</div></div>
-      <div><div class="stat-num"><em>1124</em></div><div class="stat-lbl">tests · CI gated</div></div>
+      <div><div class="stat-num"><em>1125</em></div><div class="stat-lbl">tests · CI gated</div></div>
       <div><div class="stat-num"><em>5</em></div><div class="stat-lbl">core MCP tools · 20 in all</div></div>
     </div>
     <p class="stats-note">Committed synthetic benchmarks on an i5-1135G7, Node 22. Latency varies; paraphrase and synonym queries remain challenging. <a href="/docs/architecture-benchmarks/">Methodology and results ↗</a></p>

@@ -51,20 +51,24 @@ export async function copyCommand(value, clipboard) {
   }
 }
 
-function initLanding(doc, win) {
+export function initLanding(doc, win) {
   const theme = doc.querySelector("[data-theme-toggle]");
-  function setTheme(value) {
+  function paintTheme(value) {
     const next = value === "light" ? "light" : "dark";
     doc.documentElement.dataset.theme = next;
     theme.textContent = next === "light" ? "☾" : "☼";
     theme.setAttribute("aria-label", next === "light" ? "Switch to dark theme" : "Switch to light theme");
   }
   if (theme) {
-    try { setTheme(win.localStorage.getItem("fossel-theme")); } catch { setTheme("dark"); }
+    let saved;
+    try { saved = win.localStorage.getItem("fossel-theme"); } catch { /* optional preference */ }
+    paintTheme(saved === "light" || saved === "dark"
+      ? saved
+      : win.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
     theme.hidden = false;
     theme.addEventListener("click", () => {
       const next = doc.documentElement.dataset.theme === "light" ? "dark" : "light";
-      setTheme(next);
+      paintTheme(next);
       try { win.localStorage.setItem("fossel-theme", next); } catch { /* optional preference */ }
     });
   }
