@@ -52,10 +52,11 @@ enforced.
   `realpathSync.native`, strips inherited Git repository-selection variables,
   validates that the discovered physical Git root contains the workspace, and
   fails closed when a checkout cannot be verified. Enforcement is
-  workspace/checkout scoped, not database-wide: repo keys do not map to local
-  checkout paths, so a `direct` workspace can still write or import rows for
-  another repository key (including by memory id); set the policy on the
-  workspace whose agents and hooks you want restricted. Local human CLI
+  workspace/checkout scoped, not a database-wide permission system. Agent
+  writes and ID-based mutations are limited to the current workspace repository
+  even in `direct` mode. `import_memories` remains an administrative exception
+  in direct mode and can add rows to other repository keys. Set the write policy
+  on the workspace whose agents and hooks you want restricted. Local human CLI
   commands (`fossel inspect`, `fossel handoff`, `fossel init`,
   `fossel doctor --fix`, `fossel compact`) are not restricted.
 - **`FOSSEL_EMBEDDER_CMD` is the one execution boundary.** It is off by

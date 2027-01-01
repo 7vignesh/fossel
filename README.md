@@ -6,7 +6,7 @@ Fossel is an MCP server that stores each repository's conventions, bug fixes, de
 
 [![npm](https://img.shields.io/npm/v/fossel?color=cb3837&logo=npm)](https://www.npmjs.com/package/fossel) [![downloads](https://img.shields.io/npm/dm/fossel?color=blue)](https://www.npmjs.com/package/fossel) [![CI](https://img.shields.io/github/actions/workflow/status/7vignesh/fossel/ci.yml?branch=main&label=CI)](https://github.com/7vignesh/fossel/actions/workflows/ci.yml) [![license: MIT](https://img.shields.io/github/license/7vignesh/fossel)](LICENSE) [![MCP clients](https://img.shields.io/badge/MCP_clients-Claude_Code%2C_Codex%2C_Kiro%2C_Pi%2C_Cursor-informational)](https://fossel.app/docs/)
 
-[Quick start](#quick-start) · [Docs](https://fossel.app/docs/) · [For agents: llms.txt](https://fossel.app/llms.txt) · [Troubleshooting](docs/troubleshooting.md) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Docs](https://fossel.app/docs/) · [Roadmap](https://github.com/7vignesh/fossel/issues/279) · [Contribute](#contributing) · [For agents: llms.txt](https://fossel.app/llms.txt)
 
 [![Fossel in 60 seconds: your coding agent forgets, Fossel remembers. Click to play the demo video.](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo-poster.jpg)](https://github.com/7vignesh/fossel/releases/download/v4.0.0/fossel-4.0.0-demo.mp4)
 
@@ -15,22 +15,22 @@ Fossel is an MCP server that stores each repository's conventions, bug fixes, de
 <!-- For an inline player, drag fossel-4.0.0-demo.mp4 into a GitHub comment box, copy the
      user-attachments URL it produces, and put that URL on its own line in place of the image above. -->
 
-> [!IMPORTANT]
-> **Upgrading from 3.x?** 4.0 is a breaking release. Repository keys now include the Git host (`github.com/acme/app`), or a hash of the checkout's location when there is no remote. Memories saved by earlier releases are kept but stay hidden until you adopt them with `fossel inspect legacy`. `search_memory` now searches only the current repository unless you pass `allRepos: true`. **Back up `~/.fossel/memory.db` first** and follow the [upgrade guide](docs/upgrading-to-4.0.md).
-
 ## The problem
 
 A coding agent starts every session knowing nothing about your repository. You re-explain that installs use `pnpm`, that invoice totals round half-even, that the flaky test is a known race, and that yesterday's refactor is half done.
 
-The usual fixes each have a cost:
+## Why Fossel?
 
-| Approach | How it works in practice |
+Different memory approaches serve different needs.
+
+| Approach | Best fit |
 |---|---|
-| Hand-written `AGENTS.md` or `CLAUDE.md` | You write and prune every rule yourself. The whole file loads every session whether it is relevant or not, and the agent never adds to it. |
-| Hosted memory services | Your code knowledge goes to someone else's server, and a model often decides what to keep. |
-| Fossel | The agent saves notes as it works. Fossel scopes them to the repository and returns only the ones that match the task, inside a fixed budget. Everything stays in one SQLite file you own. |
+| Hand-written `AGENTS.md` or `CLAUDE.md` | Explicit, curated project instructions checked into source control. |
+| [Mem0](https://docs.mem0.ai/open-source/overview) | General-purpose memory for AI applications, with an open-source SDK and hosted platform. |
+| [Supermemory](https://supermemory.ai/docs) | Application memory with document ingestion, retrieval and user profiles through an API. |
+| **Fossel** | Repository-scoped coding-agent memory, local SQLite, Git-aware staleness, bounded retrieval and optional human-reviewed writes. |
 
-Where a general memory tool would call an LLM, Fossel uses a heuristic or leaves the judgment to the model your client already runs. Fossel complements `AGENTS.md` rather than replacing it: `init` adds one short block telling the agent to call `get_context`.
+Fossel requires no model or hosted service of its own. It complements `AGENTS.md` rather than replacing it: `init` adds one short block telling the agent to call `get_context`.
 
 ## What it looks like
 
@@ -63,6 +63,9 @@ This is real output from `fossel@4.0.0`, with the safety preamble line left out.
 
 ## Quick start
 
+> [!IMPORTANT]
+> **Upgrading from 3.x?** 4.0 is a breaking release. Repository keys now include the Git host (`github.com/acme/app`), or a hash of the checkout's location when there is no remote. Memories saved by earlier releases are kept but stay hidden until you adopt them with `fossel inspect legacy`. `search_memory` now searches only the current repository unless you pass `allRepos: true`. **Back up `~/.fossel/memory.db` first** and follow the [upgrade guide](docs/upgrading-to-4.0.md).
+
 Requires **Node.js 20 or newer**. From the repository you want Fossel in:
 
 ```bash
@@ -90,6 +93,25 @@ Set up Fossel (local-first MCP memory) for this repo. Read https://fossel.app/ll
 [Ask Claude about Fossel](https://claude.ai/new?q=Read%20https%3A%2F%2Ffossel.app%2Fllms.txt%20and%20explain%20what%20Fossel%20is%2C%20how%20it%20stores%20memory%20locally%2C%20and%20how%20to%20set%20it%20up%20for%20my%20coding%20agent.) · [Ask ChatGPT about Fossel](https://chatgpt.com/?q=Read%20https%3A%2F%2Ffossel.app%2Fllms.txt%20and%20explain%20what%20Fossel%20is%2C%20how%20it%20stores%20memory%20locally%2C%20and%20how%20to%20set%20it%20up%20for%20my%20coding%20agent.)
 
 The database is `~/.fossel/memory.db` (override with `FOSSEL_DB_PATH`).
+
+## Benchmarks
+
+All numbers come from offline benchmarks in [`bench/`](bench/README.md). Retrieval quality and the 1,000-memory latency figures are committed snapshots; the latency and index-build runs used an i5-1135G7 with Node 22 on Windows. Hook latency comes from the 4.0.0 release measurements in the [CHANGELOG](CHANGELOG.md).
+
+| What | Result | Command |
+|---|---|---|
+| Retrieval, 45 memories, 33 queries | hit@5 **93.9%**, hit@1 81.8%, MRR 0.864 (FTS5 default) | `npm run bench` |
+| Query latency, 1,000 memories | **0.76 ms** p50, 2.98 ms p95 (`searchFts()`) | `npm run bench:neural` |
+| Index build, 1,000 memories | **88 ms** (no model, no download) | `npm run bench:neural` |
+| Hook latency, 200 memories (Windows) | UserPromptSubmit **544 ms** median, from 1,297 ms in 3.5.0 | `npm run bench:hook-latency` |
+
+| Mode | hit@1 | hit@3 | hit@5 | hit@10 | recall@5 | MRR | nDCG@10 |
+|------|-------|-------|-------|--------|----------|-----|---------|
+| `fts` | **81.8%** | **93.9%** | **93.9%** | **93.9%** | **91.7%** | **0.864** | **0.869** |
+| `vector` | 51.5% | 69.7% | 72.7% | 84.9% | 70.2% | 0.632 | 0.668 |
+| `hybrid` | 78.8% | 90.9% | **93.9%** | **93.9%** | **91.7%** | 0.844 | 0.845 |
+
+FTS5 found the right document first for every symbol query in a 1,000-document comparison. A local MiniLM baseline did so 60% of the time. Paraphrase and synonym queries are the weak spot: with no shared words FTS5 scored 0% top-3, against 86.7% for MiniLM. A real embedder through `FOSSEL_EMBEDDER_CMD` is the way past that. Latency is wall-clock and varies run to run: an earlier run of the same benchmark recorded 1.18 ms p50. Hook timings are one Windows machine with Claude-shaped events only; Linux, macOS and other clients' hooks were not measured. Method, datasets and limits: [bench/README.md](bench/README.md).
 
 ## How it works
 
@@ -142,25 +164,6 @@ local vector search (no model, no network). `FOSSEL_EMBEDDER_CMD` plugs in your 
 
 **Live-verified** means observed in a real installed client on the version named. **Fixture-tested** means automated tests with recorded payloads, so client trust, hook execution and delivery to the model are not checked. No client has had model-visible hook delivery observed directly. Evidence and per-client notes: [client support](docs/clients.md).
 
-## Benchmarks
-
-All numbers come from offline benchmarks in [`bench/`](bench/README.md). Retrieval quality and the 1,000-memory latency figures are committed snapshots; the latency and index-build runs used an i5-1135G7 with Node 22 on Windows. Hook latency comes from the 4.0.0 release measurements in the [CHANGELOG](CHANGELOG.md).
-
-| What | Result | Command |
-|---|---|---|
-| Retrieval, 45 memories, 33 queries | hit@5 **93.9%**, hit@1 81.8%, MRR 0.864 (FTS5 default) | `npm run bench` |
-| Query latency, 1,000 memories | **0.76 ms** p50, 2.98 ms p95 (`searchFts()`) | `npm run bench:neural` |
-| Index build, 1,000 memories | **88 ms** (no model, no download) | `npm run bench:neural` |
-| Hook latency, 200 memories (Windows) | UserPromptSubmit **544 ms** median, from 1,297 ms in 3.5.0 | `npm run bench:hook-latency` |
-
-| Mode | hit@1 | hit@3 | hit@5 | hit@10 | recall@5 | MRR | nDCG@10 |
-|------|-------|-------|-------|--------|----------|-----|---------|
-| `fts` | **81.8%** | **93.9%** | **93.9%** | **93.9%** | **91.7%** | **0.864** | **0.869** |
-| `vector` | 51.5% | 69.7% | 72.7% | 84.9% | 70.2% | 0.632 | 0.668 |
-| `hybrid` | 78.8% | 90.9% | **93.9%** | **93.9%** | **91.7%** | 0.844 | 0.845 |
-
-FTS5 found the right document first for every symbol query in a 1,000-document comparison. A local MiniLM baseline did so 60% of the time. Paraphrase and synonym queries are the weak spot: with no shared words FTS5 scored 0% top-3, against 86.7% for MiniLM. A real embedder through `FOSSEL_EMBEDDER_CMD` is the way past that. Latency is wall-clock and varies run to run: an earlier run of the same benchmark recorded 1.18 ms p50. Hook timings are one Windows machine with Claude-shaped events only; Linux, macOS and other clients' hooks were not measured. Method, datasets and limits: [bench/README.md](bench/README.md).
-
 ## Documentation
 
 - [Upgrading to 4.0](docs/upgrading-to-4.0.md): repository identity, legacy adoption, backup, rollback and export/import.
@@ -193,6 +196,8 @@ See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerab
 
 ## Contributing
 
+Start with an [open good first issue](https://github.com/7vignesh/fossel/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), browse [help wanted](https://github.com/7vignesh/fossel/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22), or read the [roadmap](https://github.com/7vignesh/fossel/issues/279). Comment before starting so we can coordinate. Please follow the [code of conduct](CODE_OF_CONDUCT.md).
+
 ```bash
 git clone https://github.com/7vignesh/fossel.git && cd fossel
 npm install
@@ -203,4 +208,4 @@ Retrieval changes must be measured with `npm run bench` before they merge. Setup
 
 If Fossel saves you from re-explaining your repository, a [star on GitHub](https://github.com/7vignesh/fossel) helps other developers find it.
 
-MIT licensed. See [LICENSE](LICENSE).
+MIT licensed. See [LICENSE](LICENSE). If you want to support development financially, [GitHub Sponsors](https://github.com/sponsors/7vignesh) is optional.

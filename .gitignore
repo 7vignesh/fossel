@@ -21,3 +21,9 @@ bench/.cache/
 .env
 .env.*
 public/
+
+# Local coding-agent state and scratch output
+/.agents/
+/.eval-out/
+/.qoder/
+/tmp/

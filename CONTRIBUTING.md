@@ -39,7 +39,9 @@ Issues are also tagged by subsystem so you can find work in an area you care abo
 | [`area:docs`](https://github.com/7vignesh/fossel/labels/area%3Adocs) | Documentation |
 | [`area:ci`](https://github.com/7vignesh/fossel/labels/area%3Aci) | CI, build, release, tooling |
 
-Comment on an issue before you start so we can avoid two people doing the same work.
+Comment on an issue before you start so we can avoid two people doing the same work. All participants are expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+Keep documentation in UTF-8. In Windows PowerShell 5.1, use `Get-Content -Encoding UTF8 README.md` to read Unicode correctly; a default console code page can display valid punctuation incorrectly.
 
 ## Reporting issues
 
