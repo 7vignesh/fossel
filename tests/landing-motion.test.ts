@@ -100,11 +100,15 @@ test("landing first paint, module initialization and docs agree on the saved or 
     const landing = readFileSync(join(dir, "index.html"), "utf8");
     const docs = readFileSync(join(dir, "docs", "index.html"), "utf8");
     const themeScript = (html: string) => {
-      const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
         .map(([, code]) => code).find(code => code.includes("fossel-theme"));
       assert.ok(script, "missing first-paint theme script");
       return script;
     };
+    // HTML tag names are case-insensitive. Attributes and whitespace in the
+    // closing tag must not break extraction of the trusted local fixture.
+    const sample = 'localStorage.getItem("fossel-theme")';
+    assert.equal(themeScript('<SCRIPT type="text/javascript">' + sample + '</SCRIPT >'), sample);
     for (const saved of [null, "invalid", "light", "dark", "unavailable"]) {
       for (const light of [true, false]) {
         const expected = saved === "light" || saved === "dark" ? saved : light ? "light" : "dark";
