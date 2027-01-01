@@ -3,37 +3,38 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const html = readFileSync(join(import.meta.dirname, "..", "index.html"), "utf8");
+const root = join(import.meta.dirname, "..");
+const html = readFileSync(join(root, "index.html"), "utf8");
+const css = readFileSync(join(root, "site", "static", "landing.css"), "utf8");
 
-test("the landing page loads third-party scripts pinned, with an integrity hash", () => {
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="(https?:\/\/[^"]+)"[^>]*>/g)];
-  assert.ok(scripts.length > 0, "expected the Lucide script tag");
-  for (const [tag, src] of scripts) {
-    assert.doesNotMatch(src, /@latest\b/, `${src} is not pinned to a version`);
-    assert.match(src, /@\d+\.\d+\.\d+\//, `${src} has no exact version`);
-    assert.match(tag, /integrity="sha(256|384|512)-[A-Za-z0-9+/=]+"/, `${src} has no integrity hash`);
-    assert.match(tag, /crossorigin="anonymous"/, `${src} needs crossorigin for integrity to apply`);
-  }
+test("the landing page loads only its own local script asset", () => {
+  // No third-party script dependency remains after removing Lucide.
+  // Reject external, protocol-relative and unexpected script sources.
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>/gi)];
+  assert.deepEqual(scripts.map(([, double, single, bare]) => double ?? single ?? bare), ["/landing.mjs"]);
+  assert.match(scripts[0][0], /\btype="module"/);
 });
 
-test("no icon is requested that the pinned Lucide release does not ship", () => {
-  // Lucide removed brand icons, so `github` rendered as an empty box with a
-  // console warning. The GitHub mark is inline SVG instead.
-  assert.doesNotMatch(html, /data-lucide="github"/);
-  assert.equal((html.match(/class="gh-mark"/g) ?? []).length, 2);
+test("GitHub links remain text-labelled without relying on an icon library", () => {
+  assert.doesNotMatch(html, /data-lucide/);
+  const links = [...html.matchAll(/<a\b[^>]*\bhref="https:\/\/github\.com\/7vignesh\/fossel"[^>]*>([^<]+)<\/a>/g)];
+  assert.deepEqual(links.map(([, label]) => label.trim().replace(/ ↗$/, "")), ["GitHub", "Star on GitHub", "GitHub"]);
 });
 
 test("README examples use the neutral placeholder repo", () => {
-  const readme = readFileSync(join(import.meta.dirname, "..", "README.md"), "utf8");
+  const readme = readFileSync(join(root, "README.md"), "utf8");
   assert.doesNotMatch(readme, /RocketChat/);
 });
 
-test("the install and tools grids collapse to minmax(0, 1fr) so wide code cannot overflow on phones", () => {
-  // A bare `1fr` track is minmax(auto, 1fr): it cannot shrink below its widest
-  // unbreakable line. The <pre> blocks in these two grids pushed the page to
-  // 498px wide at a 390px viewport.
-  for (const selector of [".split", ".tool-detail"]) {
-    const re = new RegExp(`@media \\(max-width: \\d+px\\) \\{ \\${selector} \\{ grid-template-columns: minmax\\(0, 1fr\\);`);
-    assert.match(html, re, `${selector} must collapse to minmax(0, 1fr)`);
+test("the responsive memory, feature and tool grids shrink and long command text wraps", () => {
+  // A bare 1fr track cannot shrink below its widest unbreakable line.
+  // Check the actual replacement stylesheet, including the mobile breakpoint.
+  const mobile = css.match(/@media \(max-width: 760px\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(mobile, "missing mobile breakpoint");
+  for (const selector of ["memory-track", "features", "tool-catalogue"]) {
+    const re = new RegExp("\\." + selector + "\\s*\\{[^}]*grid-template-columns:\\s*minmax\\(0, 1fr\\);");
+    assert.match(mobile, re, selector + " must collapse to a shrinkable column");
   }
+  assert.match(css, /\.hero-command code, \.install-command code\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/);
+  assert.match(css, /\.tool-catalogue code\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*min-width:\s*0;/);
 });
