@@ -5,7 +5,7 @@
   "description": "fossel.app frontend. Separate from the published fossel package.",
   "type": "module",
   "engines": {
-    "node": ">=20.9"
+    "node": ">=20.11"
   },
   "scripts": {
     "prepare:content": "node scripts/prepare-content.mjs",

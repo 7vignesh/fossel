@@ -20,7 +20,8 @@ const pack = spawnSync(process.execPath, [npm, "pack", "--dry-run", "--json", "-
   encoding: "utf8",
 });
 if (pack.status !== 0) throw new Error(`npm pack failed: ${pack.stderr}`);
-const [tarball] = JSON.parse(pack.stdout);
+// npm 12 keys this output by package name. Earlier versions return an array.
+const [tarball] = Object.values(JSON.parse(pack.stdout));
 const files = tarball.files.map((file) => file.path);
 for (const file of files) {
   if (!/^(LICENSE|README\.md|package\.json|dist\/.+)$/.test(file)) problems.push(`npm package contains ${file}`);
