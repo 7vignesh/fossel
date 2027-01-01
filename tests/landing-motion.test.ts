@@ -100,15 +100,21 @@ test("landing first paint, module initialization and docs agree on the saved or 
     const landing = readFileSync(join(dir, "index.html"), "utf8");
     const docs = readFileSync(join(dir, "docs", "index.html"), "utf8");
     const themeScript = (html: string) => {
-      const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
-        .map(([, code]) => code).find(code => code.includes("fossel-theme"));
-      assert.ok(script, "missing first-paint theme script");
+      // Both trusted build fixtures emit the first-paint theme script as an
+      // exact, bare inline <script> block. Check that contract rather than
+      // attempting to parse or filter arbitrary HTML with a regular expression.
+      const opening = "<script>";
+      const start = html.indexOf(opening);
+      assert.notEqual(start, -1, "missing first-paint theme script");
+      const bodyStart = start + opening.length;
+      const end = html.indexOf("</script>", bodyStart);
+      assert.notEqual(end, -1, "missing first-paint theme script terminator");
+      const script = html.slice(bodyStart, end);
+      assert.ok(script.includes("fossel-theme"), "unexpected first inline script");
       return script;
     };
-    // HTML tag names are case-insensitive. Attributes and whitespace in the
-    // closing tag must not break extraction of the trusted local fixture.
-    const sample = 'localStorage.getItem("fossel-theme")';
-    assert.equal(themeScript('<SCRIPT type="text/javascript">' + sample + '</SCRIPT >'), sample);
+    assert.throws(() => themeScript("<head></head>"), /missing first-paint/);
+    assert.throws(() => themeScript("<script>unexpected</script>"), /unexpected first inline script/);
     for (const saved of [null, "invalid", "light", "dark", "unavailable"]) {
       for (const light of [true, false]) {
         const expected = saved === "light" || saved === "dark" ? saved : light ? "light" : "dark";
